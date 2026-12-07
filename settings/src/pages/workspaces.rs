@@ -23,6 +23,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 mod close;
+mod display;
 mod list;
 mod review;
 mod sections;
@@ -267,6 +268,8 @@ fn export(panel: &Panel, mut ws: Workspace, window: &mut Window, cx: &mut Contex
     ws.windows.iter_mut().for_each(|r| (r.place, r.open_with) = (None, None));
     // A folder, web links or an editor go with it, a startup command never does (D737).
     ws.windows.iter_mut().for_each(|r| r.item = r.item.take().map(workspace::Item::without_commands));
+    // Display settings name this PC's screens by serial number and set them, so they stay here.
+    ws.display = None;
     let refers = |id: &String| {
         ws.windows.iter().any(|r| r.monitor == *id) || ws.zones.contains_key(id) || ws.scope.as_ref() == Some(id)
     };
@@ -431,8 +434,9 @@ fn switch_to(panel: &mut Panel, ws: &Workspace, window: &mut Window, cx: &mut Co
     let before = panel.state.as_ref().and_then(|s| s.workspace.as_ref()).map(|w| w.id.clone());
     // The notice comes when the switch ends, so what it says is ready before the tray starts.
     panel.expect_switch(ws.id.clone(), ws.name.clone(), before.is_some_and(|id| id != ws.id));
-    panel.call("workspace.switch", json!({ "id": ws.id }), window, cx, move |panel, result, window, cx| {
-        if let Err(e) = result {
+    panel.call("workspace.switch", json!({ "id": ws.id }), window, cx, move |panel, result, window, cx| match result {
+        Ok(value) => display::switched(&value, window, cx),
+        Err(e) => {
             panel.asked = None;
             window.push_notification(refusal("Seam can't do that", &error_text(&e)), cx);
         }
@@ -484,6 +488,7 @@ fn detail(panel: &mut Panel, ws: Workspace, window: &mut Window, cx: &mut Contex
             .into_any_element(),
     );
     let switching = sections::switch_section(panel, &ws, p, window, cx);
+    let screens = display::display_section(panel, &ws, p, window, cx);
     let pictures = wallpaper::detail_section(panel, &ws, p, cx);
     div()
         .flex()
@@ -493,6 +498,7 @@ fn detail(panel: &mut Panel, ws: Workspace, window: &mut Window, cx: &mut Contex
         .min_w_0()
         .child(card(rows, p))
         .child(switching)
+        .child(screens)
         .child(pictures)
 }
 

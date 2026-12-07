@@ -134,6 +134,32 @@ unsafe fn add_free_menu(app: &App, menu: HMENU, tiled: &[usize]) {
     }
 }
 
+/// Switch input, for the screens that keep a pair of inputs: one item each, "Screen 1, PG32UCDM". None
+/// while no connected screen has a pair. Ids run on from `ID_INPUT`, in the order the shortcuts count.
+unsafe fn add_input_menu(menu: HMENU, screens: &[ddc::Paired]) {
+    if screens.is_empty() {
+        return;
+    }
+    unsafe {
+        let Ok(sub) = CreatePopupMenu() else { return };
+        for (id, screen) in (ID_INPUT..).zip(screens) {
+            add_text(sub, MF_STRING, id, &screen.label().replace('&', "&&"));
+        }
+        if AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Switch input")).is_err() {
+            let _ = DestroyMenu(sub);
+        }
+    }
+}
+
+/// Night light, checked while it is on, with its shortcut. None while Windows has no Night light to turn.
+unsafe fn add_night_menu(menu: HMENU, night: Option<seam::display::nightlight::Night>, keys: &seam::config::Hotkeys) {
+    let Some(night) = night else { return };
+    let check = if night.on { MF_CHECKED } else { MF_UNCHECKED };
+    unsafe {
+        add_text(menu, MF_STRING | check, ID_NIGHT_LIGHT, &with_hint("Night light", hint(&keys.night_light)));
+    }
+}
+
 /// The two lines at the top, which do nothing: the state, and the desk or what it needs.
 unsafe fn add_status(app: &App, menu: HMENU) {
     let paused = standby::paused();
@@ -169,6 +195,13 @@ pub(in crate::app) fn show_menu(app: &mut App) {
         add_tile_menu(app, menu);
         let tiled = tiling::tiled_screens(app);
         add_free_menu(app, menu, &tiled);
+        // The list the menu shows is the one a click is read against, if screens change meanwhile.
+        let inputs = ddc::paired_screens(app);
+        add_input_menu(menu, &inputs);
+        add_night_menu(menu, night::seen(), &app.cfg.hotkeys);
+        // What Windows says now is read off the tray thread, for the next time the menu opens.
+        let (reply, _) = std::sync::mpsc::channel();
+        let _ = ddc::ask(app, ddc::Work::NightState, reply);
         let _ = AppendMenuW(menu, MF_STRING, ID_RELEASE, w!("Release pinned windows"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let keys = &app.cfg.hotkeys;
@@ -221,7 +254,13 @@ pub(in crate::app) fn show_menu(app: &mut App) {
             id if (ID_TILE_SCREEN..ID_WORKSPACE).contains(&id) => {
                 start_tile(app, At::Screen(id - ID_TILE_SCREEN + 1), None);
             }
-            id if id >= ID_WORKSPACE => {
+            ID_NIGHT_LIGHT => ddc::night_from_key(app),
+            id if ddc::is_input_menu(id) => {
+                if let Some(screen) = inputs.get(id - ID_INPUT) {
+                    ddc::switch_from_key(app, &screen.key);
+                }
+            }
+            id if ddc::is_workspace_menu(id) => {
                 let chosen = workspaces.get(id - ID_WORKSPACE).map(|w| w.id.clone());
                 if let Some(Err(e)) = chosen.map(|id| start_switch(app, Some(&id), None, false, Via::local())) {
                     log::info!("workspace menu: {}", e.message);

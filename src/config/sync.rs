@@ -22,6 +22,7 @@ pub const LOCAL_TOP: &[&str] = &[
     "layouts",
     "config_folder",
     "wallpapers_enabled",
+    "brightness_schedule",
 ];
 
 /// Fields of a desk the tray rewrites on every switch, sign-in or desk change, and the wallpapers,
@@ -84,7 +85,8 @@ pub fn split(cfg: &Value) -> (Value, Value) {
                 side.insert(key.clone(), value.clone());
             }
             if let Some(list) = s.get("workspaces").and_then(Value::as_array) {
-                s.insert("workspaces".into(), Value::Array(crate::workspace::without_commands(list)));
+                let list = crate::workspace::display::without_display(&crate::workspace::without_commands(list));
+                s.insert("workspaces".into(), Value::Array(list));
             }
             shared_desks.insert(sig.clone(), Value::Object(s));
             local_desks.insert(sig.clone(), Value::Object(l));
@@ -129,15 +131,35 @@ pub fn join(shared: &Value, local: &Value) -> Value {
             }
         }
         if let Some(list) = joined.get_mut("workspaces").and_then(Value::as_array_mut) {
-            *list = crate::workspace::without_commands(list);
+            *list = crate::workspace::display::without_display(&crate::workspace::without_commands(list));
             let before = mine.and_then(|m| m.get("workspaces")).and_then(Value::as_array);
-            let kept = sealed_by_id(before.map(Vec::as_slice).unwrap_or_default());
-            list.iter_mut().for_each(|ws| restore_commands(ws, &kept));
+            let before = before.map(Vec::as_slice).unwrap_or_default();
+            let kept = sealed_by_id(before);
+            let displays = display_by_id(before);
+            list.iter_mut().for_each(|ws| {
+                restore_commands(ws, &kept);
+                restore_display(ws, &displays);
+            });
         }
         desks.insert(sig.clone(), Value::Object(joined));
     }
     out.insert("desks".into(), Value::Object(desks));
     Value::Object(out)
+}
+
+/// This PC's display settings by workspace id.
+fn display_by_id(workspaces: &[Value]) -> HashMap<&str, &Value> {
+    workspaces.iter().filter_map(|ws| Some((ws.get("id")?.as_str()?, ws.get("display")?))).collect()
+}
+
+/// Put back the display settings this PC kept for a workspace. One that came from another PC has
+/// none here until it is updated from this PC's screens.
+fn restore_display(ws: &mut Value, kept: &HashMap<&str, &Value>) {
+    let Some(mine) = ws.get("id").and_then(Value::as_str).and_then(|id| kept.get(id)) else { return };
+    let mine = (*mine).clone();
+    if let Some(fields) = ws.as_object_mut() {
+        fields.insert("display".into(), mine);
+    }
 }
 
 /// A tab as a sealed command is tied to it: the row's app and kind of item, and the tab's profile and
@@ -290,7 +312,7 @@ pub fn guard(theirs: &mut Value, accepted: &BTreeSet<String>) {
         let Some(desk) = desk.as_object_mut() else { continue };
         desk.retain(|key, _| !LOCAL_DESK.contains(&key.as_str()));
         let Some(list) = desk.get_mut("workspaces").and_then(Value::as_array_mut) else { continue };
-        *list = crate::workspace::clean_imported_items(list);
+        *list = crate::workspace::display::without_display(&crate::workspace::clean_imported_items(list));
         for ws in list.iter_mut() {
             let id = ws.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
             if ws.get("other_windows").and_then(Value::as_str) == Some("close") && !accepted.contains(&close_mark(&id))
@@ -572,6 +594,7 @@ pub fn attempt(bytes: &[u8], tries: u8) -> Attempt {
         config.migrate_v1();
     }
     config.migrate_sign_in();
+    config.repair_screens();
     Attempt::Take(Box::new(config))
 }
 

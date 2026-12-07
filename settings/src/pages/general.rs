@@ -39,7 +39,9 @@ fn export(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
         for desk in desks.into_iter().flat_map(|d| d.values_mut()) {
             if let Some(list) = desk.get_mut("workspaces").and_then(Value::as_array_mut) {
                 // Startup commands stay on this PC too (D737).
-                *list = workspace::without_commands(&workspace::without_open_with(&workspace::without_places(list)));
+                // So do display settings, which name this PC's screens by serial number.
+                let kept = workspace::without_commands(&workspace::without_open_with(&workspace::without_places(list)));
+                *list = workspace::display::without_display(&kept);
             }
         }
         cx.spawn_in(window, async move |_, cx| {
@@ -354,18 +356,22 @@ fn startup_section(
             .on_click(|_, _, cx| cx.open_url("ms-settings:signinoptions"));
         ui::note("Windows' Restart apps is on again, so apps may open twice", Some(open), p)
     });
-    let clicking = usize::from(panel.config.tray_click == TrayClick::LineUp);
+    let clicking = match panel.config.tray_click {
+        TrayClick::Open => 0,
+        TrayClick::LineUp => 1,
+        TrayClick::QuickPanel => 2,
+    };
     let tray_click = ui::segmented(
         "tray-click",
         "Clicking the tray icon",
-        &["Opens Seam", "Starts Line Up"],
+        &["Opens Seam", "Starts Line Up", "Opens the quick panel"],
         clicking,
         window,
         cx,
         {
             let view = view.clone();
             move |i, window, cx| {
-                let value = if i == 0 { "open" } else { "line_up" };
+                let value = ["open", "line_up", "quick_panel"][i.min(2)];
                 view.update(cx, |panel, cx| panel.patch(json!({ "tray_click": value }), window, cx));
             }
         },

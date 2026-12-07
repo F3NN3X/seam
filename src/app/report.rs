@@ -13,10 +13,15 @@ pub(super) fn refresh(app: &mut App) {
         app.mons.len() != before.len() || app.mons.iter().zip(&before).any(|(m, b)| (&m.id, m.rect) != (&b.0, b.1));
     app.inactive = monitors::inactive().into_iter().map(|(id, name)| state::InactiveScreen { id, name }).collect();
     spotlight::screens_changed(&app.mons);
+    // A veil follows its screen.
+    seam::display::veil::sync(&app.mons);
     // A display change can make a window cover its screen, or stop it.
     standby_check(app);
     let sig = signature(app.mons.iter().map(|m| m.id.as_str()));
     let arrived = sig != app.sig && !app.mons.is_empty();
+    // Seam's own start isn't a desk being plugged in; docking after every screen was gone is.
+    let plugged = arrived && app.screens_seen;
+    app.screens_seen |= !app.mons.is_empty();
     app.sig = sig;
     app.new_desk_shown = false;
     if arrived {
@@ -44,6 +49,9 @@ pub(super) fn refresh(app: &mut App) {
     }
     if arrived {
         choose_in_use(app);
+    }
+    if plugged {
+        desk_connected(app);
     }
     // New set of screens that's never been lined up: ask once. Only mark it
     // seen if the shell actually showed the prompt (it may not be up at login).

@@ -1,10 +1,16 @@
 pub mod about;
 pub mod app_picker;
 pub mod assistants;
+pub mod color_profiles;
 pub mod displays;
 pub mod general;
 pub mod help;
+pub mod levels;
+pub mod monitor_controls;
+pub mod night_and_timing;
+pub mod screen_chips;
 pub mod screen_editor;
+pub mod screens;
 pub mod shortcuts;
 pub mod updates;
 pub mod windows;

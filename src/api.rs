@@ -143,6 +143,13 @@ pub enum FolderTake {
     Here,
 }
 
+/// A screen named in a request: its Line Up number from 1, or its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScreenRef {
+    Number(u32),
+    Id(String),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Hello {
@@ -184,6 +191,11 @@ pub enum Command {
     /// result under a token for the review instead of saving it.
     WorkspaceCapturePreview {
         into: Option<String>,
+    },
+    /// `workspace.capture_display`: read what the workspace keeps of the screens' own settings
+    /// off them and save it ("Update from screens").
+    WorkspaceCaptureDisplay {
+        id: String,
     },
     /// `workspace.add_window`: the window in front, or `hwnd`, joins the workspace with this
     /// id, or the one with this number in the desk's list. Panel or any client, never an assistant.
@@ -292,6 +304,110 @@ pub enum Command {
     },
     /// `wallpaper.state`: what each screen shows and where it comes from, and what mine is.
     WallpaperState,
+    /// `display.state`: what Windows has set on each screen, a change waiting to be kept, and
+    /// whether the last change can be undone.
+    DisplayState,
+    /// `display.set`: change one screen. A change that can blank it waits to be kept.
+    DisplaySet {
+        id: String,
+        change: crate::display::Change,
+    },
+    /// `display.keep`: keep the change that is waiting.
+    DisplayKeep,
+    /// `display.revert`: put the screens back as they were before the change that is waiting.
+    DisplayRevert,
+    /// `display.undo`: put back the last change that didn't wait to be kept.
+    DisplayUndo,
+    /// `brightness.get`: each screen's brightness and how it is set.
+    BrightnessGet,
+    /// `brightness.set`: one screen's brightness, or with no `id` every screen's, in % from 0 to 100.
+    BrightnessSet {
+        id: Option<String>,
+        level: u32,
+    },
+    /// `brightness.step`: every screen up or down by the brightness step.
+    BrightnessStep {
+        up: bool,
+    },
+    /// `ddc.caps`: the codes a screen lists, read again with `refresh`.
+    DdcCaps {
+        id: String,
+        refresh: bool,
+    },
+    /// `ddc.values`: the value of each code a screen lists.
+    DdcValues {
+        id: String,
+        /// Also the codes that have no name.
+        all: bool,
+    },
+    /// `ddc.set`: one code of one screen. A code with a list takes a value from it, any other a %.
+    DdcSet {
+        id: String,
+        code: u8,
+        value: u32,
+    },
+    /// `color.list`: the color profiles tied to a screen.
+    ColorList {
+        id: String,
+    },
+    /// `color.add`: a profile file, tied to a screen and installed if Windows doesn't have it.
+    ColorAdd {
+        id: String,
+        path: String,
+    },
+    /// `color.default`: a profile becomes the screen's default, or with `hdr` its HDR one.
+    ColorDefault {
+        id: String,
+        file: String,
+        hdr: bool,
+    },
+    /// `color.remove`: take a profile off a screen.
+    ColorRemove {
+        id: String,
+        file: String,
+    },
+    /// `color.uninstall`: take a profile out of Windows, if no other screen uses it.
+    ColorUninstall {
+        file: String,
+    },
+    /// `color.per_user`: a screen uses the account's own profiles, or the ones for every account.
+    ColorPerUser {
+        id: String,
+        on: bool,
+    },
+    /// `displays.off`: every screen goes to sleep.
+    DisplaysOff,
+    /// `input.switch`: a screen goes to the other input of its pair.
+    InputSwitch {
+        screen: ScreenRef,
+    },
+    /// `night.state`: Windows' Night light.
+    NightState,
+    /// `night.set`: Night light on or off, its strength, or both.
+    NightSet {
+        on: Option<bool>,
+        strength: Option<u32>,
+    },
+    /// `night.toggle`: Night light on if it is off, off if it is on.
+    NightToggle,
+    /// `night.schedule`: when Night light turns on by itself. For the settings window.
+    NightSchedule {
+        mode: crate::display::nightlight::Mode,
+        /// Start and end, in minutes since midnight. Windows keeps them in every mode.
+        hours: Option<(u32, u32)>,
+    },
+    /// `power.screen_off`: the screen timeout of the active power plan.
+    ScreenOffGet,
+    /// `power.set_screen_off`: the screen timeout, plugged in and on battery, in seconds, 0 for never.
+    ScreenOffSet {
+        plugged_in: Option<u32>,
+        on_battery: Option<u32>,
+    },
+    /// `screen.prefs`: a screen's own settings, by its key.
+    ScreenPrefs {
+        key: String,
+        change: crate::display::PrefsChange,
+    },
     /// "Put apps in place when they open".
     AutoApplySet(bool),
     /// Windows' "Ease cursor movement between displays". Only on is carried out.
@@ -421,6 +537,9 @@ pub const MCP_OFF: &str = "Assistant access is off in Seam, General";
 pub type Rejected = (Value, RpcError);
 
 mod client;
+mod color;
+mod ddc;
+mod night;
 mod parse;
 
 pub use client::{CallError, Client, Event, pipe_name};

@@ -6,7 +6,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
     unsafe {
         match msg {
             WM_APP_TRAY => {
-                on_tray_event(hwnd, lparam);
+                on_tray_event(hwnd, wparam, lparam);
                 LRESULT(0)
             }
             m if m == WM_APP + 10 => {
@@ -14,7 +14,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 LRESULT(0)
             }
             m if m == WM_APP + 12 => {
-                with_app(tray_click);
+                with_app(|a| tray_click(a, wparam));
                 LRESULT(0)
             }
             WM_HOTKEY => {
@@ -109,6 +109,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             WM_ENDSESSION => {
                 if wparam.0 != 0 {
+                    displays::settle_before_exit(displays::SIGN_OUT_WAITS);
                     with_app(end_session);
                 } else {
                     // The sign-out was called off.
@@ -210,6 +211,53 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             WM_APP_ALIGNED => {
                 with_app(align_finished);
+                LRESULT(0)
+            }
+            WM_APP_DISPLAYED => {
+                displays::written(hwnd);
+                // Busy elsewhere (menu open): the event is sent when the timer comes.
+                if with_app(send_state_event).is_none() {
+                    SetTimer(Some(hwnd), TIMER_STATE, 100, None);
+                }
+                // A workspace's display settings may be on the screens now.
+                if with_app(|a| display_settled(a, false)).is_none() {
+                    SetTimer(Some(hwnd), TIMER_DISPLAY_SET, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_APP_DISPLAY_SET => {
+                if with_app(|a| display_settled(a, false)).is_none() {
+                    SetTimer(Some(hwnd), TIMER_DISPLAY_SET, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_DISPLAY_SET => {
+                if with_app(|a| display_settled(a, false)).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_DISPLAY_SET);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_DISPLAY => {
+                // Needs no `App`, so a menu that is open doesn't hold the screens back. A write
+                // still running: look again soon.
+                if displays::timed_out(hwnd) {
+                    let _ = KillTimer(Some(hwnd), TIMER_DISPLAY);
+                } else {
+                    SetTimer(Some(hwnd), TIMER_DISPLAY, 250, None);
+                }
+                LRESULT(0)
+            }
+            WM_APP_DDC | seam::display::veil::WM_APP_VEILS => {
+                // Busy elsewhere: a timer tries again.
+                if with_app(ddc_answered).is_none() {
+                    SetTimer(Some(hwnd), TIMER_DDC, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_DDC => {
+                if with_app(ddc_answered).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_DDC);
+                }
                 LRESULT(0)
             }
             seam::wallpaper::worker::WM_APP_WALLPAPER => {
@@ -339,8 +387,23 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     with_app(cancel_restore_offer);
                     SetTimer(Some(hwnd), TIMER_REFRESH, 1500, None);
                     snap::display_changed();
+                    // The screens answer DDC/CI slowly at first, so the schedule waits a few seconds.
+                    with_app(|a| schedule::apply_later(a));
                 }
                 LRESULT(1)
+            }
+            WM_TIMER if wparam.0 == TIMER_SCHEDULE => {
+                // A menu that is open holds the tick back a second; the tick sets the next one itself.
+                if with_app(schedule::tick).is_none() {
+                    SetTimer(Some(hwnd), TIMER_SCHEDULE, 1000, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_SCHEDULE_APPLY => {
+                if with_app(|a| schedule::apply_now(a)).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_SCHEDULE_APPLY);
+                }
+                LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_REARM => {
                 hook::log_stats();
@@ -353,7 +416,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 // If the app is busy (menu open), keep the timer and try again.
                 let refreshed = with_app(|a| {
                     settle_restore_offer(a);
-                    refresh(a)
+                    refresh(a);
+                    displays::forget_stale(&a.mons);
+                    // A switch's windows that waited for its display settings go on the new layout.
+                    display_settled(a, true);
                 });
                 if refreshed.is_some() {
                     let _ = KillTimer(Some(hwnd), TIMER_REFRESH);
@@ -382,7 +448,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
 }
 
 /// A tray icon event: the menu and clicks are posted on, a balloon click runs its action.
-unsafe fn on_tray_event(hwnd: HWND, lparam: LPARAM) {
+/// The icon's anchor point comes in `wparam`, and is passed on with a click.
+unsafe fn on_tray_event(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     unsafe {
         let event = (lparam.0 & 0xffff) as u32;
         match event {
@@ -392,7 +459,7 @@ unsafe fn on_tray_event(hwnd: HWND, lparam: LPARAM) {
                 let _ = PostMessageW(Some(hwnd), WM_APP + 10, WPARAM(0), LPARAM(0));
             }
             NIN_SELECT | NIN_KEYSELECT => {
-                let _ = PostMessageW(Some(hwnd), WM_APP + 12, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(hwnd), WM_APP + 12, wparam, LPARAM(0));
             }
             NIN_BALLOONUSERCLICK => on_balloon_click(hwnd),
             NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => {
@@ -463,6 +530,13 @@ unsafe fn on_hotkey(id: i32) {
             }
             HOTKEY_PAUSE_SEAM => {
                 with_app(|a| set_paused(a, None));
+            }
+            id @ (HOTKEY_BRIGHTNESS_UP | HOTKEY_BRIGHTNESS_DOWN) => {
+                with_app(|a| ddc::step_from_key(a, id == HOTKEY_BRIGHTNESS_UP));
+            }
+            HOTKEY_DISPLAYS_OFF => ddc::displays_off(),
+            HOTKEY_NIGHT_LIGHT => {
+                with_app(ddc::night_from_key);
             }
             id @ (HOTKEY_NEXT_ZONE | HOTKEY_PREV_ZONE) => {
                 if let Err(why) = snap::move_foreground(id == HOTKEY_NEXT_ZONE) {
@@ -583,7 +657,15 @@ unsafe fn on_hotkey(id: i32) {
                     }
                 });
             }
-            slot if slot >= HOTKEY_WORKSPACE => {
+            slot if ddc::is_input_key(slot) => {
+                with_app(|a| {
+                    let action = a.bound.iter().find(|(id, ..)| *id == slot).map(|(_, action, _)| action.clone());
+                    if let Some(key) = action.as_deref().and_then(|action| action.strip_prefix("input:")) {
+                        ddc::switch_from_key(a, key);
+                    }
+                });
+            }
+            slot if ddc::is_workspace_key(slot) => {
                 with_app(|a| {
                     let action = a.bound.iter().find(|(id, ..)| *id == slot).map(|(_, action, _)| action.clone());
                     let id = action.as_deref().and_then(|action| action.strip_prefix("workspace:"));
@@ -611,6 +693,10 @@ unsafe fn on_display_change(hwnd: HWND, lparam: LPARAM) {
         }
         restore::CHANGE_PENDING.store(true, std::sync::atomic::Ordering::SeqCst);
         with_app(cancel_restore_offer);
+        // Another screen may be on a connector, so what was read of its modes is stale.
+        seam::display::forget_modes();
+        // One that follows Seam's own change is part of it.
+        displays::display_changed();
         SetTimer(Some(hwnd), TIMER_REFRESH, 800, None);
         snap::display_changed();
     }
@@ -619,6 +705,10 @@ unsafe fn on_display_change(hwnd: HWND, lparam: LPARAM) {
 unsafe fn on_destroy() {
     unsafe {
         hook::enable(false);
+        // A change that wasn't kept goes back first: nothing else can after Seam is gone.
+        displays::settle_before_exit(displays::QUIT_WAITS);
+        // The software dimming goes with Seam.
+        seam::display::veil::clear();
         // One second for the whole quit: the pins, the tiled windows and the parked ones share it.
         let until = Instant::now() + Duration::from_secs(1);
         let mut wallpaper_back = None;

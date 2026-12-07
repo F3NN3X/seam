@@ -79,6 +79,23 @@ impl Panel {
         if page == Page::Displays {
             self.ease_on = seam::ease::is_on();
         }
+        // Workspaces number the screens their display settings are saved for as Screens does.
+        if matches!(page, Page::Screens | Page::MonitorControls | Page::Workspaces) {
+            pages::screens::refresh(self, window, cx);
+        }
+        if page == Page::Screens {
+            pages::screens::refresh_brightness(self, window, cx);
+        }
+        if page == Page::MonitorControls {
+            pages::monitor_controls::load(self, false, window, cx);
+        }
+        if matches!(page, Page::Screens | Page::ColorProfiles) {
+            pages::color_profiles::forget(self);
+            pages::color_profiles::ensure(self, window, cx);
+        }
+        if page == Page::NightAndTiming {
+            pages::night_and_timing::open(self, window, cx);
+        }
         let _ = std::fs::write(last_page_file(), page.title());
         self.ask_status(cx);
         if let Some(title) = reveal {
@@ -118,25 +135,84 @@ impl Panel {
             if p.contrast { (p.accent, p.text_on_accent) } else { (p.surface_raised, p.text_primary) };
         let update_ready =
             page == Page::About && self.state.as_ref().is_some_and(|s| s.update.as_ref().is_some_and(|u| u.ready));
-        // Up and Down walk the sidebar's items, top group first.
-        let order: Vec<Page> = Page::top_group().into_iter().chain(Page::app_group()).collect();
+        // Up and Down walk the sidebar's items in the order they are drawn.
+        let order = Page::nav_order();
         let at = order.iter().position(|p| *p == page).unwrap_or_default();
         let before = at.checked_sub(1).map(|at| self.nav_handle(order[at]));
         let after = order.get(at + 1).map(|next| self.nav_handle(*next));
-        let item = div()
+        let item =
+            div()
+                .id(id)
+                .track_focus(&focus)
+                .tab_index(0)
+                .role(Role::Tab)
+                .aria_label(page.title())
+                .aria_selected(active)
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .min_h(px(32.))
+                .px(px(8.))
+                .rounded(px(6.))
+                .text_size(crate::theme::scaled(14.))
+                .cursor_pointer()
+                .when(active, |d| d.bg(chosen).text_color(chosen_text).active(|d| ui::lit(d, p.surface_sidebar, p)))
+                .when(!active, |d| {
+                    d.text_color(p.text_secondary)
+                        .hover(|d| ui::lit(d, p.surface_card, p))
+                        .active(|d| ui::lit(d, p.hairline_strong, p))
+                })
+                .when(ui::focused(&focus, window), |d| ui::focus_ring(d, tokens::RADIUS_6, 0., p))
+                .children(page.icon().map(|icon| {
+                    Icon::new(icon).size(px(16.)).text_color(if active { chosen_text } else { p.text_muted })
+                }))
+                .child(div().flex_1().child(page.title()))
+                .when(update_ready, |d| d.child(ui::dot(p.accent, true)))
+                .on_click(cx.listener(move |this, _, window, cx| this.go_to_nav(page, window, cx)))
+                .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
+                    if matches!(e.keystroke.key.as_str(), "space" | "enter") {
+                        this.go_to_nav(page, window, cx);
+                    }
+                }));
+        ui::arrow_keys(item, before, after)
+    }
+
+    /// A page's sub-item: no icon, its label under the parent's, and a guide line at the
+    /// parent icon's centre that the page you're on thickens.
+    fn nav_sub_item(&self, page: Page, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let p = palette(cx);
+        let active = self.page == page;
+        let id = ElementId::Name(format!("nav-{}", page.title()).into());
+        let focus = self.nav_handle(page);
+        let (chosen, chosen_text) =
+            if p.contrast { (p.accent, p.text_on_accent) } else { (p.surface_raised, p.text_primary) };
+        let order = Page::nav_order();
+        let at = order.iter().position(|p| *p == page).unwrap_or_default();
+        let before = at.checked_sub(1).map(|at| self.nav_handle(order[at]));
+        let after = order.get(at + 1).map(|next| self.nav_handle(*next));
+        // The label lines up with the parent's: its padding, the icon and the gap after it.
+        let indent = tokens::SPACE_8 + tokens::SIZE_ICON + 10.;
+        let guide = div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(tokens::SPACE_8 + tokens::SIZE_ICON / 2. - if active { 1. } else { 0.5 }))
+            .w(px(if active { 2. } else { 1. }))
+            .bg(if active { p.accent_ink } else { p.hairline_strong });
+        let item = text_style(div(), tokens::LABEL)
             .id(id)
             .track_focus(&focus)
             .tab_index(0)
             .role(Role::Tab)
             .aria_label(page.title())
             .aria_selected(active)
+            .relative()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .min_h(px(32.))
-            .px(px(8.))
-            .rounded(px(6.))
-            .text_size(crate::theme::scaled(14.))
+            .h(px(28.))
+            .pl(px(indent))
+            .pr(px(tokens::SPACE_8))
+            .rounded(px(tokens::RADIUS_6))
             .cursor_pointer()
             .when(active, |d| d.bg(chosen).text_color(chosen_text).active(|d| ui::lit(d, p.surface_sidebar, p)))
             .when(!active, |d| {
@@ -145,9 +221,8 @@ impl Panel {
                     .active(|d| ui::lit(d, p.hairline_strong, p))
             })
             .when(ui::focused(&focus, window), |d| ui::focus_ring(d, tokens::RADIUS_6, 0., p))
-            .child(Icon::new(page.icon()).size(px(16.)).text_color(if active { chosen_text } else { p.text_muted }))
-            .child(div().flex_1().child(page.title()))
-            .when(update_ready, |d| d.child(ui::dot(p.accent, true)))
+            .child(guide)
+            .child(page.title())
             .on_click(cx.listener(move |this, _, window, cx| this.go_to_nav(page, window, cx)))
             .on_key_down(cx.listener(move |this, e: &KeyDownEvent, window, cx| {
                 if matches!(e.keystroke.key.as_str(), "space" | "enter") {
@@ -296,6 +371,9 @@ impl Panel {
         let mut top = div().flex().flex_col().gap(px(tokens::SPACE_2)).mt(px(tokens::SPACE_16));
         for page in Page::top_group() {
             top = top.child(self.nav_row(page, window, cx));
+            for child in page.children() {
+                top = top.child(self.nav_sub_item(*child, window, cx));
+            }
         }
         let mut app = div().flex().flex_col().gap(px(tokens::SPACE_2));
         for page in Page::app_group() {
@@ -395,6 +473,10 @@ impl Render for Panel {
         }
         let body = match self.page {
             Page::Displays => pages::displays::render(self, window, cx).into_any_element(),
+            Page::Screens => pages::screens::render(self, window, cx).into_any_element(),
+            Page::MonitorControls => pages::monitor_controls::render(self, window, cx).into_any_element(),
+            Page::ColorProfiles => pages::color_profiles::render(self, window, cx).into_any_element(),
+            Page::NightAndTiming => pages::night_and_timing::render(self, window, cx).into_any_element(),
             Page::Zones => pages::zones::render(self, window, cx).into_any_element(),
             Page::Windows => pages::windows::render(self, window, cx).into_any_element(),
             Page::Workspaces => pages::workspaces::render(self, window, cx).into_any_element(),

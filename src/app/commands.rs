@@ -63,6 +63,7 @@ pub(super) fn patch_config(app: &mut App, patch: &Value) -> Reply {
     // What Windows' Restart apps was before Seam changed it is the tray's to keep.
     next.restore_apps_saved = app.cfg.restore_apps_saved;
     let remap_turned_on = next.enabled && !app.cfg.enabled;
+    let schedule_turned_on = next.brightness_schedule.on && !app.cfg.brightness_schedule.on;
     let wallpapers_were = app.cfg.wallpapers_enabled;
     app.cfg = next;
     forget_deleted(app);
@@ -77,6 +78,10 @@ pub(super) fn patch_config(app: &mut App, patch: &Value) -> Reply {
         warn_about_ease(app);
     }
     wallpaper_turned(app, wallpapers_were);
+    // Turned on, the schedule sets the level for now at once.
+    if schedule_turned_on {
+        schedule::apply_now(app);
+    }
     publish(app);
     arm_auto_install(app);
     Ok(json!({ "ok": true }))
@@ -125,6 +130,20 @@ pub(super) fn align_finished(app: &mut App) {
     let _ = job.reply.send(if result.is_ok() { Ok(json!({ "ok": true })) } else { refused(message) });
 }
 
+/// Hand a request about the screens to the brightness worker, which answers it.
+fn ask_screens(app: &App, work: ddc::Work, reply: Sender<Reply>) {
+    if let Some(refusal) = ddc::ask(app, work, reply.clone()) {
+        let _ = reply.send(refusal);
+    }
+}
+
+/// Hand a request about color profiles to their worker, which answers it.
+fn ask_color(work: color::Work, reply: Sender<Reply>) {
+    if let Some(refusal) = color::ask(work, reply.clone()) {
+        let _ = reply.send(refusal);
+    }
+}
+
 /// Run one command and answer it, unless a worker will answer it later.
 pub(super) fn run_command(app: &mut App, queued: Queued) {
     let Queued { command, reply, panel, client, assistant } = queued;
@@ -137,6 +156,77 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             }
             return;
         }
+        Command::DisplayState => {
+            if let Some(refusal) = displays::state(app, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
+        Command::DisplaySet { id, change } => {
+            if let Some(refusal) = displays::set(app, id, change, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
+        Command::DisplayKeep => {
+            if let Some(refusal) = displays::keep(app, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
+        Command::DisplayRevert => {
+            if let Some(refusal) = displays::revert(app, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
+        Command::DisplayUndo => {
+            if let Some(refusal) = displays::undo(app, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
+        Command::BrightnessGet => return ask_screens(app, ddc::Work::Get, reply),
+        Command::BrightnessSet { id, level } => return ask_screens(app, ddc::Work::Set { id, level }, reply),
+        Command::BrightnessStep { up } => {
+            let step = app.cfg.brightness_step;
+            return ask_screens(app, ddc::Work::Step { up, step }, reply);
+        }
+        Command::NightState => return ask_screens(app, ddc::Work::NightState, reply),
+        Command::NightSet { on, strength } => return ask_screens(app, ddc::Work::NightSet { on, strength }, reply),
+        Command::NightToggle => return ask_screens(app, ddc::Work::NightToggle { announce: false }, reply),
+        Command::NightSchedule { mode, hours } => {
+            return ask_screens(app, ddc::Work::NightSchedule { mode, hours }, reply);
+        }
+        Command::ScreenOffGet => return ask_screens(app, ddc::Work::ScreenOff, reply),
+        Command::ScreenOffSet { plugged_in, on_battery } => {
+            return ask_screens(app, ddc::Work::SetScreenOff { plugged_in, on_battery }, reply);
+        }
+        Command::DdcCaps { id, refresh } => return ask_screens(app, ddc::Work::Caps { id, refresh }, reply),
+        Command::DdcValues { id, all } => return ask_screens(app, ddc::Work::Values { id, all }, reply),
+        Command::DdcSet { id, code, value } => return ask_screens(app, ddc::Work::Code { id, code, value }, reply),
+        Command::InputSwitch { screen } => {
+            let id = match &screen {
+                api::ScreenRef::Number(n) => app.mons.get(*n as usize - 1).map(|m| m.id.clone()),
+                api::ScreenRef::Id(id) => app.mons.iter().find(|m| &m.id == id).map(|m| m.id.clone()),
+            };
+            let Some(id) = id else {
+                let _ = reply.send(Err(RpcError::new(api::NOT_FOUND, "That screen isn't connected")));
+                return;
+            };
+            return ask_screens(app, ddc::Work::SwitchInput { id, announce: false }, reply);
+        }
+        Command::ColorList { id } => return ask_color(color::Work::List { id }, reply),
+        Command::ColorAdd { id, path } => return ask_color(color::Work::Add { id, path }, reply),
+        Command::ColorDefault { id, file, hdr } => return ask_color(color::Work::Default { id, file, hdr }, reply),
+        Command::ColorRemove { id, file } => return ask_color(color::Work::Remove { id, file }, reply),
+        Command::ColorUninstall { file } => return ask_color(color::Work::Uninstall { file }, reply),
+        Command::ColorPerUser { id, on } => return ask_color(color::Work::PerUser { id, on }, reply),
+        Command::DisplaysOff => {
+            ddc::displays_off();
+            Ok(json!({ "ok": true }))
+        }
+        Command::ScreenPrefs { key, change } => ddc::set_prefs(app, key, &change),
         Command::ScreenTile(Some(number)) if number.checked_sub(1).and_then(|i| app.mons.get(i as usize)).is_none() => {
             Err(RpcError::new(api::NOT_FOUND, "no such screen"))
         }
@@ -284,6 +374,24 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             sync::set_folder(app, path, take, reply.clone());
             return;
         }
+        Command::WorkspaceSwitch { id, name, alongside } => {
+            // A switch that sets the screens first takes the reply, and answers once they are set.
+            app.switch_reply = Some(reply.clone());
+            // The Seam window shows what a switch did, so one asked for while it isn't on screen
+            // (the quick panel closes with its switch) goes the way a shortcut's does.
+            let via = if panel && !crate::tray::panel_visible() { Via::local() } else { Via::api(panel) };
+            let result = start_switch(app, id.as_deref(), name.as_deref(), alongside, via);
+            if app.switch_reply.take().is_none() {
+                return;
+            }
+            result
+        }
+        Command::WorkspaceCaptureDisplay { id } => {
+            if let Some(refusal) = capture_display(app, &id, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
         other => command_result(app, other, panel),
     };
     let _ = reply.send(result);
@@ -376,9 +484,6 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
             Some(session) => restore_session(app, session.workspace()),
             None => Err(RpcError::new(api::NOT_FOUND, "No last session is saved for this desk")),
         },
-        Command::WorkspaceSwitch { id, name, alongside } => {
-            start_switch(app, id.as_deref(), name.as_deref(), alongside, Via::api(panel))
-        }
         Command::WorkspaceMove { id, to } => move_workspace(app, &id, to),
         Command::WorkspaceCopyFromDesk { from } => copy_from_desk(app, &from),
         Command::WorkspaceUpdate { id, workspace } => update_from_panel(app, &id, workspace),

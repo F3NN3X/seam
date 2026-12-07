@@ -55,6 +55,7 @@ impl Panel {
                 let Ok((client, events, state, config)) = session else {
                     let linked = this.update(cx, |this, cx| {
                         this.client = None;
+                        this.levels.clear_sending();
                         this.moving = false;
                         this.set_state(None);
                         this.setup_unlinked(cx);
@@ -76,12 +77,21 @@ impl Panel {
                     }
                     this.was_linked = true;
                     this.client = Some(client.clone());
+                    this.levels.clear_sending();
                     this.moving = false;
                     if this.apply(state, config) {
                         this.open_setup(window, cx);
                     }
                     this.refresh_folder(cx);
                     pages::workspaces::refresh_wallpaper(this, cx);
+                    // A change may be waiting to be kept from before this window opened.
+                    pages::screens::refresh(this, window, cx);
+                    if this.page == Page::Screens {
+                        pages::screens::refresh_brightness(this, window, cx);
+                    }
+                    if this.page == Page::NightAndTiming {
+                        pages::night_and_timing::open(this, window, cx);
+                    }
                     if let Some(id) = this.close_ask.take() {
                         this.show(Page::Workspaces, None, window, cx);
                         pages::workspaces::ask_to_close(this, &id, window, cx);
@@ -117,7 +127,21 @@ impl Panel {
                                 pages::workspaces::ask_to_close(this, id, window, cx);
                             }
                         }
+                        // Refresh rate, scale and HDR aren't in the state, so look again on each one.
+                        if event.kind == "state.changed"
+                            && (matches!(this.page, Page::Screens | Page::MonitorControls)
+                                || this.display_until.is_some())
+                        {
+                            pages::screens::refresh(this, window, cx);
+                        }
                         match event.kind.as_str() {
+                            "display.outcome" => {
+                                pages::screens::outcome(&event.data, window, cx);
+                                pages::screens::refresh(this, window, cx);
+                                if this.page == Page::Screens {
+                                    pages::screens::refresh_brightness(this, window, cx);
+                                }
+                            }
                             "workspace.switching" => this.switching(&event.data, window, cx),
                             "workspace.switched" => this.switched(&event.data, window, cx),
                             "wallpaper.changed" | "wallpaper.failed" | "desk.changed" => {
@@ -421,13 +445,12 @@ impl Panel {
 
 type Session = (Client, Receiver<Event>, State, Value);
 
+/// The events the window follows. `display` carries whether a change waits to be kept.
+const TOPICS: &[&str] = &["state", "desk", "workspace", "update", "lineup", "panel", "config", "wallpaper", "display"];
+
 fn connect(token: &str) -> Result<Session, CallError> {
     let mut client = Client::connect("panel", Some(token))?;
-    let events = Client::subscribe(
-        "panel",
-        Some(token),
-        &["state", "desk", "workspace", "update", "lineup", "panel", "config", "wallpaper"],
-    )?;
+    let events = Client::subscribe("panel", Some(token), TOPICS)?;
     let state = client.call("state.get", json!({}))?;
     let state = serde_json::from_value(state).map_err(std::io::Error::other)?;
     let config = client.call("config.get", json!({}))?;
@@ -436,4 +459,17 @@ fn connect(token: &str) -> Result<Session, CallError> {
 
 fn next_event(events: &Mutex<Receiver<Event>>) -> Option<Event> {
     events.lock().ok()?.recv().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TOPICS;
+    use seam::api::topic_of;
+
+    #[test]
+    fn the_window_gets_the_events_it_handles() {
+        for kind in ["state.changed", "display.outcome", "workspace.switched", "wallpaper.changed", "desk.changed"] {
+            assert!(TOPICS.contains(&topic_of(kind)), "{kind} isn't subscribed");
+        }
+    }
 }

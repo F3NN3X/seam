@@ -2,6 +2,7 @@
 
 use crate::panel::Page;
 use seam::config::Config;
+use seam::display::{Range, Schedule, ScreenPrefs};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::LazyLock;
@@ -42,6 +43,11 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Line up screens", &["/hotkeys/line_up"]),
     (Page::Shortcuts, "Pause or resume pointer remap", &["/hotkeys/pause"]),
     (Page::Shortcuts, "Pause Seam", &["/hotkeys/pause_seam"]),
+    (Page::Shortcuts, "Raise brightness", &["/hotkeys/brightness_up"]),
+    (Page::Shortcuts, "Lower brightness", &["/hotkeys/brightness_down"]),
+    (Page::Shortcuts, "Turn displays off", &["/hotkeys/displays_off"]),
+    (Page::Shortcuts, "Turn Night light on or off", &["/hotkeys/night_light"]),
+    (Page::Shortcuts, "Brightness step", &["/brightness_step"]),
     (Page::Shortcuts, "Move window left", &["/hotkeys/move_left"]),
     (Page::Shortcuts, "Move window right", &["/hotkeys/move_right"]),
     (Page::Shortcuts, "Move window up", &["/hotkeys/move_up"]),
@@ -90,6 +96,8 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Switch to previous workspace", &["/hotkeys/workspace_prev"]),
     (Page::Shortcuts, "Move window to next workspace", &["/hotkeys/add_to_next"]),
     (Page::Shortcuts, "Move window to previous workspace", &["/hotkeys/add_to_prev"]),
+    (Page::NightAndTiming, "Brightness by time of day", &["/brightness_schedule/on", "/brightness_schedule/steps"]),
+    (Page::NightAndTiming, "Smooth transition", &["/brightness_schedule/smooth"]),
     (Page::General, "Offer to line up new screens", &["/ask_new_desks"]),
     (Page::General, "Who reopens the apps", &["/restore_apps"]),
     (Page::General, "Clicking the tray icon", &["/tray_click"]),
@@ -103,6 +111,20 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::About, "Include pre-releases", &["/updates/prerelease"]),
 ];
 
+type Differs = fn(&ScreenPrefs) -> bool;
+
+/// A screen's own settings on Monitor controls, and what makes each differ. The config keeps them under each
+/// screen's key, so a row is marked when any screen's differs.
+const SCREEN_ROWS: &[(&str, Differs)] = &[
+    ("Lowest brightness", |p| p.range != Range::FULL),
+    ("Highest brightness", |p| p.range != Range::FULL),
+    ("Brightness code", |p| p.brightness_code.is_some()),
+    ("Block DDC/CI on this screen", |p| p.blocked),
+    ("Add a control by code", |p| !p.extra_codes.is_empty()),
+    ("Switch input with a shortcut", |p| p.inputs.is_some()),
+    ("Show in the quick panel", |p| !p.quick_codes.is_empty()),
+];
+
 /// `config` as JSON, with the choices that have an effective value written out: an
 /// unset `workspaces_update_closed` reads as what the older flag says, so a file that
 /// never set it and one that sets Keep compare equal. A switch that is left out of the file
@@ -114,9 +136,22 @@ fn normalised(config: &Config) -> Value {
     if let Some(fields) = value.as_object_mut() {
         fields.entry("workspaces_offer_restore").or_insert(Value::Bool(false));
         fields.entry("workspaces_switch_label").or_insert(Value::Bool(true));
+        // The schedule is left out of the file while it is the default.
+        fields
+            .entry("brightness_schedule")
+            .or_insert_with(|| serde_json::to_value(Schedule::default()).unwrap_or_default());
         // Keys with no default are left out of the file while unset.
         if let Some(keys) = fields.get_mut("hotkeys").and_then(Value::as_object_mut) {
-            for key in ["workspace_next", "workspace_prev", "add_to_next", "add_to_prev"] {
+            for key in [
+                "workspace_next",
+                "workspace_prev",
+                "add_to_next",
+                "add_to_prev",
+                "brightness_up",
+                "brightness_down",
+                "displays_off",
+                "night_light",
+            ] {
                 keys.entry(key).or_insert(Value::Null);
             }
         }
@@ -128,7 +163,12 @@ static DEFAULT: LazyLock<Value> = LazyLock::new(|| normalised(&Config::default()
 
 /// The titles of `page`'s rows whose value in `config` isn't the default.
 pub fn titles(page: Page, config: &Config) -> HashSet<&'static str> {
-    differing(page, &normalised(config), &DEFAULT)
+    let mut titles = differing(page, &normalised(config), &DEFAULT);
+    if page == Page::MonitorControls {
+        let changed = |(_, differs): &&(&str, Differs)| config.screens.values().any(differs);
+        titles.extend(SCREEN_ROWS.iter().filter(changed).map(|(title, _)| *title));
+    }
+    titles
 }
 
 fn differing(page: Page, now: &Value, default: &Value) -> HashSet<&'static str> {
@@ -181,6 +221,30 @@ mod tests {
         for (page, title, _) in ROWS {
             let found = ENTRIES.iter().any(|e| e.page == *page && e.title == *title);
             assert!(found, "{} {title} isn't a search entry", page.title());
+        }
+    }
+
+    #[test]
+    fn a_schedule_and_a_screens_own_settings_name_their_rows() {
+        let mut config = Config::default();
+        assert!(titles(Page::NightAndTiming, &config).is_empty());
+        assert!(titles(Page::MonitorControls, &config).is_empty());
+        config.brightness_schedule.smooth = !config.brightness_schedule.smooth;
+        assert_eq!(titles(Page::NightAndTiming, &config), HashSet::from(["Smooth transition"]));
+        let blocked = ScreenPrefs { blocked: true, range: Range(10, 90), ..ScreenPrefs::default() };
+        config.screens.insert("screen".into(), blocked);
+        assert_eq!(
+            titles(Page::MonitorControls, &config),
+            HashSet::from(["Block DDC/CI on this screen", "Lowest brightness", "Highest brightness"])
+        );
+        assert!(titles(Page::Screens, &config).is_empty());
+    }
+
+    #[test]
+    fn every_screen_row_is_a_search_entry_of_monitor_controls() {
+        for (title, _) in SCREEN_ROWS {
+            let found = ENTRIES.iter().any(|e| e.page == Page::MonitorControls && e.title == *title);
+            assert!(found, "{title} isn't a search entry");
         }
     }
 

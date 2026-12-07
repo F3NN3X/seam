@@ -29,6 +29,7 @@ impl Config {
                 }
                 c.migrate_sign_in();
                 c.clean_items();
+                c.repair_screens();
                 // Only the shared file has a stamp.
                 c.sync = None;
                 c
@@ -67,13 +68,14 @@ impl Config {
             c.migrate_v1();
         }
         c.migrate_sign_in();
+        c.repair_screens();
         // A settings file shouldn't point this PC at another one's folder.
         (c.config_folder, c.sync) = (None, None);
         for desk in c.desks.values_mut() {
             let clean = |saved: &[serde_json::Value]| {
                 let typed = crate::workspace::without_open_with(&crate::workspace::without_places(saved));
                 // An item that passes its check stays, a startup command never does (D737).
-                crate::workspace::clean_imported_items(&typed)
+                crate::workspace::display::without_display(&crate::workspace::clean_imported_items(&typed))
             };
             desk.workspaces = clean(&desk.workspaces);
             // The last session never saves them, so one in a file is dropped too.

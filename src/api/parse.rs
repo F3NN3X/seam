@@ -3,7 +3,7 @@
 use super::*;
 use crate::workspace::Edit;
 
-fn str_param(params: &Value, key: &str) -> Result<Option<String>, RpcError> {
+pub(super) fn str_param(params: &Value, key: &str) -> Result<Option<String>, RpcError> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
@@ -144,6 +144,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "workspace.switch" => workspace_switch(p)?,
         "workspace.capture" => workspace_capture(p)?,
         "workspace.capture_preview" => Command::WorkspaceCapturePreview { into: str_param(p, "into")? },
+        "workspace.capture_display" => Command::WorkspaceCaptureDisplay { id: id_param(p)? },
         "workspace.update" => workspace_update(p)?,
         "workspace.add_window" => workspace_add_window(p)?,
         "workspace.create" => Command::WorkspaceCreate { name: name_param(p)? },
@@ -183,6 +184,32 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "workspace.set_default" => Command::WorkspaceSetDefault(str_param(p, "id")?),
         "wallpaper.set" => wallpaper_set(p)?,
         "wallpaper.state" => Command::WallpaperState,
+        "display.state" => Command::DisplayState,
+        "display.set" => display_set(p)?,
+        "display.keep" => Command::DisplayKeep,
+        "display.revert" => Command::DisplayRevert,
+        "display.undo" => Command::DisplayUndo,
+        "brightness.get" => Command::BrightnessGet,
+        "brightness.set" => ddc::brightness_set(p)?,
+        "brightness.step" => ddc::brightness_step(p)?,
+        "ddc.caps" => ddc::caps(p)?,
+        "ddc.values" => ddc::values(p)?,
+        "ddc.set" => ddc::set(p)?,
+        "input.switch" => ddc::input_switch(p)?,
+        "color.list" => color::list(p)?,
+        "color.add" => color::add(p)?,
+        "color.default" => color::default(p)?,
+        "color.remove" => color::remove(p)?,
+        "color.uninstall" => color::uninstall(p)?,
+        "color.per_user" => color::per_user(p)?,
+        "night.state" => Command::NightState,
+        "night.set" => night::set(p)?,
+        "night.toggle" => Command::NightToggle,
+        "night.schedule" => night::schedule(p)?,
+        "power.screen_off" => Command::ScreenOffGet,
+        "power.set_screen_off" => night::set_screen_off(p)?,
+        "displays.off" => Command::DisplaysOff,
+        "screen.prefs" => ddc::prefs(p)?,
         "autoapply.set" => Command::AutoApplySet(on_param(p)?),
         "cursor_easing.set" => Command::CursorEasingSet(on_param(p)?),
         "remap.set" => Command::RemapSet(on_param(p)?),
@@ -286,7 +313,54 @@ fn workspace_switch(p: &Value) -> Result<Command, RpcError> {
     Ok(Command::WorkspaceSwitch { id, name, alongside })
 }
 
-fn id_param(p: &Value) -> Result<String, RpcError> {
+/// `display.set`: the screen's `id` and exactly one change to it.
+fn display_set(p: &Value) -> Result<Command, RpcError> {
+    use crate::display::Change;
+    let bad = |message: &str| RpcError::new(INVALID_PARAMS, message);
+    let id = id_param(p)?;
+    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
+    // Sizes and rates a screen could have; more is a mistake, and would wrap in the position sums.
+    let up_to = |v: Option<&Value>, most: u32| v.and_then(number).filter(|n| *n <= most);
+    let mut changes = Vec::new();
+    if let Some(mode) = p.get("mode") {
+        let (Some(width), Some(height), Some(hz)) =
+            (up_to(mode.get("width"), 65_535), up_to(mode.get("height"), 65_535), up_to(mode.get("hz"), 1_000))
+        else {
+            return Err(bad("mode must have a width and height up to 65535 and an hz up to 1000, all above 0"));
+        };
+        changes.push(Change::Mode { width, height, hz });
+    }
+    if let Some(rotation) = p.get("rotation") {
+        match rotation.as_u64() {
+            Some(d @ (0 | 90 | 180 | 270)) => changes.push(Change::Rotation(d as u32)),
+            _ => return Err(bad("rotation must be 0, 90, 180 or 270")),
+        }
+    }
+    if let Some(scale) = p.get("scale") {
+        let Some(pct) = number(scale) else { return Err(bad("scale must be a percentage")) };
+        changes.push(Change::Scale(pct));
+    }
+    if let Some(hdr) = p.get("hdr") {
+        let Some(on) = hdr.as_bool() else { return Err(bad("hdr must be true or false")) };
+        changes.push(Change::Hdr(on));
+    }
+    if let Some(active) = p.get("active") {
+        let Some(on) = active.as_bool() else { return Err(bad("active must be true or false")) };
+        changes.push(Change::Active(on));
+    }
+    if let Some(primary) = p.get("primary") {
+        if primary.as_bool() != Some(true) {
+            return Err(bad("primary must be true"));
+        }
+        changes.push(Change::Primary);
+    }
+    match changes[..] {
+        [change] => Ok(Command::DisplaySet { id, change }),
+        _ => Err(bad("give exactly one of mode, rotation, scale, hdr, active and primary")),
+    }
+}
+
+pub(super) fn id_param(p: &Value) -> Result<String, RpcError> {
     str_param(p, "id")?.ok_or_else(|| RpcError::new(INVALID_PARAMS, "id is required"))
 }
 
@@ -640,11 +714,32 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         Command::AppQuit
         | Command::WorkspaceCapture { .. }
         | Command::WorkspaceCapturePreview { .. }
+        | Command::WorkspaceCaptureDisplay { .. }
         | Command::SessionRestore
         | Command::WorkspaceSetDefault(_)
         | Command::WorkspaceMinimizeUndo => peer.panel || peer.own_image,
         Command::UpdateReady => peer.own_image,
-        Command::ConfigFolder | Command::WallpaperState => peer.panel || peer.own_image,
+        Command::ConfigFolder
+        | Command::WallpaperState
+        | Command::DisplayState
+        | Command::DisplaySet { .. }
+        | Command::DisplayKeep
+        | Command::DisplayRevert
+        | Command::DisplayUndo
+        | Command::BrightnessGet
+        | Command::DdcCaps { .. }
+        | Command::DdcValues { .. }
+        | Command::DdcSet { .. }
+        | Command::ColorList { .. }
+        | Command::ColorAdd { .. }
+        | Command::ColorDefault { .. }
+        | Command::ColorRemove { .. }
+        | Command::ColorUninstall { .. }
+        | Command::ColorPerUser { .. }
+        | Command::NightSchedule { .. }
+        | Command::ScreenOffGet
+        | Command::ScreenOffSet { .. }
+        | Command::ScreenPrefs { .. } => peer.panel || peer.own_image,
         _ => true,
     };
     permitted.then_some(()).ok_or_else(|| RpcError::new(FORBIDDEN, "Only Seam can do that"))
@@ -738,6 +833,74 @@ mod tests {
         assert_eq!(parse_request(&state, own).map(|(_, c)| c), Ok(Command::WallpaperState));
         assert_eq!(parse_request(&state, panel).map(|(_, c)| c), Ok(Command::WallpaperState));
         assert_eq!(parse_request(&state, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+    }
+
+    #[test]
+    fn display_state_is_panel_or_seam() {
+        let panel = Peer { panel: true, api_enabled: true, ..Peer::default() };
+        let anyone = Peer { api_enabled: true, ..Peer::default() };
+        let own = Peer { own_image: true, ..Peer::default() };
+        let state = r#"{"jsonrpc":"2.0","id":1,"method":"display.state","params":{}}"#;
+        assert_eq!(parse_request(state, own).map(|(_, c)| c), Ok(Command::DisplayState));
+        assert_eq!(parse_request(state, panel).map(|(_, c)| c), Ok(Command::DisplayState));
+        assert_eq!(parse_request(state, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+    }
+
+    #[test]
+    fn display_changes_are_panel_or_seam_and_take_one_change() {
+        use crate::display::Change;
+        let panel = Peer { panel: true, api_enabled: true, ..Peer::default() };
+        let anyone = Peer { api_enabled: true, ..Peer::default() };
+        let own = Peer { own_image: true, ..Peer::default() };
+        let line =
+            |method: &str, params: &str| format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
+        let set = |change: Change| Ok(Command::DisplaySet { id: "m".into(), change });
+        let cases = [
+            (r#"{"mode":{"width":3840,"height":2160,"hz":240}}"#, Change::Mode { width: 3840, height: 2160, hz: 240 }),
+            (r#"{"rotation":270}"#, Change::Rotation(270)),
+            (r#"{"scale":150}"#, Change::Scale(150)),
+            (r#"{"hdr":false}"#, Change::Hdr(false)),
+            (r#"{"active":true}"#, Change::Active(true)),
+            (r#"{"primary":true}"#, Change::Primary),
+        ];
+        for (body, change) in cases {
+            let params = format!(r#"{{"id":"m",{}"#, &body[1..]);
+            assert_eq!(parse_request(&line("display.set", &params), panel).map(|(_, c)| c), set(change), "{body}");
+            assert_eq!(parse_request(&line("display.set", &params), own).map(|(_, c)| c), set(change), "{body}");
+            assert_eq!(parse_request(&line("display.set", &params), anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+        }
+        let bad = [
+            r#"{}"#,
+            r#"{"rotation":90}"#,
+            r#"{"id":"m"}"#,
+            r#"{"id":"m","rotation":45}"#,
+            r#"{"id":"m","rotation":"90"}"#,
+            r#"{"id":"m","scale":0}"#,
+            r#"{"id":"m","scale":"150"}"#,
+            r#"{"id":"m","hdr":1}"#,
+            r#"{"id":"m","active":null}"#,
+            r#"{"id":"m","primary":false}"#,
+            r#"{"id":"m","mode":{"width":1920,"height":1080}}"#,
+            r#"{"id":"m","mode":{"width":0,"height":1080,"hz":60}}"#,
+            r#"{"id":"m","mode":{"width":4000000000,"height":1080,"hz":60}}"#,
+            r#"{"id":"m","mode":{"width":1920,"height":1080,"hz":5000}}"#,
+            r#"{"id":"m","scale":150,"hdr":true}"#,
+            r#"{"id":5,"scale":150}"#,
+        ];
+        for params in bad {
+            let refused = parse_request(&line("display.set", params), panel).map_err(|(_, e)| e.code);
+            assert_eq!(refused, Err(INVALID_PARAMS), "{params}");
+        }
+        for (method, command) in [
+            ("display.keep", Command::DisplayKeep),
+            ("display.revert", Command::DisplayRevert),
+            ("display.undo", Command::DisplayUndo),
+        ] {
+            let request = line(method, "{}");
+            assert_eq!(parse_request(&request, panel).map(|(_, c)| c), Ok(command.clone()));
+            assert_eq!(parse_request(&request, own).map(|(_, c)| c), Ok(command));
+            assert_eq!(parse_request(&request, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+        }
     }
 
     #[test]
@@ -992,6 +1155,16 @@ mod tests {
                 Command::WorkspaceCapturePreview { into: Some("ws_1".into()) },
             ),
             (request("workspace.capture_preview", "{}"), own, Command::WorkspaceCapturePreview { into: None }),
+            (
+                request("workspace.capture_display", r#"{"id":"ws_1"}"#),
+                panel,
+                Command::WorkspaceCaptureDisplay { id: "ws_1".into() },
+            ),
+            (
+                request("workspace.capture_display", r#"{"id":"ws_1"}"#),
+                own,
+                Command::WorkspaceCaptureDisplay { id: "ws_1".into() },
+            ),
             (request("cursor_easing.set", r#"{"on":true}"#), panel, Command::CursorEasingSet(true)),
             (request("layout.show", r#"{"view":"windows"}"#), panel, Command::LayoutShow(LayoutView::Windows)),
             (request("app.quit", "{}"), panel, Command::AppQuit),
@@ -1065,6 +1238,8 @@ mod tests {
             (request("workspace.capture", r#"{"token":"t","take":[0],"closed":{"1":"hide"}}"#), panel, INVALID_PARAMS),
             (request("workspace.capture_preview", "{}"), anyone, FORBIDDEN),
             (request("workspace.capture_preview", r#"{"into":3}"#), panel, INVALID_PARAMS),
+            (request("workspace.capture_display", r#"{"id":"ws_1"}"#), anyone, FORBIDDEN),
+            (request("workspace.capture_display", "{}"), panel, INVALID_PARAMS),
             (request("app.quit", "{}"), anyone, FORBIDDEN),
             (request("cursor_easing.set", r#"{"on":true}"#), anyone, FORBIDDEN),
             (request("cursor_easing.set", r#"{"on":true}"#), own, FORBIDDEN),
@@ -1158,6 +1333,7 @@ mod tests {
             ("workspace.update", r#"{"id":"ws_1","workspace":{}}"#),
             ("workspace.capture", r#"{"into":"ws_1"}"#),
             ("workspace.capture_preview", r#"{"into":"ws_1"}"#),
+            ("workspace.capture_display", r#"{"id":"ws_1"}"#),
             ("workspace.set_default", r#"{"id":"ws_1"}"#),
             ("window.fit", "{}"),
             ("window.stack_cycle", r#"{"dir":"next"}"#),

@@ -14,6 +14,7 @@ mod assist;
 mod capture;
 mod close;
 mod copy;
+pub mod display;
 mod export;
 mod geometry;
 mod items;
@@ -455,6 +456,14 @@ pub struct Workspace {
     /// (D781). An older Seam that edits it drops it, and it is for all screens again.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
+    /// The screens' own settings a switch puts back, opt-in. They stay on this PC: the settings
+    /// folder never carries them. A block this build can't read is dropped, not the workspace.
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_display")]
+    pub display: Option<display::DisplaySettings>,
+}
+
+fn lenient_display<'de, D: Deserializer<'de>>(d: D) -> Result<Option<display::DisplaySettings>, D::Error> {
+    Ok(Option::<Value>::deserialize(d)?.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 impl Default for Workspace {
@@ -470,6 +479,7 @@ impl Default for Workspace {
             windows: Vec::new(),
             zones: BTreeMap::new(),
             scope: None,
+            display: None,
         }
     }
 }
@@ -573,9 +583,10 @@ impl Session {
             open_windows: OpenWindows::Move,
             show_all: false,
             windows: self.windows,
-            // A restore never changes a screen's layout.
+            // A restore never changes a screen's layout, or the screens' own settings.
             zones: BTreeMap::new(),
             scope: None,
+            display: None,
         }
     }
 }

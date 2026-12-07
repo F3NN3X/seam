@@ -24,6 +24,8 @@ const SHARED_TOP: &[&str] = &[
     "app_rules",
     "custom_layouts",
     "pointer",
+    "brightness_step",
+    "screens",
     "restore_session",
     "desks",
 ];
@@ -57,9 +59,11 @@ fn every_field_set() -> Value {
         workspaces_update_closed: Some(ClosedApps::Keep),
         workspaces_offer_restore: true,
         wallpapers_enabled: true,
+        brightness_schedule: Schedule { on: true, ..Schedule::default() },
         custom_layouts: vec![json!(1)],
         restore_apps_saved: Some(1),
         seen: vec!["x".into()],
+        screens: BTreeMap::from([("k".to_string(), ScreenPrefs { blocked: true, ..ScreenPrefs::default() })]),
         desks: BTreeMap::from([("sig".to_string(), desk)]),
         config_folder: Some(r"D:\Sync".into()),
         sync: Some(SyncStamp { pc: "PC".into(), at: 1 }),
@@ -263,6 +267,10 @@ fn partial_or_empty_folder_file_is_retried_not_applied() {
     let v1 = br#"{"layouts": {"desk": []}}"#;
     let Attempt::Take(config) = attempt(v1, 0) else { panic!("v1 file wasn't taken") };
     assert!(config.desks.contains_key("desk") && config.version == CURRENT_VERSION);
+    // What a hand edit leaves among the screens is repaired, as on a local load.
+    let step = json!({ "version": CURRENT_VERSION, "brightness_step": u32::MAX }).to_string();
+    let Attempt::Take(config) = attempt(step.as_bytes(), 0) else { panic!("file wasn't taken") };
+    assert_eq!(config.brightness_step, 100);
 }
 
 #[test]
@@ -362,6 +370,31 @@ fn terminal_row(sealed: Option<&str>) -> Value {
 
 fn with_row(row: Value) -> Value {
     json!({ "version": 2, "desks": { "sig": { "name": "d", "workspaces": [{ "id": "w1", "name": "A", "windows": [row] }] } } })
+}
+
+#[test]
+fn display_settings_never_reach_the_shared_file_and_stay_local() {
+    let display = json!({ "on": true, "keeps": ["hdr"], "screens": { "GBT3214/1": { "hdr": true } }, "saved_at": 5 });
+    let ws = |id: &str, display: Option<&Value>| {
+        let mut ws = json!({ "id": id, "name": id, "windows": [] });
+        if let Some(d) = display {
+            ws["display"] = d.clone();
+        }
+        ws
+    };
+    let whole = json!({ "version": 2, "desks": { "sig": { "name": "d", "workspaces": [ws("w1", Some(&display))] } } });
+    // One going out carries none.
+    let (shared, _) = split(&whole);
+    assert!(shared["desks"]["sig"]["workspaces"][0].get("display").is_none());
+    // One synced in keeps this PC's, whatever the folder's file says, and one new here has none.
+    let other = json!({ "on": false });
+    let mut theirs = json!({ "version": 2, "desks": { "sig": { "name": "d",
+        "workspaces": [ws("w1", Some(&other)), ws("w2", Some(&display))] } } });
+    guard(&mut theirs, &BTreeSet::new());
+    let joined = join(&theirs, &whole);
+    let list = &joined["desks"]["sig"]["workspaces"];
+    assert_eq!(list[0]["display"], display);
+    assert!(list[1].get("display").is_none());
 }
 
 #[test]

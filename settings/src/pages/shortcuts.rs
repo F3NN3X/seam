@@ -3,11 +3,12 @@
 use crate::panel::Panel;
 use crate::theme::palette;
 use crate::theme::tokens::{self, text_style};
-use crate::ui::{self, Row, card, keycaps, row_with, section};
+use crate::ui::{self, Choice, Row, card, keycaps, row_with, section};
 use catalog::{Group, Item, Section};
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
+use serde_json::json;
 
 mod catalog;
 mod clash;
@@ -21,6 +22,10 @@ fn caption(action: &str) -> Option<&'static str> {
         "quick_layout" => Some("Pick this screen's layout from the keyboard"),
         "divider_menu" => Some("Share or take out the focused snapped window"),
         "pause_seam" => Some("Pause or resume everything Seam does"),
+        "brightness_up" => Some("Raise the brightness of every screen that takes it, by the brightness step"),
+        "brightness_down" => Some("Lower the brightness of every screen that takes it, by the brightness step"),
+        "displays_off" => Some("Put every screen to sleep until a key or the mouse wakes it"),
+        "night_light" => Some("Turn Windows' Night light on if it is off, and off if it is on"),
         "fit_group" => Some("Stretch the focused window's group to fill its screen"),
         "stack_next" => Some("Put the next window of the focused window's stack on top"),
         "float_tile" => Some("Take the focused window out of smart tiling, or put it back in"),
@@ -42,6 +47,7 @@ fn caption(action: &str) -> Option<&'static str> {
         "workspace_prev" => Some("Switch to the workspace before the one in use, going round at the start"),
         "add_to_next" => Some("Take the focused window out of the workspace in use and add it to the next one"),
         "add_to_prev" => Some("Take the focused window out of the workspace in use and add it to the previous one"),
+        a if a.starts_with("input:") => Some("Go between the screen's two inputs, set on Monitor controls"),
         a if a.starts_with("add_to_") => {
             Some("Add the focused window to this workspace, counted in the order of the Workspaces page")
         }
@@ -98,8 +104,46 @@ pub fn shortcut_row(
 
 /// A row for each of `items`.
 fn rows(panel: &Panel, items: &[&Item], cx: &mut Context<Panel>) -> Vec<Row> {
-    let row = |i: &&Item| shortcut_row(panel, i.title.clone(), i.action.clone(), i.combo.as_ref(), (i.slot, None), cx);
-    items.iter().map(row).collect()
+    let mut list = Vec::new();
+    for item in items {
+        list.push(shortcut_row(
+            panel,
+            item.title.clone(),
+            item.action.clone(),
+            item.combo.as_ref(),
+            (item.slot, None),
+            cx,
+        ));
+        // How far the two brightness keys move the screens goes right under them.
+        if item.action == "brightness_down" {
+            list.push(brightness_step(panel, cx));
+        }
+    }
+    list
+}
+
+/// "Brightness step": how much each brightness key changes it.
+fn brightness_step(panel: &Panel, cx: &mut Context<Panel>) -> Row {
+    let p = palette(cx);
+    let view = cx.entity();
+    let step = panel.config.brightness_step;
+    let mut options: Vec<Choice> = [5, 10, 20].map(|n| Choice::new(n.to_string(), format!("{n}%"))).into();
+    if ![5, 10, 20].contains(&step) {
+        options.push(Choice::new(step.to_string(), format!("{step}%")).muted().unlisted());
+    }
+    let pick = ui::select(
+        "brightness-step",
+        "Brightness step",
+        options,
+        &step.to_string(),
+        120.,
+        cx,
+        move |key, window, cx| {
+            let Ok(step) = key.parse::<u32>() else { return };
+            view.update(cx, |panel, cx| panel.patch(json!({ "brightness_step": step }), window, cx));
+        },
+    );
+    ui::row("Brightness step", Some("How much each key changes it".into()), pick, p)
 }
 
 /// "In use" and "All" with how many each lists, and the filter.
@@ -180,7 +224,14 @@ fn not_set_yet(panel: &mut Panel, items: &[Item], window: &mut Window, cx: &mut 
         if inside.is_empty() {
             continue;
         }
-        let titles: Vec<&str> = inside.iter().map(|i| i.title.as_str()).collect();
+        let mut titles: Vec<&str> = inside.iter().map(|i| i.title.as_str()).collect();
+        // Rows that sit with an item but aren't one, or are found under a title with no number in it.
+        if inside.iter().any(|i| i.action == "brightness_down") {
+            titles.push("Brightness step");
+        }
+        if inside.iter().any(|i| i.action.starts_with("input:")) {
+            titles.push("Switch screen's input");
+        }
         let open = panel.disclosure_open(group.title(), &titles);
         list.push(group_row(group, inside.len(), open, window, cx));
         if open {

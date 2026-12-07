@@ -61,6 +61,16 @@ pub fn init(cx: &mut App) -> WindowBackgroundAppearance {
     appearance(on)
 }
 
+/// For a window that floats clear of the rest: no Mica, and the theme's ground clear, so the card the window
+/// draws is all of it that shows, with its rounded corners.
+pub fn init_clear(cx: &mut App) -> WindowBackgroundAppearance {
+    read_motion(cx);
+    read_look(cx);
+    set(false, cx);
+    Theme::update(cx, |theme| theme.colors.background = transparent_black());
+    WindowBackgroundAppearance::Transparent
+}
+
 /// The system's light or dark changed: the theme reloads, and the backdrop is looked at again.
 pub fn follow_system(window: &mut Window, cx: &mut App) {
     Theme::sync_system_appearance(Some(window), cx);

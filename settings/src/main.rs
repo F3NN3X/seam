@@ -8,6 +8,7 @@ mod help;
 mod icons;
 mod pages;
 mod panel;
+mod quick;
 mod search;
 mod theme;
 mod ui;
@@ -17,6 +18,7 @@ use gpui_kit::*;
 use panel::{Page, Panel};
 use seam::api::Client;
 use seam::panelwin;
+use seam::quickpanel;
 use seam::tray;
 use serde_json::json;
 use std::sync::OnceLock;
@@ -93,6 +95,35 @@ impl Target {
     }
 }
 
+/// The quick panel: a small window the tray starts on each click, with its own mutex and window title so
+/// it never refuses or is refused by the Seam window. A second start while it shows closes it, and so
+/// does one that comes right after it closed on losing focus to the click.
+fn quick_panel(token: String) {
+    if quickpanel::close_open_one() || quickpanel::closed_just_now() {
+        return;
+    }
+    let at = arg_after("--at").and_then(|a| quickpanel::parse_anchor(&a));
+    let edge = arg_after("--edge").and_then(|e| quickpanel::Edge::parse(&e));
+    // Asking the tray runs beside gpui starting.
+    let loading = {
+        let token = token.clone();
+        std::thread::spawn(move || quick::load(&token))
+    };
+    application().with_assets(assets::AllAssets).run(move |cx| {
+        // Only once gpui has made the process aware of each screen's scale does Windows say it right.
+        let screen = quickpanel::screen_at(at, edge);
+        let (Some(loaded), Some(screen)) = (loading.join().ok().flatten(), screen) else {
+            cx.quit();
+            return;
+        };
+        init(cx);
+        theme::install(cx);
+        quick::bind_keys(cx);
+        let look = chrome::init_clear(cx);
+        quick::open(loaded, token, screen, look, cx);
+    });
+}
+
 fn main() {
     let _ = STARTED.set(Instant::now());
     // The updater's headless modes, and the installer's. None opens a window.
@@ -106,10 +137,18 @@ fn main() {
         std::process::exit(update::install_main(&version));
     }
     let page = arg_after("--page");
+    let quick = std::env::args().any(|a| a == "--quick");
     let Some(token) = arg_after("--token") else {
-        hand_over_to_tray(page);
+        // The quick panel is only ever started by the tray, which gives it the token.
+        if !quick {
+            hand_over_to_tray(page);
+        }
         return;
     };
+    if quick {
+        quick_panel(token);
+        return;
+    }
     if tray::raise_open_panel() {
         return;
     }

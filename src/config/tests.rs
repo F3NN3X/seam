@@ -712,3 +712,107 @@ fn scope_round_trips() {
     assert_eq!(saved["screen_in_use"], json!({ "b": { "workspace": "w" } }));
     assert_eq!(serde_json::from_value::<Desk>(saved).unwrap(), desk);
 }
+
+#[test]
+fn an_old_config_has_no_screen_settings_and_the_default_step() {
+    let c: Config = serde_json::from_str(r#"{"enabled": false, "hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
+    assert!(c.screens.is_empty() && c.brightness_step == 10);
+    let keys = &c.hotkeys;
+    assert!([&keys.brightness_up, &keys.brightness_down, &keys.displays_off].iter().all(|k| k.is_none()));
+    // Nothing set is nothing written, so an older Seam's file is as it was.
+    let saved = serde_json::to_value(&c).unwrap();
+    assert!(saved.get("screens").is_none() && saved["hotkeys"].get("displays_off").is_none());
+}
+
+#[test]
+fn screen_settings_round_trip_and_default_field_by_field() {
+    let file = json!({ "brightness_step": 5, "screens": {
+        "GBT3214/1": { "blocked": true, "brightness_code": 19, "range": [20, 80], "caps": { "96": [15, 17] }, "extra_codes": [135] },
+        "BNQ7950/2": {},
+    } });
+    let p = scratch("screens", file.to_string().as_bytes());
+    let c = Config::load_from(&p);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    assert_eq!(c.brightness_step, 5);
+    let screen = &c.screens["GBT3214/1"];
+    assert!(screen.blocked && screen.brightness_code == Some(0x13) && screen.range == crate::display::Range(20, 80));
+    assert_eq!((screen.caps[&0x60].clone(), screen.extra_codes.clone()), (vec![0x0F, 0x11], vec![0x87]));
+    // A screen with nothing set has no entry.
+    assert!(!c.screens.contains_key("BNQ7950/2"));
+    let back: Config = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+    assert_eq!(back.screens, c.screens);
+}
+
+#[test]
+fn a_hand_edited_screen_or_step_is_repaired_on_load() {
+    let file = json!({ "brightness_step": 0, "screens": {
+        "a": { "range": [90, 10], "brightness_code": 66, "extra_codes": [2, 135, 135] },
+    } });
+    let p = scratch("screens_repair", file.to_string().as_bytes());
+    let c = Config::load_from(&p);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    assert_eq!(c.brightness_step, 10);
+    assert_eq!(c.screens["a"].extra_codes, vec![0x87]);
+    assert_eq!((c.screens["a"].range, c.screens["a"].brightness_code), (crate::display::Range::FULL, None));
+    let patched = c.patched(&json!({ "brightness_step": 400 })).unwrap();
+    assert_eq!(patched.brightness_step, 100);
+}
+
+#[test]
+fn an_old_config_has_no_brightness_schedule_and_none_is_written_until_one_is_set() {
+    let c: Config = serde_json::from_str(r#"{"enabled": false}"#).unwrap();
+    assert!(c.brightness_schedule.is_default() && c.hotkeys.night_light.is_none());
+    let saved = serde_json::to_value(&c).unwrap();
+    assert!(saved.get("brightness_schedule").is_none() && saved["hotkeys"].get("night_light").is_none());
+}
+
+#[test]
+fn a_brightness_schedule_comes_through_a_patch_checked() {
+    let c = Config::default();
+    let patch = json!({ "brightness_schedule": {
+        "on": true, "smooth": true,
+        "steps": [{ "minute": 1350, "level": 25 }, { "minute": 450, "level": 70 }, { "minute": 450, "level": 5 }, { "minute": 2000, "level": 9 }],
+    } });
+    let patched = c.patched(&patch).unwrap();
+    let schedule = &patched.brightness_schedule;
+    assert!(schedule.on && schedule.smooth);
+    let steps: Vec<(u32, u32)> = schedule.steps.iter().map(|s| (s.minute, s.level)).collect();
+    assert_eq!(steps, [(450, 70), (1350, 25)]);
+    // It round-trips, and turning it off keeps the steps.
+    let back: Config = serde_json::from_value(serde_json::to_value(&patched).unwrap()).unwrap();
+    assert_eq!(back.brightness_schedule, patched.brightness_schedule);
+    let off = patched.patched(&json!({ "brightness_schedule": { "on": false } })).unwrap();
+    assert!(!off.brightness_schedule.on && off.brightness_schedule.steps.len() == 2);
+}
+
+#[test]
+fn the_tray_click_parses_and_defaults_to_opening_seam() {
+    for (text, want) in
+        [("open", TrayClick::Open), ("line_up", TrayClick::LineUp), ("quick_panel", TrayClick::QuickPanel)]
+    {
+        let c: Config = serde_json::from_value(json!({ "tray_click": text })).unwrap();
+        assert_eq!(c.tray_click, want, "{text}");
+        let back: Config = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+        assert_eq!(back.tray_click, want, "{text}");
+    }
+    // A file from before the quick panel has the click it had, and a new one opens Seam.
+    let old: Config = serde_json::from_str(r#"{"enabled": false}"#).unwrap();
+    assert_eq!(old.tray_click, TrayClick::Open);
+    assert_eq!(Config::default().tray_click, TrayClick::Open);
+    assert!(serde_json::from_value::<Config>(json!({ "tray_click": "nonsense" })).is_err());
+    // A patch from the settings window takes it.
+    let patched = Config::default().patched(&json!({ "tray_click": "quick_panel" })).unwrap();
+    assert_eq!(patched.tray_click, TrayClick::QuickPanel);
+}
+
+#[test]
+fn the_screens_a_quick_panel_shows_come_from_an_old_file_unchanged() {
+    let file = json!({ "screens": { "GBT3214/1": { "blocked": true, "extra_codes": [135] } } });
+    let c: Config = serde_json::from_value(file).unwrap();
+    assert!(c.screens["GBT3214/1"].quick_codes.is_empty());
+    let saved = serde_json::to_value(&c).unwrap();
+    assert!(saved["screens"]["GBT3214/1"].get("quick_codes").is_none());
+    // Chosen codes come through a patch, repaired.
+    let patched = c.patched(&json!({ "screens": { "GBT3214/1": { "quick_codes": [18, 2, 18] } } })).unwrap();
+    assert_eq!(patched.screens["GBT3214/1"].quick_codes, vec![0x12]);
+}

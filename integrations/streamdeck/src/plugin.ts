@@ -13,6 +13,7 @@ import {
 	Remap,
 	Desk,
 	FocusOnThisWindow,
+	NightLight,
 	SaveWindows,
 	SnapBack,
 	Spotlight,
@@ -21,6 +22,7 @@ import {
 	Zones,
 } from "./actions/simple.js";
 import { ApplyLayout } from "./actions/apply-layout.js";
+import { SwitchInput } from "./actions/input.js";
 import { FocusWindow, MoveWindow } from "./actions/window.js";
 import { SwitchWorkspace } from "./actions/workspace.js";
 
@@ -48,6 +50,8 @@ streamDeck.actions.registerAction(new ReleasePinned());
 streamDeck.actions.registerAction(new FocusOnThisWindow());
 streamDeck.actions.registerAction(new Spotlight());
 streamDeck.actions.registerAction(new Desk());
+streamDeck.actions.registerAction(new SwitchInput());
+streamDeck.actions.registerAction(new NightLight());
 
 // An error nobody caught must not take the plugin, and so every key, down with it.
 process.on("uncaughtException", (error) => streamDeck.logger.error(`Uncaught: ${error.message}`));

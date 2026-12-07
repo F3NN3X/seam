@@ -6,6 +6,7 @@ pub mod classify;
 pub mod config;
 pub mod desk;
 pub mod direction;
+pub mod display;
 pub mod geom;
 pub mod groups;
 pub mod hotkey;
@@ -45,6 +46,8 @@ pub mod package;
 pub mod panelwin;
 #[cfg(windows)]
 pub mod process;
+#[cfg(windows)]
+pub mod quickpanel;
 #[cfg(windows)]
 pub mod restart_apps;
 #[cfg(windows)]

@@ -1,13 +1,18 @@
 //! Tray app: owns config, tracks monitor changes, runs the hook and the overlay.
 
+mod color;
 mod commands;
+mod ddc;
+mod displays;
 mod escape;
 mod messages;
+mod night;
 mod overview;
 mod pause;
 mod pointer;
 mod report;
 mod restore;
+mod schedule;
 mod session;
 mod share;
 mod signin;
@@ -42,6 +47,7 @@ use crate::{
     spotlight, switch_label, wincontrol, wm,
 };
 use commands::{align_finished, busy, drain_api, patch_config, refused};
+use ddc::answered as ddc_answered;
 use messages::wndproc;
 use pause::{set_paused, standby_check, standby_configure};
 use pointer::{lineup_done, set_cursor_easing, set_remap, start_lineup, warn_about_ease};
@@ -59,7 +65,7 @@ use seam::state::{
 };
 use seam::workspace::{self, Rule, SESSION_ID, Session, Step, Workspace};
 use seam::zones;
-use seam::{autostart, install, package, process, restart_apps, updates};
+use seam::{autostart, install, package, process, quickpanel, restart_apps, updates};
 use serde_json::{Value, json};
 use session::{
     check_restart_apps, end_session, offer_session, pin_closed, query_end_session, reopen_closed, restore_session,
@@ -99,6 +105,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 use workspaces::{Ask, Closing, Minimized, closed, start_close, start_close_here, undo_minimize};
 use workspaces::{OnScreen, Via, copy_from_desk, move_workspace, step, step_add};
+use workspaces::{WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled};
 use workspaces::{Which, create_workspace, edit_workspace, start_add_window, start_group, window_planned};
 use workspaces::{
     apply_hotkeys, aside, capture_job, captured, choose_in_use, desk_workspaces, detected_in_use, drift_checked,
@@ -115,7 +122,15 @@ const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_ALIGNED: u32 = WM_APP + 11;
 /// A worker read the updater's state file.
 const WM_APP_UPDATE: u32 = WM_APP + 13;
+/// A worker finished a change to the screens.
+const WM_APP_DISPLAYED: u32 = WM_APP + 49;
+/// The brightness worker finished a request.
+const WM_APP_DDC: u32 = WM_APP + 51;
 const TIMER_REFRESH: usize = 1;
+/// The minute tick of brightness by time of day.
+const TIMER_SCHEDULE: usize = 47;
+/// Applies the schedule's level once the screens answer, after a resume or the start.
+const TIMER_SCHEDULE_APPLY: usize = 48;
 /// Retries the quick layout overlay's picks the app was too busy for (menu open).
 const TIMER_QUICK: usize = 40;
 /// Retries taking smart tiling's events the app was too busy for (menu open).
@@ -126,6 +141,10 @@ const TIMER_DIVIDER: usize = 41;
 const TIMER_OVERVIEW: usize = 43;
 /// Retries taking the wallpaper worker's reports the app was too busy for (menu open).
 const TIMER_WALLPAPER: usize = 44;
+/// Retries taking the brightness worker's answers, and the veils, the app was too busy for (menu open).
+const TIMER_DDC: usize = 45;
+/// Retries what a workspace's display settings did that the app was too busy for (menu open).
+const TIMER_DISPLAY_SET: usize = 46;
 /// Windows silently removes low-level hooks that ever time out, so re-arm periodically.
 const TIMER_REARM: usize = 2;
 /// Retries API commands the app was too busy for (menu open).
@@ -157,6 +176,8 @@ const TIMER_WINDOW: usize = 13;
 const TIMER_STARTING: usize = 14;
 /// Looks whether the workspace in use needs the restore offer, once the screens have settled.
 const TIMER_RESTORE_OFFER: usize = 15;
+/// A change to the screens wasn't kept in time: put them back.
+const TIMER_DISPLAY: usize = 17;
 /// How long after the refresh, with Keep windows in their zones off.
 const RESTORE_OFFER_AFTER_MS: u32 = 3_000;
 /// The same with it on, in case its run never ends: normally its end starts the look.
@@ -204,6 +225,12 @@ const HOTKEY_FOCUS_ONLY: i32 = 40;
 const HOTKEY_SPOTLIGHT: i32 = 41;
 /// The size menu: share or take out the focused snapped window.
 const HOTKEY_DIVIDER_MENU: i32 = 60;
+/// Raise and lower the brightness of every screen, and turn the displays off.
+const HOTKEY_BRIGHTNESS_UP: i32 = 26;
+const HOTKEY_BRIGHTNESS_DOWN: i32 = 27;
+const HOTKEY_DISPLAYS_OFF: i32 = 28;
+/// Turn Night light on or off.
+const HOTKEY_NIGHT_LIGHT: i32 = 29;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.
@@ -238,6 +265,10 @@ const HOTKEY_ADD_TO_NEXT: i32 = 96;
 const HOTKEY_ADD_TO_PREV: i32 = 97;
 /// One hotkey id per workspace on the desk, from here up.
 const HOTKEY_WORKSPACE: i32 = 100;
+/// One hotkey id per screen with an input pair, from here up to `INPUT_KEYS` of them. Far above the
+/// workspaces', which stop below it, so the two ranges never meet.
+const HOTKEY_INPUT: i32 = 10_000;
+const INPUT_KEYS: usize = 64;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 const ID_LINEUP: usize = 1;
@@ -262,8 +293,12 @@ const ID_FREE_TILING: usize = 13;
 const FREE_TILING_MAX: usize = 7;
 /// Menu ids of the screens in the Tile windows submenu, from here up to the workspaces.
 const ID_TILE_SCREEN: usize = 20;
-/// Menu ids of the workspaces in the submenu, from here up.
+/// Menu ids of the workspaces in the submenu, from here up to the screens' inputs.
 const ID_WORKSPACE: usize = 100;
+/// Menu ids of the screens in the Switch input submenu, from here up, `INPUT_KEYS` at most.
+const ID_INPUT: usize = 10_000;
+/// Turn Night light on or off, above the Switch input items.
+const ID_NIGHT_LIGHT: usize = 20_000;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -541,6 +576,13 @@ struct App {
     spotlight_resume: bool,
     /// The pictures each screen shows, and the worker that shows them (brief K).
     wallpaper: Wallpapers,
+    /// A workspace's display settings going on the screens, and the switch waiting for them.
+    display_job: Option<workspaces::DisplayJob>,
+    /// A refresh has found screens since Seam started, so the next new desk is one plugged in.
+    screens_seen: bool,
+    /// The `workspace.switch` being run now, for a switch that answers once its display settings
+    /// are on the screens to take.
+    switch_reply: Option<Sender<Reply>>,
 }
 
 thread_local! {
@@ -671,11 +713,36 @@ fn open_panel_with(app: &mut App, page: Option<&str>, close: Option<&str>, selec
     started.is_ok()
 }
 
-fn tray_click(app: &mut App) {
+/// Start the quick panel, a window of the settings process that places itself against the taskbar at
+/// the icon's anchor point `at`. A panel that is open closes itself, and so does one that has just
+/// closed on losing focus to this click.
+fn open_quick_panel(app: &mut App, at: (i32, i32)) -> bool {
+    let panel = std::env::current_exe().map(|exe| exe.with_file_name("seam-settings.exe"));
+    quickpanel::allow_foreground();
+    // Which side of the screen the taskbar is on, as Windows says it, for a taskbar that hides.
+    let edge = quickpanel::taskbar_side(at);
+    let started = panel.and_then(|p| {
+        let mut command = std::process::Command::new(p);
+        command.args(["--quick", "--token", &app.token, "--at", &format!("{},{}", at.0, at.1)]);
+        if let Some(edge) = edge {
+            command.args(["--edge", edge.name()]);
+        }
+        command.spawn()
+    });
+    if started.is_err() {
+        notify(app, "Can't open Seam", "seam-settings.exe needs to be next to seam.exe.", BalloonAction::None);
+    }
+    started.is_ok()
+}
+
+fn tray_click(app: &mut App, anchor: WPARAM) {
     match app.cfg.tray_click {
         TrayClick::Open => {
             open_panel(app, None);
         }
         TrayClick::LineUp => start_lineup(app),
+        TrayClick::QuickPanel => {
+            open_quick_panel(app, quickpanel::anchor_of(anchor.0));
+        }
     }
 }

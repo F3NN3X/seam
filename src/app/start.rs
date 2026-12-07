@@ -64,6 +64,8 @@ pub fn run() {
         // After the instance check: only the running instance owns the log.
         log::apply(cfg.debug_log);
         log::info!("seam {} started", env!("CARGO_PKG_VERSION"));
+        // Before anything reads the screens: a change left waiting when Seam stopped goes back.
+        let put_back = displays::recover_at_start();
 
         let Some(hwnd) = create_window() else {
             return;
@@ -74,6 +76,9 @@ pub fn run() {
         snap::tiling_unstrand(&monitors::enumerate());
         start_services(hwnd);
         open_for_launch(hwnd, line_up, updated_from.as_deref(), has_flag("--tray-only"));
+        if put_back {
+            with_app(|a| notify(a, "Seam", displays::PUT_BACK_AT_START, BalloonAction::None));
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -186,6 +191,9 @@ unsafe fn new_app(hwnd: HWND, cfg: Config) -> App {
             restart_apps: false,
             spotlight_resume: false,
             wallpaper,
+            display_job: None,
+            screens_seen: false,
+            switch_reply: None,
         }
     }
 }
@@ -195,6 +203,7 @@ unsafe fn start_services(hwnd: HWND) {
     unsafe {
         with_app(|a| {
             add_icon(a);
+            seam::display::veil::bind(a.hwnd);
             migrate_hotkeys(a);
             // Before the shortcuts, so a game already in front keeps its keys.
             standby_configure(a);
@@ -203,6 +212,10 @@ unsafe fn start_services(hwnd: HWND) {
             refresh(a);
             sync::start(a);
             api_server::start(a.hwnd.0 as isize, a.token.clone(), snapshot(a), &a.cfg.api);
+            schedule::start(a);
+            // The tray menu's Night light item shows what the worker last read.
+            let (reply, _) = std::sync::mpsc::channel();
+            let _ = ddc::ask(a, ddc::Work::NightState, reply);
         });
         SetTimer(Some(hwnd), TIMER_REARM, 60_000, None);
         if with_app(|a| a.packaged) == Some(false) {

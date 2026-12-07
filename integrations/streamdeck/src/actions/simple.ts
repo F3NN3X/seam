@@ -160,6 +160,14 @@ export class PauseSeam extends TitledAction {
 	}
 }
 
+/** Turns Windows' Night light on or off, like the shortcut. Seam's state doesn't say which way it is, so the key has one look. */
+@action({ UUID: "co.f3nn3x.seam.night-light" })
+export class NightLight extends Plain {
+	protected async press(): Promise<void> {
+		await seam.call("night.toggle");
+	}
+}
+
 /** Shows the active desk's name. Pressing it opens the Displays page. */
 @action({ UUID: "co.f3nn3x.seam.desk" })
 export class Desk extends SeamAction {

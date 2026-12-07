@@ -7,6 +7,7 @@ mod assist;
 mod capture;
 mod close;
 mod copy;
+mod display;
 mod in_use;
 mod join;
 mod moved;
@@ -21,6 +22,7 @@ pub(super) use assist::{create_workspace, edit_workspace};
 pub(super) use capture::{captured, quick_save, start_capture, undo_quick_save, update_from_panel, update_workspace};
 pub(super) use close::{Ask, Closing, Minimized, closed, start_close, start_close_here, undo_minimize};
 pub(super) use copy::copy_from_desk;
+pub(in crate::app) use display::{DisplayJob, WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled};
 pub(in crate::app) use in_use::InUse;
 pub(super) use in_use::{
     OnScreen, choose_in_use, detected_in_use, drift_checked, drift_due, forget_deleted, in_use_ids, live_of, meant,
@@ -126,6 +128,10 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         (HOTKEY_COLUMN_LEFT, "column_left".to_string(), keys.column_left.clone()),
         (HOTKEY_COLUMN_RIGHT, "column_right".to_string(), keys.column_right.clone()),
         (HOTKEY_COLUMN_WIDTH, "column_width".to_string(), keys.column_width.clone()),
+        (HOTKEY_BRIGHTNESS_UP, "brightness_up".to_string(), keys.brightness_up.clone()),
+        (HOTKEY_BRIGHTNESS_DOWN, "brightness_down".to_string(), keys.brightness_down.clone()),
+        (HOTKEY_DISPLAYS_OFF, "displays_off".to_string(), keys.displays_off.clone()),
+        (HOTKEY_NIGHT_LIGHT, "night_light".to_string(), keys.night_light.clone()),
     ];
     wanted.extend([
         (HOTKEY_WORKSPACE_NEXT, "workspace_next".to_string(), keys.workspace_next.clone()),
@@ -141,6 +147,9 @@ pub(super) fn apply_hotkeys(app: &mut App) {
     }
     for (id, ws) in (HOTKEY_WORKSPACE..).zip(desk_workspaces(app)) {
         wanted.push((id, format!("workspace:{}", ws.id), ws.hotkey));
+    }
+    for (id, screen) in (HOTKEY_INPUT..).zip(ddc::paired_screens(app)) {
+        wanted.push((id, format!("input:{}", screen.key), screen.hotkey));
     }
     // Standing by, the keys go back to the app in front. A paused Seam keeps the one that resumes it.
     if let Some(why) = standby::reason() {
@@ -224,11 +233,29 @@ pub(super) fn start_switch_job(
         log::info!("workspace {}: its screen isn't connected, so it isn't switched", workspace.name);
         return refused(workspace::SCOPE_GONE);
     }
+    if let Some(refusal) = display::still_setting(app) {
+        return refusal;
+    }
     // What a minimize took belongs to the layout this switch changes. A step and a queue of
-    // Snap backs set their own after.
+    // Snap backs set their own after, which a switch that waits for its screens mustn't undo.
     app.minimized = None;
     app.step_to = None;
     app.put_back_queue.clear();
+    // The screens' own settings go on first, and the windows once they are.
+    if let Some(reply) = display::defer_switch(app, &workspace, arrange_for, alongside, via) {
+        return reply;
+    }
+    switch_windows(app, workspace, arrange_for, alongside, via)
+}
+
+/// The windows of a switch: hand them to the switch worker, on the screens as they are now.
+fn switch_windows(
+    app: &mut App,
+    workspace: Workspace,
+    arrange_for: Option<Duration>,
+    alongside: bool,
+    via: Via,
+) -> Reply {
     log::info!("switching to workspace {}", workspace.name);
     // A hotkey gives the tray the right to take focus. For anyone else this is all it can do.
     let _ = unsafe { AllowSetForegroundWindow(std::process::id()) };

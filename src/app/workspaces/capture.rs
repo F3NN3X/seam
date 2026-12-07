@@ -457,11 +457,15 @@ pub(super) fn check_rows(
     };
     // A client that doesn't know `zones` leaves the screen layouts as they were.
     let keeps_zones = sent.get("zones").is_none();
+    let keeps_display = sent.get("display").is_none_or(Value::is_null);
     let mut sent: Workspace = serde_json::from_value(sent)
         .map_err(|e| RpcError::new(api::REFUSED, format!("That isn't a workspace: {e}")))?;
     if keeps_zones {
         sent.zones = old.zones.clone();
     }
+    // The same for the display settings. What was saved of the screens is the tray's capture: an
+    // edit only turns them on or off and changes the checklist.
+    sent.display = workspace::display::edited(old.display.as_ref(), sent.display.take(), keeps_display);
     // A new scope is a screen of this desk; one kept from an import or a copy may not be (D787).
     let elsewhere = sent.scope.as_deref().is_some_and(|s| !app.mons.iter().any(|m| m.id == s));
     if elsewhere && sent.scope != old.scope {

@@ -878,6 +878,16 @@ pub fn normal_frame(h: HWND, dpi: u32) -> Option<Rect> {
 
 /// The local calendar day of a Unix time, by the Windows time zone.
 pub fn local_date(unix: u64) -> Option<Date> {
+    let local = local_time(unix)?;
+    Some(Date { year: i32::from(local.wYear), month: u32::from(local.wMonth), day: u32::from(local.wDay) })
+}
+
+/// The local hour and minute of a Unix time, by the Windows time zone.
+pub fn local_clock(unix: u64) -> Option<(u32, u32)> {
+    local_time(unix).map(|t| (u32::from(t.wHour), u32::from(t.wMinute)))
+}
+
+fn local_time(unix: u64) -> Option<SYSTEMTIME> {
     // Seconds from 1601 to 1970, then 100 ns ticks.
     let ticks = unix.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
     let file = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
@@ -886,7 +896,7 @@ pub fn local_date(unix: u64) -> Option<Date> {
         FileTimeToSystemTime(&file, &mut utc).ok()?;
         SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()?;
     }
-    Some(Date { year: i32::from(local.wYear), month: u32::from(local.wMonth), day: u32::from(local.wDay) })
+    Some(local)
 }
 
 #[cfg(test)]

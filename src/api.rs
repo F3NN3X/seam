@@ -292,8 +292,20 @@ pub enum Command {
     },
     /// `wallpaper.state`: what each screen shows and where it comes from, and what mine is.
     WallpaperState,
-    /// `display.state`: what Windows has set on each screen, read only.
+    /// `display.state`: what Windows has set on each screen, a change waiting to be kept, and
+    /// whether the last change can be undone.
     DisplayState,
+    /// `display.set`: change one screen. A change that can blank it waits to be kept.
+    DisplaySet {
+        id: String,
+        change: crate::display::Change,
+    },
+    /// `display.keep`: keep the change that is waiting.
+    DisplayKeep,
+    /// `display.revert`: put the screens back as they were before the change that is waiting.
+    DisplayRevert,
+    /// `display.undo`: put back the last change that didn't wait to be kept.
+    DisplayUndo,
     /// "Put apps in place when they open".
     AutoApplySet(bool),
     /// Windows' "Ease cursor movement between displays". Only on is carried out.

@@ -37,7 +37,7 @@ pub(super) fn gdi_name(adapter: LUID, source: u32) -> Option<Vec<u16>> {
 }
 
 /// Mode `i` of a GDI source, or with `ENUM_CURRENT_SETTINGS` its current one.
-fn devmode(gdi: &[u16], i: u32) -> Option<DEVMODEW> {
+pub(super) fn devmode(gdi: &[u16], i: u32) -> Option<DEVMODEW> {
     let mut dm = DEVMODEW { dmSize: size_of::<DEVMODEW>() as u16, ..Default::default() };
     unsafe { EnumDisplaySettingsW(PCWSTR(gdi.as_ptr()), ENUM_DISPLAY_SETTINGS_MODE(i), &mut dm) }
         .as_bool()

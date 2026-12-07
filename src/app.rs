@@ -1,6 +1,7 @@
 //! Tray app: owns config, tracks monitor changes, runs the hook and the overlay.
 
 mod commands;
+mod displays;
 mod escape;
 mod messages;
 mod overview;
@@ -115,6 +116,8 @@ const WM_APP_TRAY: u32 = WM_APP + 1;
 const WM_APP_ALIGNED: u32 = WM_APP + 11;
 /// A worker read the updater's state file.
 const WM_APP_UPDATE: u32 = WM_APP + 13;
+/// A worker finished a change to the screens.
+const WM_APP_DISPLAYED: u32 = WM_APP + 49;
 const TIMER_REFRESH: usize = 1;
 /// Retries the quick layout overlay's picks the app was too busy for (menu open).
 const TIMER_QUICK: usize = 40;
@@ -157,6 +160,8 @@ const TIMER_WINDOW: usize = 13;
 const TIMER_STARTING: usize = 14;
 /// Looks whether the workspace in use needs the restore offer, once the screens have settled.
 const TIMER_RESTORE_OFFER: usize = 15;
+/// A change to the screens wasn't kept in time: put them back.
+const TIMER_DISPLAY: usize = 17;
 /// How long after the refresh, with Keep windows in their zones off.
 const RESTORE_OFFER_AFTER_MS: u32 = 3_000;
 /// The same with it on, in case its run never ends: normally its end starts the look.
@@ -541,6 +546,8 @@ struct App {
     spotlight_resume: bool,
     /// The pictures each screen shows, and the worker that shows them (brief K).
     wallpaper: Wallpapers,
+    /// The change to the screens waiting to be kept, and the one `display.undo` takes back.
+    changes: displays::Changes,
 }
 
 thread_local! {

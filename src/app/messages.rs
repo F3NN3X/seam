@@ -212,6 +212,19 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 with_app(align_finished);
                 LRESULT(0)
             }
+            WM_APP_DISPLAYED => {
+                with_app(displays::written);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_DISPLAY => {
+                // A write still running, or the app busy (menu open): look again soon.
+                if with_app(displays::timed_out) == Some(true) {
+                    let _ = KillTimer(Some(hwnd), TIMER_DISPLAY);
+                } else {
+                    SetTimer(Some(hwnd), TIMER_DISPLAY, 250, None);
+                }
+                LRESULT(0)
+            }
             seam::wallpaper::worker::WM_APP_WALLPAPER => {
                 // Busy elsewhere: the reports wait with the worker, and a timer tries again.
                 if with_app(wallpaper_reported).is_none() {

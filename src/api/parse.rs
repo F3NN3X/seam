@@ -184,6 +184,10 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "wallpaper.set" => wallpaper_set(p)?,
         "wallpaper.state" => Command::WallpaperState,
         "display.state" => Command::DisplayState,
+        "display.set" => display_set(p)?,
+        "display.keep" => Command::DisplayKeep,
+        "display.revert" => Command::DisplayRevert,
+        "display.undo" => Command::DisplayUndo,
         "autoapply.set" => Command::AutoApplySet(on_param(p)?),
         "cursor_easing.set" => Command::CursorEasingSet(on_param(p)?),
         "remap.set" => Command::RemapSet(on_param(p)?),
@@ -285,6 +289,50 @@ fn workspace_switch(p: &Value) -> Result<Command, RpcError> {
     }
     let alongside = p.get("alongside").and_then(Value::as_bool).unwrap_or(false);
     Ok(Command::WorkspaceSwitch { id, name, alongside })
+}
+
+/// `display.set`: the screen's `id` and exactly one change to it.
+fn display_set(p: &Value) -> Result<Command, RpcError> {
+    use crate::display::Change;
+    let bad = |message: &str| RpcError::new(INVALID_PARAMS, message);
+    let id = id_param(p)?;
+    let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
+    let mut changes = Vec::new();
+    if let Some(mode) = p.get("mode") {
+        let field = |key: &str| mode.get(key).and_then(number);
+        let (Some(width), Some(height), Some(hz)) = (field("width"), field("height"), field("hz")) else {
+            return Err(bad("mode must have a width, height and hz above 0"));
+        };
+        changes.push(Change::Mode { width, height, hz });
+    }
+    if let Some(rotation) = p.get("rotation") {
+        match rotation.as_u64() {
+            Some(d @ (0 | 90 | 180 | 270)) => changes.push(Change::Rotation(d as u32)),
+            _ => return Err(bad("rotation must be 0, 90, 180 or 270")),
+        }
+    }
+    if let Some(scale) = p.get("scale") {
+        let Some(pct) = number(scale) else { return Err(bad("scale must be a percentage")) };
+        changes.push(Change::Scale(pct));
+    }
+    if let Some(hdr) = p.get("hdr") {
+        let Some(on) = hdr.as_bool() else { return Err(bad("hdr must be true or false")) };
+        changes.push(Change::Hdr(on));
+    }
+    if let Some(active) = p.get("active") {
+        let Some(on) = active.as_bool() else { return Err(bad("active must be true or false")) };
+        changes.push(Change::Active(on));
+    }
+    if let Some(primary) = p.get("primary") {
+        if primary.as_bool() != Some(true) {
+            return Err(bad("primary must be true"));
+        }
+        changes.push(Change::Primary);
+    }
+    match changes[..] {
+        [change] => Ok(Command::DisplaySet { id, change }),
+        _ => Err(bad("give exactly one of mode, rotation, scale, hdr, active and primary")),
+    }
 }
 
 fn id_param(p: &Value) -> Result<String, RpcError> {
@@ -645,7 +693,13 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::WorkspaceSetDefault(_)
         | Command::WorkspaceMinimizeUndo => peer.panel || peer.own_image,
         Command::UpdateReady => peer.own_image,
-        Command::ConfigFolder | Command::WallpaperState | Command::DisplayState => peer.panel || peer.own_image,
+        Command::ConfigFolder
+        | Command::WallpaperState
+        | Command::DisplayState
+        | Command::DisplaySet { .. }
+        | Command::DisplayKeep
+        | Command::DisplayRevert
+        | Command::DisplayUndo => peer.panel || peer.own_image,
         _ => true,
     };
     permitted.then_some(()).ok_or_else(|| RpcError::new(FORBIDDEN, "Only Seam can do that"))
@@ -750,6 +804,61 @@ mod tests {
         assert_eq!(parse_request(state, own).map(|(_, c)| c), Ok(Command::DisplayState));
         assert_eq!(parse_request(state, panel).map(|(_, c)| c), Ok(Command::DisplayState));
         assert_eq!(parse_request(state, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+    }
+
+    #[test]
+    fn display_changes_are_panel_or_seam_and_take_one_change() {
+        use crate::display::Change;
+        let panel = Peer { panel: true, api_enabled: true, ..Peer::default() };
+        let anyone = Peer { api_enabled: true, ..Peer::default() };
+        let own = Peer { own_image: true, ..Peer::default() };
+        let line =
+            |method: &str, params: &str| format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
+        let set = |change: Change| Ok(Command::DisplaySet { id: "m".into(), change });
+        let cases = [
+            (r#"{"mode":{"width":3840,"height":2160,"hz":240}}"#, Change::Mode { width: 3840, height: 2160, hz: 240 }),
+            (r#"{"rotation":270}"#, Change::Rotation(270)),
+            (r#"{"scale":150}"#, Change::Scale(150)),
+            (r#"{"hdr":false}"#, Change::Hdr(false)),
+            (r#"{"active":true}"#, Change::Active(true)),
+            (r#"{"primary":true}"#, Change::Primary),
+        ];
+        for (body, change) in cases {
+            let params = format!(r#"{{"id":"m",{}"#, &body[1..]);
+            assert_eq!(parse_request(&line("display.set", &params), panel).map(|(_, c)| c), set(change), "{body}");
+            assert_eq!(parse_request(&line("display.set", &params), own).map(|(_, c)| c), set(change), "{body}");
+            assert_eq!(parse_request(&line("display.set", &params), anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+        }
+        let bad = [
+            r#"{}"#,
+            r#"{"rotation":90}"#,
+            r#"{"id":"m"}"#,
+            r#"{"id":"m","rotation":45}"#,
+            r#"{"id":"m","rotation":"90"}"#,
+            r#"{"id":"m","scale":0}"#,
+            r#"{"id":"m","scale":"150"}"#,
+            r#"{"id":"m","hdr":1}"#,
+            r#"{"id":"m","active":null}"#,
+            r#"{"id":"m","primary":false}"#,
+            r#"{"id":"m","mode":{"width":1920,"height":1080}}"#,
+            r#"{"id":"m","mode":{"width":0,"height":1080,"hz":60}}"#,
+            r#"{"id":"m","scale":150,"hdr":true}"#,
+            r#"{"id":5,"scale":150}"#,
+        ];
+        for params in bad {
+            let refused = parse_request(&line("display.set", params), panel).map_err(|(_, e)| e.code);
+            assert_eq!(refused, Err(INVALID_PARAMS), "{params}");
+        }
+        for (method, command) in [
+            ("display.keep", Command::DisplayKeep),
+            ("display.revert", Command::DisplayRevert),
+            ("display.undo", Command::DisplayUndo),
+        ] {
+            let request = line(method, "{}");
+            assert_eq!(parse_request(&request, panel).map(|(_, c)| c), Ok(command.clone()));
+            assert_eq!(parse_request(&request, own).map(|(_, c)| c), Ok(command));
+            assert_eq!(parse_request(&request, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+        }
     }
 
     #[test]

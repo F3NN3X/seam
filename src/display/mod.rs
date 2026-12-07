@@ -1,19 +1,28 @@
-//! What Windows has set on each screen: its mode, rotation, scale and HDR. Read only.
+//! What Windows has set on each screen: its mode, rotation, scale and HDR, and changing them.
 //!
-//! The types are shared with the settings window. Reading them is Windows only.
+//! The types are shared with the settings window. Reading and writing them is Windows only.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 #[cfg(windows)]
 mod ccd;
 #[cfg(windows)]
 mod modes;
+mod rules;
+#[cfg(windows)]
+mod write;
 
 #[cfg(windows)]
 pub use ccd::screens;
 #[cfg(windows)]
 pub use modes::forget_modes;
+#[cfg(windows)]
+pub use write::{Snapshot, apply, restore, snapshot};
+
+/// How long a risky change waits to be kept before the tray puts the screens back.
+pub const REVERT_AFTER: Duration = Duration::from_secs(15);
 
 /// The scales Windows offers, as percentages. A screen offers the first few.
 pub const DPI_STEPS: [u32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
@@ -61,6 +70,51 @@ pub struct ScaleView {
     pub current: u32,
     pub recommended: u32,
     pub offered: Vec<u32>,
+}
+
+/// One change to one screen, as `display.set` asks for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Mode {
+        width: u32,
+        height: u32,
+        hz: u32,
+    },
+    /// 0, 90, 180 or 270.
+    Rotation(u32),
+    Scale(u32),
+    Hdr(bool),
+    /// Turn the screen on or off.
+    Active(bool),
+    /// Make it the main screen.
+    Primary,
+}
+
+impl Change {
+    /// A change that can leave a screen black, so it waits to be kept and goes back on its own.
+    pub fn risky(self) -> bool {
+        matches!(self, Change::Mode { .. } | Change::Rotation(_) | Change::Active(_))
+    }
+}
+
+/// A risky change waiting to be kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingView {
+    pub seconds_left: u32,
+}
+
+/// `display.state`: the screens, the change waiting to be kept, and whether the last change that
+/// didn't wait can be undone.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisplayState {
+    pub screens: Vec<ScreenView>,
+    pub pending: Option<PendingView>,
+    pub can_undo: bool,
+}
+
+/// Whole seconds left, counting a part of one as one, so it never shows 0 while there is time.
+pub fn seconds_left(left: Duration) -> u32 {
+    left.as_millis().div_ceil(1000) as u32
 }
 
 /// The refresh rates a driver lists, by resolution.
@@ -140,6 +194,21 @@ pub fn hdr_from_color(bits: u32) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_change_that_can_blank_a_screen_is_risky() {
+        let mode = Change::Mode { width: 1920, height: 1080, hz: 60 };
+        assert!([mode, Change::Rotation(90), Change::Active(false), Change::Active(true)].iter().all(|c| c.risky()));
+        assert!(![Change::Scale(150), Change::Hdr(true), Change::Primary].iter().any(|c| c.risky()));
+    }
+
+    #[test]
+    fn a_part_of_a_second_counts_as_a_second() {
+        assert_eq!(seconds_left(REVERT_AFTER), 15);
+        assert_eq!(seconds_left(Duration::from_millis(14_001)), 15);
+        assert_eq!(seconds_left(Duration::from_millis(1)), 1);
+        assert_eq!(seconds_left(Duration::ZERO), 0);
+    }
 
     #[test]
     fn scales_stay_among_those_offered() {

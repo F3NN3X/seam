@@ -13,14 +13,14 @@ use windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_ACTIVE;
 // Windows' own Settings page asks.
 const GET_COLOR_INFO: i32 = 9;
 const GET_COLOR_INFO_2: i32 = 15;
-const GET_DPI_SCALE: i32 = -3;
+pub(super) const GET_DPI_SCALE: i32 = -3;
 
 #[repr(C)]
-struct DpiGet {
+pub(super) struct DpiGet {
     header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
-    min: i32,
-    cur: i32,
-    max: i32,
+    pub(super) min: i32,
+    pub(super) cur: i32,
+    pub(super) max: i32,
 }
 
 #[repr(C)]
@@ -41,10 +41,10 @@ struct ColorInfo2 {
 }
 
 /// The display configuration: its paths and modes.
-#[derive(Default)]
-struct Config {
-    paths: Vec<DISPLAYCONFIG_PATH_INFO>,
-    modes: Vec<DISPLAYCONFIG_MODE_INFO>,
+#[derive(Clone, Default)]
+pub(super) struct Config {
+    pub(super) paths: Vec<DISPLAYCONFIG_PATH_INFO>,
+    pub(super) modes: Vec<DISPLAYCONFIG_MODE_INFO>,
 }
 
 /// Every info struct starts with the header: fill it in, then ask.
@@ -57,7 +57,7 @@ pub(super) fn info<T>(kind: i32, adapter: LUID, id: u32) -> Option<T> {
     }
 }
 
-fn header<T>(kind: i32, adapter: LUID, id: u32) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
+pub(super) fn header<T>(kind: i32, adapter: LUID, id: u32) -> DISPLAYCONFIG_DEVICE_INFO_HEADER {
     DISPLAYCONFIG_DEVICE_INFO_HEADER {
         r#type: DISPLAYCONFIG_DEVICE_INFO_TYPE(kind),
         size: size_of::<T>() as u32,
@@ -68,7 +68,7 @@ fn header<T>(kind: i32, adapter: LUID, id: u32) -> DISPLAYCONFIG_DEVICE_INFO_HEA
 
 /// The display configuration now: every possible path (`all`, screens that are off included,
 /// hundreds behind a dock) or only the active ones.
-fn query(all: bool) -> Result<Config, String> {
+pub(super) fn query(all: bool) -> Result<Config, String> {
     let flags = if all { QDC_ALL_PATHS } else { QDC_ONLY_ACTIVE_PATHS };
     // A few tries only: under a burst of changes an error is better.
     for _ in 0..5 {
@@ -88,19 +88,19 @@ fn query(all: bool) -> Result<Config, String> {
     Err("The display configuration keeps changing".into())
 }
 
-fn is_active(p: &DISPLAYCONFIG_PATH_INFO) -> bool {
+pub(super) fn is_active(p: &DISPLAYCONFIG_PATH_INFO) -> bool {
     p.flags & DISPLAYCONFIG_PATH_ACTIVE != 0
 }
 
-fn src_idx(p: &DISPLAYCONFIG_PATH_INFO) -> u32 {
+pub(super) fn src_idx(p: &DISPLAYCONFIG_PATH_INFO) -> u32 {
     unsafe { p.sourceInfo.Anonymous.modeInfoIdx }
 }
 
-fn tgt_idx(p: &DISPLAYCONFIG_PATH_INFO) -> u32 {
+pub(super) fn tgt_idx(p: &DISPLAYCONFIG_PATH_INFO) -> u32 {
     unsafe { p.targetInfo.Anonymous.modeInfoIdx }
 }
 
-fn source_mode(cfg: &Config, p: &DISPLAYCONFIG_PATH_INFO) -> Option<DISPLAYCONFIG_SOURCE_MODE> {
+pub(super) fn source_mode(cfg: &Config, p: &DISPLAYCONFIG_PATH_INFO) -> Option<DISPLAYCONFIG_SOURCE_MODE> {
     cfg.modes
         .get(src_idx(p) as usize)
         .filter(|m| m.infoType == DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE)
@@ -117,13 +117,13 @@ fn target_hz(cfg: &Config, p: &DISPLAYCONFIG_PATH_INFO) -> u32 {
 }
 
 /// The scale a source has, recommends and offers, as Windows' Settings page shows it.
-fn scale_info(adapter: LUID, source: u32) -> Option<super::ScaleView> {
+pub(super) fn scale_info(adapter: LUID, source: u32) -> Option<super::ScaleView> {
     let d: DpiGet = info(GET_DPI_SCALE, adapter, source)?;
     scale_view(d.min, d.cur, d.max)
 }
 
 /// HDR of a target: `None` when it isn't supported, else on or off.
-fn hdr_info(adapter: LUID, target: u32) -> Option<bool> {
+pub(super) fn hdr_info(adapter: LUID, target: u32) -> Option<bool> {
     if let Some(c) = info::<ColorInfo2>(GET_COLOR_INFO_2, adapter, target) {
         return hdr_from_color2(c.bits);
     }

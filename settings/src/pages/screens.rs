@@ -239,6 +239,8 @@ fn size(width: u32, height: u32) -> String {
 
 /// What a row shows when Windows has nothing to say, as for a screen that's off.
 const NONE: &str = "—";
+/// The Select width the Workspaces table uses, so a row's second line keeps one line.
+const SELECT_WIDTH: f32 = 168.;
 
 fn value(text: impl Into<SharedString>, p: crate::theme::Palette) -> Div {
     text_style(div(), tokens::BODY).text_color(p.text_secondary).child(text.into())
@@ -256,7 +258,7 @@ fn pick_row(
     cx: &App,
 ) -> AnyElement {
     let (view, screen) = (view.clone(), screen.id.clone());
-    ui::select(id, label, options, selected, 200., cx, move |key, window, cx| {
+    ui::select(id, label, options, selected, SELECT_WIDTH, cx, move |key, window, cx| {
         let Some(what) = send(key) else { return };
         let id = screen.clone();
         view.update(cx, |panel, cx| change(panel, &id, what, None, window, cx));
@@ -347,14 +349,21 @@ fn display_rows(
             let steps: Vec<Choice> =
                 s.offered.iter().map(|pct| Choice::new(pct.to_string(), format!("{pct}%"))).collect();
             let (view, id) = (view.clone(), id.clone());
-            let scale =
-                ui::select("screen-scale", "Scale", steps, &s.current.to_string(), 200., cx, move |key, window, cx| {
+            let scale = ui::select(
+                "screen-scale",
+                "Scale",
+                steps,
+                &s.current.to_string(),
+                SELECT_WIDTH,
+                cx,
+                move |key, window, cx| {
                     let Some(pct) = key.parse::<u32>().ok() else { return };
                     let id = id.clone();
                     view.update(cx, |panel, cx| {
                         change(panel, &id, json!({ "scale": pct }), Some(format!("Set scale to {pct}%")), window, cx)
                     });
-                });
+                },
+            );
             (scale, Some(format!("Recommended is {}%", s.recommended).into()))
         }
         None => (value(NONE, p).into_any_element(), None),

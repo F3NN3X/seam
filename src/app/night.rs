@@ -31,28 +31,23 @@ pub(super) fn state() -> Result<Value, String> {
 
 /// `night.set`: each change is read back, and the first one Windows doesn't take stops the rest.
 pub(super) fn set(on: Option<bool>, strength: Option<u32>) -> Result<Value, String> {
-    let before = nightlight::require(&Real)?;
+    let before = nightlight::snapshot(&Real)?;
     let edits = on.map(Edit::On).into_iter().chain(strength.map(Edit::Strength));
     let mut night = None;
-    let mut done = Vec::new();
     for edit in edits {
         match nightlight::apply(&Real, edit) {
-            Ok(n) => {
-                night = Some(n);
-                done.push(edit);
-            }
+            Ok(n) => night = Some(n),
             Err(why) => {
-                // All or nothing: what was changed goes back.
-                for edit in done {
-                    let undo = match edit {
-                        Edit::On(_) => Edit::On(before.on),
-                        Edit::Strength(_) => Edit::Strength(before.strength),
-                        other => other,
-                    };
-                    let _ = nightlight::apply(&Real, undo);
-                }
+                // All or nothing: both values go back as they were, byte for byte.
+                let undone = nightlight::restore(&Real, &before);
                 current();
-                return Err(why);
+                return Err(match undone {
+                    Ok(()) => why,
+                    Err(undo) => {
+                        seam::log::info!("night light: undo failed: {undo}");
+                        format!("{why}. Night light may be half changed: check it in Windows Settings")
+                    }
+                });
             }
         }
     }

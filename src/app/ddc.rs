@@ -377,7 +377,7 @@ fn scheduled(
     for id in &set {
         holds.sent(id, round(id, level));
     }
-    if !failed {
+    if !failed && !set.is_empty() {
         holds.reached(level);
     }
     if !glide {

@@ -12,8 +12,7 @@ const DAY: u32 = 1440;
 const HAND_CHANGE: u32 = 2;
 
 /// One step of the day: from `minute` (since midnight) the level is `level`, in %.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Step {
     pub minute: u32,
     pub level: u32,
@@ -37,8 +36,16 @@ pub struct Schedule {
     pub on: bool,
     /// A linear glide from one step to the next, instead of a level at each step.
     pub smooth: bool,
-    /// Sorted by minute, one a minute, at most `Schedule::MAX_STEPS`.
+    /// Sorted by minute, one a minute, at most `Schedule::MAX_STEPS`. A step on file that lacks a field or has
+    /// a value out of range is dropped, not the config.
+    #[serde(deserialize_with = "lenient_steps")]
     pub steps: Vec<Step>,
+}
+
+fn lenient_steps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Step>, D::Error> {
+    let raw = Vec::<serde_json::Value>::deserialize(d)?;
+    let steps = raw.into_iter().filter_map(|v| serde_json::from_value::<Step>(v).ok());
+    Ok(steps.filter(|s| s.minute < DAY && s.level <= 100).collect())
 }
 
 impl Schedule {
@@ -360,6 +367,14 @@ mod tests {
         assert!(holds.glide(31, &levels(&[("a", 30)]), same).is_empty());
         holds.follow();
         assert_eq!(holds.glide(31, &levels(&[("a", 30)]), same), ["a"]);
+    }
+
+    #[test]
+    fn a_step_that_is_incomplete_or_out_of_range_is_dropped_and_the_rest_kept() {
+        let json = r#"{"on":true,"steps":[{"minute":450},{"level":70},{"minute":-5,"level":10},{"minute":1500,"level":10},{"minute":600,"level":101},{"minute":480,"level":60},"x"]}"#;
+        let s: Schedule = serde_json::from_str(json).unwrap();
+        assert!(s.on);
+        assert_eq!(s.steps, steps(&[(480, 60)]));
     }
 
     #[test]

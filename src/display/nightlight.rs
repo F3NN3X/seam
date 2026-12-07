@@ -424,6 +424,27 @@ fn filetime(since_unix: std::time::Duration) -> u64 {
     (since_unix.as_nanos() / 100) as u64 + 116_444_736_000_000_000
 }
 
+/// Both values exactly as Windows had them, to put back.
+#[derive(Clone, Debug)]
+pub struct Snapshot {
+    state: Vec<u8>,
+    settings: Vec<u8>,
+}
+
+/// The two values' bytes, or the reason Night light can't be changed.
+pub fn snapshot(reg: &dyn Registry) -> Result<Snapshot, String> {
+    let (_, state) = blob(reg, Key::State).map_err(Unavailable::why)?;
+    let (_, settings) = blob(reg, Key::Settings).map_err(Unavailable::why)?;
+    Ok(Snapshot { state, settings })
+}
+
+/// Write both values back as they were. Both are tried, and the first failure is the answer.
+pub fn restore(reg: &dyn Registry, snap: &Snapshot) -> Result<(), String> {
+    let state = reg.write(Key::State, &snap.state);
+    let settings = reg.write(Key::Settings, &snap.settings);
+    state.and(settings)
+}
+
 /// Make a change, read it back, and refuse it if Windows didn't take it. The original bytes go back
 /// then. Nothing is written when either value is missing or can't be parsed.
 pub fn apply(reg: &dyn Registry, edit: Edit) -> Result<Night, String> {
@@ -720,6 +741,20 @@ mod tests {
         assert_eq!(require(&Fake::with(None, None)), Err(NOT_SET_UP.to_string()));
         assert_eq!(require(&Fake::with(Some("43 42 01 00 00"), Some(SETTINGS_80))), Err(DIDNT_TAKE.to_string()));
         assert!(require(&Fake::set_up()).is_ok());
+    }
+
+    #[test]
+    fn a_snapshot_puts_both_values_back_byte_for_byte() {
+        let reg = Fake::set_up();
+        let snap = snapshot(&reg).unwrap();
+        apply_at(&reg, Edit::On(false), NOW).unwrap();
+        apply_at(&reg, Edit::Strength(10), NOW).unwrap();
+        assert_ne!(reg.bytes(Key::State), hex(STATE_ON));
+        restore(&reg, &snap).unwrap();
+        assert_eq!((reg.bytes(Key::State), reg.bytes(Key::Settings)), (hex(STATE_ON), hex(SETTINGS_80)));
+        assert_eq!(snapshot(&Fake::with(None, None)).unwrap_err(), NOT_SET_UP);
+        reg.fail.set(true);
+        assert!(restore(&reg, &snap).is_err());
     }
 
     #[test]

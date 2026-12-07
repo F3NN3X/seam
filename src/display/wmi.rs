@@ -38,14 +38,16 @@ fn answer<T>(
     wait: Duration,
     stuck: &AtomicBool,
     (finished, seen): (&AtomicU64, u64),
-) -> Option<T> {
-    rx.recv_timeout(wait).unwrap_or_else(|_| {
+) -> Result<Option<T>, mpsc::RecvTimeoutError> {
+    let got = rx.recv_timeout(wait);
+    // A thread that died with the job has nothing left to lower the flag, so it isn't raised.
+    if matches!(got, Err(mpsc::RecvTimeoutError::Timeout)) {
         stuck.store(true, Ordering::SeqCst);
         if finished.load(Ordering::SeqCst) != seen {
             stuck.store(false, Ordering::SeqCst);
         }
-        None
-    })
+    }
+    got
 }
 
 /// Start the thread that keeps the connection.
@@ -124,7 +126,15 @@ fn ask<T: Send + 'static>(f: impl FnOnce(&IWbemServices) -> Option<T> + Send + '
             *thread = Some(tx);
         }
     }
-    answer(&answered, wait(), &STUCK, (&FINISHED, seen))
+    match answer(&answered, wait(), &STUCK, (&FINISHED, seen)) {
+        Ok(answer) => answer,
+        Err(mpsc::RecvTimeoutError::Timeout) => None,
+        Err(mpsc::RecvTimeoutError::Disconnected) => {
+            // The thread died inside the job: the next call starts a new one.
+            *THREAD.lock().unwrap_or_else(PoisonError::into_inner) = None;
+            None
+        }
+    }
 }
 
 /// The WMI object of the screen whose instance name starts with `id`.
@@ -195,16 +205,21 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send(Some(7)).unwrap();
         let finished = AtomicU64::new(0);
-        assert_eq!(answer(&rx, wait, &stuck, (&finished, 0)), Some(7));
+        assert!(matches!(answer(&rx, wait, &stuck, (&finished, 0)), Ok(Some(7))));
         assert!(!stuck.load(Ordering::SeqCst));
         // No answer in time: nothing, and the thread is marked stuck.
         let started = std::time::Instant::now();
-        assert_eq!(answer::<u32>(&rx, wait, &stuck, (&finished, 0)), None);
+        assert!(answer::<u32>(&rx, wait, &stuck, (&finished, 0)).is_err());
         assert!(stuck.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(1));
         // A job that ended while the caller gave up leaves the flag down.
         stuck.store(false, Ordering::SeqCst);
         finished.store(1, Ordering::SeqCst);
-        assert_eq!(answer::<u32>(&rx, wait, &stuck, (&finished, 0)), None);
+        assert!(answer::<u32>(&rx, wait, &stuck, (&finished, 0)).is_err());
+        assert!(!stuck.load(Ordering::SeqCst));
+        // A thread that died with the job doesn't leave the flag raised.
+        let (tx, rx) = mpsc::channel::<Option<u32>>();
+        drop(tx);
+        assert!(matches!(answer(&rx, wait, &stuck, (&finished, 1)), Err(mpsc::RecvTimeoutError::Disconnected)));
         assert!(!stuck.load(Ordering::SeqCst));
     }
 

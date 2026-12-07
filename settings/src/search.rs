@@ -431,6 +431,12 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Shortcuts,
+        "Brightness step",
+        "How much each key changes it",
+        "hotkey keyboard brightness step amount percent 5 10 20",
+    ),
+    entry(
+        Page::Shortcuts,
         "Turn displays off",
         "Put every screen to sleep until a key or the mouse wakes it",
         "hotkey keyboard sleep power off screens monitors blank",

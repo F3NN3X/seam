@@ -33,6 +33,7 @@ fn slot(id: &str, code: u8) -> String {
 
 /// A screen in use: its id, the start of its WMI instance name when it is a built-in screen, and
 /// its Windows monitor.
+#[derive(Clone)]
 pub struct Target {
     pub id: String,
     pub wmi: Option<String>,

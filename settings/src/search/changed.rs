@@ -45,6 +45,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Raise brightness", &["/hotkeys/brightness_up"]),
     (Page::Shortcuts, "Lower brightness", &["/hotkeys/brightness_down"]),
     (Page::Shortcuts, "Turn displays off", &["/hotkeys/displays_off"]),
+    (Page::Shortcuts, "Brightness step", &["/brightness_step"]),
     (Page::Shortcuts, "Move window left", &["/hotkeys/move_left"]),
     (Page::Shortcuts, "Move window right", &["/hotkeys/move_right"]),
     (Page::Shortcuts, "Move window up", &["/hotkeys/move_up"]),

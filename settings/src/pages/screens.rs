@@ -58,6 +58,11 @@ pub fn refresh_brightness(panel: &Panel, window: &mut Window, cx: &mut Context<P
 fn learn(panel: &mut Panel, state: DisplayState, window: &mut Window, cx: &mut Context<Panel>) {
     // A second short of what the tray says: its count is rounded up and the answer took a while.
     let waiting = state.pending.map(|p| Instant::now() + Duration::from_secs(p.seconds_left.saturating_sub(1).into()));
+    // A screen plugged in or out has no brightness yet, or none any more.
+    let ids = |screens: &[ScreenView]| screens.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
+    if panel.page == Page::Screens && !panel.display.is_empty() && ids(&panel.display) != ids(&state.screens) {
+        refresh_brightness(panel, window, cx);
+    }
     let changed = panel.display != state.screens || waiting.is_some() != panel.display_until.is_some();
     panel.display = state.screens;
     panel.display_until = waiting;

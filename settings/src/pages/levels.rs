@@ -57,7 +57,7 @@ impl Levels {
 
     /// A value is to be sent for `key`. True: nothing is in flight, so send it now. False: a call is
     /// on its way, and this value waits behind it in place of any that waited.
-    pub(super) fn begin(&mut self, key: &Key, value: u32) -> bool {
+    pub(crate) fn begin(&mut self, key: &Key, value: u32) -> bool {
         match self.sending.get_mut(key) {
             Some(waiting) => {
                 *waiting = Some(value);
@@ -72,7 +72,7 @@ impl Levels {
 
     /// The call for `key` that sent `sent` was answered: the value to send next, if one waited and
     /// differs. Otherwise the slider is free.
-    pub(super) fn finish(&mut self, key: &Key, sent: u32) -> Option<u32> {
+    pub(crate) fn finish(&mut self, key: &Key, sent: u32) -> Option<u32> {
         let next = self.sending.remove(key).flatten().filter(|next| *next != sent)?;
         self.sending.insert(key.clone(), None);
         Some(next)
@@ -93,23 +93,47 @@ pub fn slider(
     window: &mut Window,
     cx: &mut Context<Panel>,
 ) -> Entity<SliderState> {
-    let value = panel.levels.value(key).unwrap_or(100);
-    if let Some(state) = panel.levels.sliders.get(key) {
-        // Not while it is being moved or its value is on its way: it shows what it was moved to.
-        let held = panel.levels.sending.contains_key(key);
-        if !held && state.read(cx).value().end() as u32 != value {
+    panel.levels.slider(key, moved, window, cx)
+}
+
+impl Levels {
+    /// The slider for `key` of a view `V`, made when it is first needed. The settings window and the quick
+    /// panel both keep theirs here.
+    pub fn slider<V: 'static>(
+        &mut self,
+        key: &Key,
+        moved: impl Fn(&mut V, u32, bool, &mut Window, &mut Context<V>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Entity<SliderState> {
+        let value = self.value(key).unwrap_or(100);
+        if let Some(state) = self.sliders.get(key) {
+            // Not while it is being moved or its value is on its way: it shows what it was moved to.
+            let held = self.sending.contains_key(key);
+            if !held && state.read(cx).value().end() as u32 != value {
+                state.update(cx, |state, cx| state.set_value(value as f32, window, cx));
+            }
+            return state.clone();
+        }
+        let state = cx.new(|_| SliderState::new().min(0.).max(100.).step(1.).default_value(value as f32));
+        let subscription = cx.subscribe_in(&state, window, move |this, _, event: &SliderEvent, window, cx| {
+            let (SliderEvent::Change(at) | SliderEvent::Release(at)) = event;
+            moved(this, at.end() as u32, matches!(event, SliderEvent::Release(_)), window, cx);
+        });
+        self.subscriptions.push(subscription);
+        self.sliders.insert(key.clone(), state.clone());
+        state
+    }
+}
+
+impl Levels {
+    /// Move the slider for `key`, if it has been made, to `value`: for a change that didn't come from the
+    /// slider, such as the mouse wheel. It sends nothing.
+    pub fn move_slider<V: 'static>(&self, key: &Key, value: u32, window: &mut Window, cx: &mut Context<V>) {
+        if let Some(state) = self.sliders.get(key) {
             state.update(cx, |state, cx| state.set_value(value as f32, window, cx));
         }
-        return state.clone();
     }
-    let state = cx.new(|_| SliderState::new().min(0.).max(100.).step(1.).default_value(value as f32));
-    let subscription = cx.subscribe_in(&state, window, move |this, _, event: &SliderEvent, window, cx| {
-        let (SliderEvent::Change(at) | SliderEvent::Release(at)) = event;
-        moved(this, at.end() as u32, matches!(event, SliderEvent::Release(_)), window, cx);
-    });
-    panel.levels.subscriptions.push(subscription);
-    panel.levels.sliders.insert(key.clone(), state.clone());
-    state
 }
 
 /// A brightness or control slider moved to `value`: send it to the tray.

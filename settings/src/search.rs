@@ -723,7 +723,7 @@ const ENTRIES: &[Entry] = &[
         Page::General,
         "Clicking the tray icon",
         "Right-click always shows the menu",
-        "tray icon left-click open line up",
+        "tray icon left-click open line up quick panel",
     ),
     entry(
         Page::Windows,

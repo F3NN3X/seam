@@ -20,6 +20,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 
 mod inputs;
+mod quick;
 
 /// The Select width of the Screens page, so the two pages' rows match.
 const SELECT_WIDTH: f32 = 168.;
@@ -138,6 +139,9 @@ fn change_prefs(
     if let Some(keys) = &change.input_hotkey {
         params["input_hotkey"] = json!(keys);
     }
+    if let Some(codes) = &change.quick_codes {
+        params["quick_codes"] = json!(codes);
+    }
     let mut prefs = panel.config.screens.get(key).cloned().unwrap_or_default();
     change.apply(&mut prefs);
     panel.config_mut().screens.insert(key.to_string(), prefs);
@@ -242,7 +246,7 @@ fn control_row(
 }
 
 /// A value of a setting with a list: its name, else "Setting 2" by its place in the list.
-fn list_name(code: u8, value: u8, at: usize) -> String {
+pub(crate) fn list_name(code: u8, value: u8, at: usize) -> String {
     known_value_name(code, value).unwrap_or_else(|| format!("Setting {}", at + 1))
 }
 
@@ -508,7 +512,8 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         let pair = inputs::rows(&screen, &prefs, &read, (&*panel, &view), window, cx);
         let right = column()
             .children(group_section(Group::Input, "Input", &read, pair, (&mut *panel, &view), window, cx))
-            .child(advanced(&screen, &prefs, Some(&read), (&mut *panel, &view), window, cx));
+            .child(advanced(&screen, &prefs, Some(&read), (&mut *panel, &view), window, cx))
+            .children(quick::section_for(&screen, &prefs, &read, &view, cx));
         div().flex().items_start().gap(px(ui::SECTION_GAP)).child(left).child(right)
     } else {
         div().child(ui::note(

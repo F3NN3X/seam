@@ -4,6 +4,8 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-07
+
 ### Added
 
 - **Screens, Monitor controls and Color profiles under Displays**, and a **Screens** page that changes what Windows sets on each screen: **Resolution**, **Refresh rate**, **Orientation**, **Scale**, **Use this screen**, **Main screen** and **HDR**. Pick a screen with the chips at the top. A change that can leave a screen black (resolution, refresh rate, orientation, HDR, turning a screen on or off) asks **Keep these display settings?** and puts the previous settings back after 15 s, even if the settings window closes; scale and main screen apply at once with **Undo**. A change that waits is not saved by Windows until you keep it, and goes back too when Seam quits. HDR is the exception: Windows saves it as soon as it is set, and Seam turns it back with the rest. If Seam itself stops while a change waits, the next start puts the screens back and says so in a balloon. Seam refuses to turn off the last screen in use. New API methods `display.state`, `display.set` (one of `mode`, `rotation`, `scale`, `hdr`, `active`, `primary`), `display.keep`, `display.revert` and `display.undo`, all for the Seam window only; `display.state` has `screens`, `pending` and `can_undo`, and a change sends `state.changed`.

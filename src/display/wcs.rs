@@ -53,7 +53,7 @@ pub struct Target {
 
 impl Target {
     /// Where Windows keeps the screen's associations in the registry: `{class}\0003`.
-    fn registry_id(&self) -> String {
+    pub fn registry_id(&self) -> String {
         let id = String::from_utf16_lossy(&self.device[..self.device.len() - 1]);
         id.split('\\').skip(2).collect::<Vec<_>>().join("\\")
     }
@@ -133,6 +133,20 @@ fn on_local_drive(path: &str) -> bool {
     kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE
 }
 
+/// Whether the path, or a folder on the way to it, is a symbolic link or a junction. They are looked
+/// at one by one from the drive down, none of them followed, so a link to a network share is seen
+/// before anything waits for the share.
+fn behind_a_link(path: &Path) -> bool {
+    let mut so_far = PathBuf::new();
+    for part in path.components() {
+        so_far.push(part);
+        if std::fs::symlink_metadata(&so_far).is_ok_and(|m| m.file_type().is_symlink()) {
+            return true;
+        }
+    }
+    false
+}
+
 /// A profile file picked in the panel: on a local drive, a regular file, read once. A network path
 /// or a device could block the worker for good, so what is opened is checked, not what was typed:
 /// a link to one is followed to where it really is.
@@ -140,6 +154,9 @@ pub fn read_local(path: &Path) -> Result<Vec<u8>, String> {
     let elsewhere = || "Choose a file on a drive in this PC".to_string();
     if !path.to_str().is_some_and(on_local_drive) {
         return Err(elsewhere());
+    }
+    if behind_a_link(path) {
+        return Err("Choose the file itself, not a link to it".into());
     }
     let mut file = std::fs::File::open(path).map_err(|_| "Seam couldn't read that file".to_string())?;
     if !file.metadata().is_ok_and(|m| m.is_file()) {
@@ -320,7 +337,13 @@ fn sdr_default(scope: WCS_PROFILE_MANAGEMENT_SCOPE, t: &Target) -> Result<Option
         Err(e) if nothing(&e) => {}
         Err(e) => log::info!("color: the display API has no default for {}: {}", t.id, e.message()),
     }
-    default_of(scope, t)
+    if let Some(name) = default_of(scope, t)? {
+        return Ok(Some(name));
+    }
+    // The list Windows keeps has its default last.
+    let (root, base) =
+        if scope == USER { (HKEY_CURRENT_USER, ASSOCIATIONS) } else { (HKEY_LOCAL_MACHINE, SYSTEM_ASSOCIATIONS) };
+    Ok(registry_list(root, base, t)?.pop())
 }
 
 /// What Windows has for the screen.
@@ -355,19 +378,34 @@ pub fn installed_name(file: &str) -> Result<String, String> {
     icc::name_of(&bytes, file).map_err(String::from)
 }
 
+/// Whether the account's list for the screen has the file now.
+fn listed(t: &Target, file: &str) -> Result<bool, String> {
+    Ok(sdr_list(USER, t)?.iter().any(|f| f.eq_ignore_ascii_case(file)))
+}
+
+/// Whether the file is the account's default for the screen now.
+fn is_default(t: &Target, file: &str) -> Result<bool, String> {
+    Ok(sdr_default(USER, t)?.is_some_and(|f| f.eq_ignore_ascii_case(file)))
+}
+
 /// Tie an installed profile to the screen for the account, through the display API, which is what
-/// Windows' Settings uses, and else the color system. `hdr` ties it for advanced color.
+/// Windows' Settings uses, and else the color system. The screen is read again after: a call that
+/// said it worked and changed nothing goes to the other one. `hdr` ties it for advanced color.
 pub fn tie(t: &Target, file: &str, hdr: bool) -> Result<(), String> {
     let name = HSTRING::from(file);
     let shown = unsafe { ColorProfileAddDisplayAssociation(USER, &name, t.adapter, t.source, false, hdr) };
-    let Err(e) = shown else { return Ok(()) };
     if hdr {
-        return Err(failed("set a color profile", &e));
+        return shown.map_err(|e| failed("set a color profile", &e));
     }
-    log::info!("color: the display API wouldn't tie {file} to {}: {}", t.id, e.message());
+    match shown {
+        Ok(()) if listed(t, file)? => return Ok(()),
+        Ok(()) => log::info!("color: the display API said it tied {file} to {} and the screen doesn't list it", t.id),
+        Err(e) => log::info!("color: the display API wouldn't tie {file} to {}: {}", t.id, e.message()),
+    }
     unsafe { WcsAssociateColorProfileWithDevice(USER, &name, PCWSTR(t.device.as_ptr())) }
         .ok()
-        .map_err(|e| failed("set a color profile", &e))
+        .map_err(|e| failed("set a color profile", &e))?;
+    if listed(t, file)? { Ok(()) } else { Err("Windows didn't keep that color profile for the screen".into()) }
 }
 
 /// Make an installed profile the screen's default. `hdr` sets the HDR profile.
@@ -381,7 +419,11 @@ pub fn make_default(t: &Target, file: &str, hdr: bool) -> Result<(), String> {
         return tie(t, file, true).and_then(|()| {
             let mode = CPST_EXTENDED_DISPLAY_COLOR_MODE;
             unsafe { ColorProfileSetDisplayDefaultAssociation(USER, &name, CPT_ICC, mode, t.adapter, t.source) }
-                .map_err(|e| failed("set a color profile", &e))
+                .map_err(|e| failed("set a color profile", &e))?;
+            match display_default(USER, t, mode) {
+                Ok(Some(now)) if now.eq_ignore_ascii_case(file) => Ok(()),
+                _ => Err("Windows didn't keep that HDR color profile for the screen".into()),
+            }
         });
     }
     // A default of the account's own only counts while the screen uses the account's profiles.
@@ -393,12 +435,18 @@ pub fn make_default(t: &Target, file: &str, hdr: bool) -> Result<(), String> {
         let mode = CPST_STANDARD_DISPLAY_COLOR_MODE;
         let shown =
             unsafe { ColorProfileSetDisplayDefaultAssociation(USER, &name, CPT_ICC, mode, t.adapter, t.source) };
-        let Err(e) = shown else { return Ok(()) };
-        log::info!("color: the display API wouldn't set {file} as the default of {}: {}", t.id, e.message());
+        match shown {
+            Ok(()) if is_default(t, file)? => return Ok(()),
+            Ok(()) => log::info!("color: the display API said it set {file} as the default of {} and it isn't", t.id),
+            Err(e) => {
+                log::info!("color: the display API wouldn't set {file} as the default of {}: {}", t.id, e.message())
+            }
+        }
         let device = PCWSTR(t.device.as_ptr());
         unsafe { WcsSetDefaultColorProfile(USER, device, CPT_ICC, CPST_NONE, 0, &name) }
             .ok()
-            .map_err(|e| failed("set a color profile", &e))
+            .map_err(|e| failed("set a color profile", &e))?;
+        if is_default(t, file)? { Ok(()) } else { Err("Windows didn't keep that color profile as the default".into()) }
     });
     set.inspect_err(|_| {
         // The switch goes back to what it was.
@@ -420,28 +468,46 @@ pub enum Which {
 }
 
 /// Take a profile off the screen, as far as the account's own association goes. A profile that
-/// isn't the account's own is set for every account, and only Windows can take it off.
+/// isn't the account's own is set for every account, and only Windows can take it off. The screen is
+/// read again after: a call that said it worked and changed nothing goes to the other one, and a half
+/// that is done is put back when the other half fails.
 pub fn untie(t: &Target, file: &str, which: Which) -> Result<(), String> {
     let own = if which == Which::Hdr { Vec::new() } else { sdr_list(USER, t)? };
     let hdr = if which != Which::Sdr && t.hdr_capable { advanced(t).0 } else { Vec::new() };
-    let listed = |list: &[String]| list.iter().any(|f| f.eq_ignore_ascii_case(file));
-    if !listed(&own) && !listed(&hdr) {
+    let has = |list: &[String]| list.iter().any(|f| f.eq_ignore_ascii_case(file));
+    if !has(&own) && !has(&hdr) {
         return Err("That profile is set for every account, and only Windows can take it off".into());
     }
     let name = HSTRING::from(file);
     let what = "take a color profile off a screen";
-    if listed(&own) {
+    let put_back = |why: String| {
+        if has(&own)
+            && let Err(back) = tie(t, file, false)
+        {
+            log::info!("color: couldn't put {file} back on {}: {back}", t.id);
+        }
+        why
+    };
+    if has(&own) {
         let shown = unsafe { ColorProfileRemoveDisplayAssociation(USER, &name, t.adapter, t.source, false) };
-        if let Err(e) = shown {
+        if let Err(e) = &shown {
             log::info!("color: the display API wouldn't take {file} off {}: {}", t.id, e.message());
+        }
+        if shown.is_err() || listed(t, file)? {
+            if shown.is_ok() {
+                log::info!("color: the display API said it took {file} off {} and the screen still lists it", t.id);
+            }
             unsafe { WcsDisassociateColorProfileFromDevice(USER, &name, PCWSTR(t.device.as_ptr())) }
                 .ok()
                 .map_err(|e| failed(what, &e))?;
+            if listed(t, file)? {
+                return Err("Windows didn't take that color profile off the screen".into());
+            }
         }
     }
-    if listed(&hdr) {
+    if has(&hdr) {
         unsafe { ColorProfileRemoveDisplayAssociation(USER, &name, t.adapter, t.source, true) }
-            .map_err(|e| failed(what, &e))?;
+            .map_err(|e| put_back(failed(what, &e)))?;
     }
     Ok(())
 }
@@ -539,7 +605,8 @@ fn registry_list(root: HKEY, base: PCWSTR, t: &Target) -> Result<Vec<String>, St
     }
     let list = registry_strings(display, &HSTRING::from(t.registry_id()), w!("ICMProfile"), RRF_RT_REG_MULTI_SZ);
     let _ = unsafe { RegCloseKey(display) };
-    list.map(Option::unwrap_or_default)
+    // Only names a profile can have: a value with a folder in it would reach outside the color folder.
+    list.map(|names| names.unwrap_or_default().into_iter().filter(|f| icc::is_profile_name(f)).collect())
 }
 
 /// Whether any string value under a key, or under its subkeys, names `file`.
@@ -584,10 +651,17 @@ fn names_file(key: HKEY, file: &str, depth: u32) -> Result<bool, String> {
     Ok(false)
 }
 
+/// A monitor, by `{class}\0003`, that has a file tied to it, and whether that is for every account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hit {
+    pub id: String,
+    pub system: bool,
+}
+
 /// The monitors, by `{class}\0003`, that Windows has `file` tied to in the registry, for this account
 /// or for every account, in any value, so the HDR ones too. It sees screens that
 /// are unplugged or off, which `targets` doesn't. A key it can't read is an error, not "not tied".
-pub fn tied_in_registry(file: &str) -> Result<Vec<String>, String> {
+pub fn tied_in_registry(file: &str) -> Result<Vec<Hit>, String> {
     let mut found = Vec::new();
     for (root, base) in [(HKEY_CURRENT_USER, ASSOCIATIONS), (HKEY_LOCAL_MACHINE, SYSTEM_ASSOCIATIONS)] {
         let mut display = HKEY::default();
@@ -620,7 +694,7 @@ pub fn tied_in_registry(file: &str) -> Result<Vec<String>, String> {
                         let named = names_file(key, file, 2);
                         let _ = unsafe { RegCloseKey(key) };
                         if named? {
-                            tied.push(format!(r"{class}\{device}"));
+                            tied.push(Hit { id: format!(r"{class}\{device}"), system: root == HKEY_LOCAL_MACHINE });
                         }
                     }
                     Ok(tied)
@@ -633,15 +707,7 @@ pub fn tied_in_registry(file: &str) -> Result<Vec<String>, String> {
         let _ = unsafe { RegCloseKey(display) };
         scanned?;
     }
-    found.sort_by_key(|f| f.to_lowercase());
-    found.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
     Ok(found)
-}
-
-/// Whether a screen that isn't one of `targets` has the file tied to it.
-pub fn used_elsewhere(targets: &[Target], file: &str) -> Result<bool, String> {
-    let known: Vec<String> = targets.iter().map(Target::registry_id).collect();
-    Ok(tied_in_registry(file)?.iter().any(|id| !known.iter().any(|k| k.eq_ignore_ascii_case(id))))
 }
 
 /// Take a profile out of Windows and delete its file.
@@ -668,7 +734,7 @@ mod tests {
     #[test]
     fn only_a_drive_letter_path_is_local() {
         assert!(on_local_drive(r"C:\Users\me\cal.icm"));
-        for path in [r"\host\share\cal.icm", r"\.\pipe\cal.icc", r"\?\C:\cal.icc", r"C:cal.icc", "cal.icc", ""] {
+        for path in [r"\\host\share\cal.icm", r"\\.\pipe\cal.icc", r"\\?\C:\cal.icc", r"C:cal.icc", "cal.icc", ""] {
             assert!(!on_local_drive(path), "{path}");
         }
     }

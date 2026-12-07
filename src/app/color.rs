@@ -2,7 +2,7 @@
 //! thread runs the mouse hook, so one worker does each request in turn and answers it itself.
 
 use super::*;
-use seam::display::color::ColorList;
+use seam::display::color::{ColorList, Raw};
 use seam::display::icc;
 use seam::display::wcs::{self, Target, Which};
 use std::path::PathBuf;
@@ -80,42 +80,113 @@ fn add(t: &Target, path: &str) -> Result<serde_json::Value, String> {
     Ok(json!({ "ok": true, "file": file }))
 }
 
-/// Take a profile out of Windows, if it is a screen profile that no more than one screen uses and
-/// that isn't set for every account. The screen that has it has it taken off first, and gets it back
-/// if the file can't be deleted.
+/// What a screen had of a profile, to give it back if the profile can't be taken out of Windows.
+struct Had<'a> {
+    screen: &'a Target,
+    listed: bool,
+    default: bool,
+    per_user: bool,
+    hdr: bool,
+    hdr_default: bool,
+}
+
+impl Had<'_> {
+    fn of<'a>(screen: &'a Target, raw: &Raw, file: &str) -> Had<'a> {
+        let same = |f: &String| f.eq_ignore_ascii_case(file);
+        Had {
+            screen,
+            listed: raw.user.iter().any(same),
+            default: raw.user_default.iter().any(same),
+            per_user: raw.per_user,
+            hdr: raw.hdr.iter().any(same),
+            hdr_default: raw.hdr_default.iter().any(same),
+        }
+    }
+
+    /// Put back what can be: the association, the default, the HDR ones and the per-user switch. Where
+    /// the profile stood in the list can't be.
+    fn give_back(&self, file: &str) {
+        let t = self.screen;
+        let put = |what: &str, done: Result<(), String>| {
+            if let Err(why) = done {
+                log::info!("color: couldn't give {file} back to {} ({what}): {why}", t.id);
+            }
+        };
+        if self.listed {
+            put("tie", wcs::tie(t, file, false));
+            if self.default {
+                put("default", wcs::make_default(t, file, false));
+            }
+            if !self.per_user {
+                put("per user", wcs::set_per_user(t, false));
+            }
+        }
+        if self.hdr {
+            put("HDR tie", wcs::tie(t, file, true));
+            if self.hdr_default {
+                put("HDR default", wcs::make_default(t, file, true));
+            }
+        }
+    }
+}
+
+/// Take a profile out of Windows, if it is a screen profile that no more than one screen uses, that
+/// isn't set for every account, and that the registry doesn't tie to any other screen, plugged in or
+/// not. The screen that has it has it taken off first, and the profile is read for again before the
+/// file goes; whatever stops it gets the screen its profile back.
 fn uninstall(targets: &[Target], file: &str) -> Result<(), String> {
     wcs::installed_name(file)?;
     const EVERYONE: &str = "That profile is set for every account, and only Windows can remove it";
     let same = |f: &String| f.eq_ignore_ascii_case(file);
-    let mut users = Vec::new();
+    let mut had = Vec::new();
     for t in targets {
         let raw = wcs::read(t)?;
         if raw.system.iter().chain(raw.system_default.iter()).any(same) {
             return Err(EVERYONE.into());
         }
         if raw.uses(file) {
-            users.push((t, raw.user_default.iter().any(same), raw.hdr.iter().any(same)));
+            had.push(Had::of(t, &raw, file));
         }
     }
-    if users.len() > 1 {
+    if had.len() > 1 {
         return Err("Another screen uses this profile".into());
     }
-    if wcs::used_elsewhere(targets, file).map_err(|why| format!("Seam couldn't check the other screens: {why}"))? {
-        return Err("A screen that isn't on uses this profile".into());
-    }
-    for (t, ..) in &users {
-        wcs::untie(t, file, Which::Both)?;
-    }
-    wcs::uninstall(file).inspect_err(|_| {
-        for (t, default, hdr) in &users {
-            let back = wcs::tie(t, file, false)
-                .and_then(|()| if *default { wcs::make_default(t, file, false) } else { Ok(()) })
-                .and_then(|()| if *hdr { wcs::tie(t, file, true) } else { Ok(()) });
-            if let Err(why) = back {
-                log::info!("color: couldn't give {file} back to {}: {why}", t.id);
-            }
+    let unchecked = |why: String| format!("Seam couldn't check the other screens: {why}");
+    let mine: Vec<String> = had.iter().map(|h| h.screen.registry_id()).collect();
+    for hit in wcs::tied_in_registry(file).map_err(unchecked)? {
+        if hit.system {
+            return Err(EVERYONE.into());
         }
-    })
+        if !mine.iter().any(|m| m.eq_ignore_ascii_case(&hit.id)) {
+            let active = targets.iter().any(|t| t.registry_id().eq_ignore_ascii_case(&hit.id));
+            return Err(if active {
+                "Another screen uses this profile"
+            } else {
+                "A screen that isn't on uses this profile"
+            }
+            .into());
+        }
+    }
+    let give_back = |had: &[Had]| had.iter().for_each(|h| h.give_back(file));
+    for h in &had {
+        if let Err(why) = wcs::untie(h.screen, file, Which::Both) {
+            give_back(&had);
+            return Err(why);
+        }
+    }
+    // Windows is asked again: a call that said it took the profile off may not have.
+    let mut still = wcs::tied_in_registry(file).map_err(unchecked).map(|hits| !hits.is_empty());
+    for t in targets {
+        still = still.and_then(|now| Ok(now || wcs::read(t)?.uses(file)));
+    }
+    match still {
+        Ok(false) => {}
+        other => {
+            give_back(&had);
+            return Err(other.err().unwrap_or_else(|| "Windows still lists that profile for a screen".into()));
+        }
+    }
+    wcs::uninstall(file).inspect_err(|_| give_back(&had))
 }
 
 /// Queue a request for the worker. `None` when it took it and will answer.

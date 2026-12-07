@@ -162,7 +162,7 @@ type StateScreen = NonNullable<SeamState["screens"]>[number];
  * which screen is which. The side comes from where the screens sit: left to right when they
  * spread out more across than down, else top to bottom.
  */
-function screenLabels(screens: StateScreen[]): { number: number; label: string }[] {
+export function screenLabels(screens: StateScreen[]): { number: number; label: string }[] {
 	const placed = screens.filter((s) => s.rect);
 	const centre = (s: StateScreen, across: boolean): number =>
 		s.rect ? (across ? s.rect.x + s.rect.w / 2 : s.rect.y + s.rect.h / 2) : 0;

@@ -209,6 +209,14 @@ const spotlight = (p) => {
   return { ...base, svg: base.svg + dim + bright };
 };
 
+/** An arrow each way under the two screens: the input goes to the other one and back. */
+const switchInput = (p) => {
+  const base = mark(p);
+  const line = (d) => `<path d="${d}" fill="none" stroke="${p.line}" stroke-width="${p.width}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  const arrows = line("M9 22 H23 M20.5 19.5 L23 22 L20.5 24.5") + line("M23 27 H9 M11.5 24.5 L9 27 L11.5 29.5");
+  return { ...base, h: 30, svg: base.svg + arrows };
+};
+
 const place = (glyph, scale, cx, cy) =>
   `<g transform="translate(${cx - (glyph.w * scale) / 2} ${cy - (glyph.h * scale) / 2}) scale(${scale})">${glyph.svg}</g>`;
 
@@ -259,6 +267,7 @@ const actions = {
   "quick-save": { draw: quickSave, states: ["lit"] },
   "focus-only": { draw: focusOnly, states: ["lit"] },
   spotlight: { draw: spotlight, states: ["idle", "lit"] },
+  "switch-input": { draw: switchInput, states: ["lit"] },
 };
 
 for (const [name, { draw, states, lit: look = lit }] of Object.entries(actions)) {

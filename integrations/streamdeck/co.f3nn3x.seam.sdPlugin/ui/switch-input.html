@@ -1,0 +1,101 @@
+<!doctype html>
+<html>
+	<head lang="en">
+		<title>Switch input</title>
+		<meta charset="utf-8" />
+		<style>
+			body {
+				margin: 0;
+				padding: 8px 12px;
+				font: 13px "Segoe UI", sans-serif;
+				color: #d8d8d8;
+				background: #2d2d2d;
+			}
+			label {
+				display: flex;
+				align-items: center;
+				gap: 12px;
+			}
+			span {
+				width: 70px;
+				flex: none;
+			}
+			select {
+				flex: 1;
+				min-width: 0;
+				padding: 4px 6px;
+				font: inherit;
+				color: #d8d8d8;
+				background: #3d3d3d;
+				border: 1px solid #1d1d1d;
+				border-radius: 3px;
+			}
+		</style>
+	</head>
+
+	<body>
+		<label>
+			<span>Screen</span>
+			<select id="screen"></select>
+		</label>
+
+		<script>
+			// Stream Deck gives the inspector a socket to the app. The plugin
+			// answers "getScreens" with the screens Seam has now.
+			let socket;
+			let uuid;
+			let action;
+			let settings = {};
+			let screens = [];
+			const screen = document.getElementById("screen");
+
+			const send = (message) => socket.send(JSON.stringify(message));
+			const save = () => send({ event: "setSettings", context: uuid, payload: settings });
+
+			function fillScreens() {
+				const chosen = settings.screen ?? "";
+				const labels = new Map(screens.map((s) => [String(s.number), s.label]));
+				const shown = new Set(labels.keys());
+				if (chosen) {
+					shown.add(chosen);
+				}
+				screen.replaceChildren();
+				if (!chosen) {
+					screen.append(new Option("Choose a screen", "", true, true));
+					screen.options[0].disabled = true;
+				}
+				for (const number of [...shown].sort((a, b) => a - b)) {
+					const label = labels.get(number) ?? `Screen ${number}, not connected`;
+					screen.append(new Option(label, number, false, number === chosen));
+				}
+			}
+
+			screen.addEventListener("change", () => {
+				settings = { ...settings, screen: screen.value };
+				save();
+			});
+
+			window.connectElgatoStreamDeckSocket = (port, inUuid, registerEvent, _info, actionInfo) => {
+				uuid = inUuid;
+				const info = JSON.parse(actionInfo);
+				action = info.action;
+				settings = info.payload?.settings ?? {};
+				fillScreens();
+				socket = new WebSocket(`ws://127.0.0.1:${port}`);
+				socket.onopen = () => {
+					send({ event: registerEvent, uuid });
+					send({ event: "sendToPlugin", action, context: uuid, payload: { event: "getScreens" } });
+				};
+				socket.onmessage = (message) => {
+					const data = JSON.parse(message.data);
+					if (data.event === "sendToPropertyInspector" && data.payload?.event === "getScreens") {
+						screens = data.payload.screens;
+						fillScreens();
+					} else if (data.event === "didReceiveSettings") {
+						settings = data.payload?.settings ?? settings;
+					}
+				};
+			};
+		</script>
+	</body>
+</html>

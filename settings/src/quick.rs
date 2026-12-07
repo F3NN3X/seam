@@ -82,18 +82,19 @@ pub fn load(token: &str) -> Option<Loaded> {
     Some(Loaded { client, rows, night: night.filter(|n| n.set_up), workspaces })
 }
 
-/// The panel's window, against the taskbar at `screen`. The window is the card and a clear margin round it
-/// for its shadow, so the card sits that far in from the edges of the work area.
+/// The panel's window, against the taskbar at `screen`: the card, 12 px in from the edges of the work area.
+/// The window has nothing round the card, so no click lands on part of it that can't be seen.
 pub fn open(loaded: Loaded, token: String, screen: Screen, look: WindowBackgroundAppearance, cx: &mut App) {
     let height = model::estimate_height(&loaded.rows, loaded.night.is_some(), !loaded.workspaces.is_empty());
-    let min_card = model::min_card_height(loaded.workspaces.len(), loaded.rows.iter().any(|r| !r.codes.is_empty()));
-    let shown = (height.max(min_card) + 2. * quickpanel::MARGIN).min(screen.work.h as f32 * 96. / screen.dpi as f32);
-    let width = quickpanel::CARD_WIDTH + 2. * quickpanel::MARGIN;
+    let gap = quickpanel::scaled(quickpanel::MARGIN, screen.dpi);
+    let shown = height.min((screen.work.h - 2 * gap) as f32 * 96. / screen.dpi as f32);
+    let width = quickpanel::CARD_WIDTH;
     let rect = quickpanel::place(
         screen.monitor,
         screen.work,
         (quickpanel::scaled(width, screen.dpi), quickpanel::scaled(shown, screen.dpi)),
-        screen.anchor,
+        screen.hint,
+        gap,
     );
     let logical = |v: i32| px(v as f32 * 96. / screen.dpi as f32);
     let at = point(logical(rect.x), logical(rect.y));
@@ -135,6 +136,8 @@ pub struct Quick {
     night: Option<NightView>,
     workspaces: Vec<Workspace>,
     levels: Levels,
+    /// What the mouse wheel has turned that isn't a whole notch yet.
+    wheel: model::Wheel,
     /// The chosen controls of each screen, by its id, once read. A screen not here is still being read.
     values: HashMap<String, Vec<ControlView>>,
     refused: HashMap<Slot, String>,
@@ -143,8 +146,6 @@ pub struct Quick {
     natural: Rc<Cell<f32>>,
     /// How tall the window is, in logical pixels.
     shown: f32,
-    /// The least height of the card, so a menu fits.
-    min_card: f32,
     at: Screen,
     /// The window has had focus, so losing it now closes it.
     was_active: bool,
@@ -165,7 +166,6 @@ impl Quick {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let Loaded { client, rows, night, workspaces } = loaded;
-        let min_card = model::min_card_height(workspaces.len(), rows.iter().any(|r| !r.codes.is_empty()));
         let mut levels = Levels::default();
         for row in &rows {
             if let Some(level) = row.brightness {
@@ -187,12 +187,12 @@ impl Quick {
             night,
             workspaces,
             levels,
+            wheel: model::Wheel::default(),
             values: HashMap::new(),
             refused: HashMap::new(),
             focus,
             natural: Rc::new(Cell::new(0.)),
             shown,
-            min_card,
             at,
             was_active: false,
             closing: false,
@@ -235,16 +235,17 @@ impl Quick {
             return;
         }
         let dpi = self.at.dpi;
-        let most = self.at.work.h as f32 * 96. / dpi as f32;
-        // The card is what was drawn and its border.
-        let wanted = ((natural + 2.).max(self.min_card) + 2. * quickpanel::MARGIN).min(most);
+        let gap = quickpanel::scaled(quickpanel::MARGIN, dpi);
+        let most = (self.at.work.h - 2 * gap) as f32 * 96. / dpi as f32;
+        // The window is what was drawn and its border.
+        let wanted = (natural + 2.).min(most);
         if (wanted - self.shown).abs() < 1. {
             return;
         }
         self.shown = wanted;
-        let width = quickpanel::scaled(quickpanel::CARD_WIDTH + 2. * quickpanel::MARGIN, dpi);
-        let rect =
-            quickpanel::place(self.at.monitor, self.at.work, (width, quickpanel::scaled(wanted, dpi)), self.at.anchor);
+        let width = quickpanel::scaled(quickpanel::CARD_WIDTH, dpi);
+        let size = (width, quickpanel::scaled(wanted, dpi));
+        let rect = quickpanel::place(self.at.monitor, self.at.work, size, self.at.hint, gap);
         cx.spawn(async move |_, _| {
             quickpanel::place_window(rect);
         })

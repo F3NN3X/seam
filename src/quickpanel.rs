@@ -7,9 +7,12 @@ use crate::zones::Rect;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, LPARAM, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint};
+use windows::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint, MonitorFromRect,
+};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::Shell::{ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETTASKBARPOS, APPBARDATA, SHAppBarMessage};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::w;
 
@@ -17,7 +20,7 @@ use windows::core::w;
 pub const TITLE: &str = "Seam quick panel";
 /// The card's width, in logical pixels.
 pub const CARD_WIDTH: f32 = 360.;
-/// The clear space round the card, in logical pixels: its shadow, and how far it sits from the work area's edges.
+/// How far the window sits in from the edges of the work area, in logical pixels.
 pub const MARGIN: f32 = 12.;
 /// A click on the tray icon this soon after the panel closed on losing focus is the click that took the focus.
 pub const REOPEN_GUARD_MS: u64 = 400;
@@ -31,21 +34,36 @@ pub enum Edge {
     Bottom,
 }
 
-/// The side the taskbar is on. With the icon's `anchor` it is the side of the work area the anchor is
-/// nearest, which also holds for a taskbar that hides (the work area is then the whole screen). Without
-/// one it is the side where the work area is furthest in from the screen, and the bottom if none is.
-pub fn taskbar_edge(monitor: Rect, work: Rect, anchor: Option<(i32, i32)>) -> Edge {
-    if let Some((x, y)) = anchor {
-        let near = [
-            (Edge::Bottom, (y - (work.y + work.h)).abs()),
-            (Edge::Right, (x - (work.x + work.w)).abs()),
-            (Edge::Left, (x - work.x).abs()),
-            (Edge::Top, (y - work.y).abs()),
-        ];
-        return near
-            .into_iter()
-            .fold((Edge::Bottom, i32::MAX), |best, next| if next.1 < best.1 { next } else { best })
-            .0;
+/// What is known of where the taskbar is, beyond the screen's work area.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Hint {
+    /// The side Windows says the taskbar is on.
+    pub edge: Option<Edge>,
+    /// The tray icon's anchor point.
+    pub anchor: Option<(i32, i32)>,
+}
+
+impl Edge {
+    pub fn name(self) -> &'static str {
+        match self {
+            Edge::Left => "left",
+            Edge::Top => "top",
+            Edge::Right => "right",
+            Edge::Bottom => "bottom",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Edge> {
+        [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom].into_iter().find(|e| e.name() == text)
+    }
+}
+
+/// The side the taskbar is on: the one Windows says, else the side where the work area is furthest in
+/// from the screen, else (a taskbar that hides leaves the whole screen) the side of the work area the
+/// icon's anchor is nearest, else the bottom.
+pub fn taskbar_edge(monitor: Rect, work: Rect, hint: Hint) -> Edge {
+    if let Some(edge) = hint.edge {
+        return edge;
     }
     let insets = [
         (Edge::Bottom, monitor.y + monitor.h - (work.y + work.h)),
@@ -53,17 +71,30 @@ pub fn taskbar_edge(monitor: Rect, work: Rect, anchor: Option<(i32, i32)>) -> Ed
         (Edge::Left, work.x - monitor.x),
         (Edge::Top, work.y - monitor.y),
     ];
-    insets.into_iter().fold((Edge::Bottom, 0), |best, next| if next.1 > best.1 { next } else { best }).0
+    let (edge, inset) =
+        insets.into_iter().fold((Edge::Bottom, 0), |best, next| if next.1 > best.1 { next } else { best });
+    if inset > 0 {
+        return edge;
+    }
+    let Some((x, y)) = hint.anchor else { return Edge::Bottom };
+    let near = [
+        (Edge::Bottom, (y - (work.y + work.h)).abs()),
+        (Edge::Right, (x - (work.x + work.w)).abs()),
+        (Edge::Left, (x - work.x).abs()),
+        (Edge::Top, (y - work.y).abs()),
+    ];
+    near.into_iter().fold((Edge::Bottom, i32::MAX), |best, next| if next.1 < best.1 { next } else { best }).0
 }
 
-/// Where a window of `size` (physical pixels) goes: against the corner of the work area nearest the
-/// taskbar, which is bottom right for a bottom or right taskbar, bottom left for a left one and top
-/// right for one on top. It is made smaller if the work area is.
-pub fn place(monitor: Rect, work: Rect, (width, height): (i32, i32), anchor: Option<(i32, i32)>) -> Rect {
-    let edge = taskbar_edge(monitor, work, anchor);
-    let (w, h) = (width.min(work.w), height.min(work.h));
-    let x = if edge == Edge::Left { work.x } else { work.x + work.w - w };
-    let y = if edge == Edge::Top { work.y } else { work.y + work.h - h };
+/// Where a window of `size` (physical pixels) goes: `gap` in from the work area's edges, in the corner
+/// nearest the taskbar, which is bottom right for a bottom or right taskbar, bottom left for a left
+/// one and top right for one on top. It is made smaller if the work area is.
+pub fn place(monitor: Rect, work: Rect, (width, height): (i32, i32), hint: Hint, gap: i32) -> Rect {
+    let edge = taskbar_edge(monitor, work, hint);
+    let room = Rect { x: work.x + gap, y: work.y + gap, w: (work.w - 2 * gap).max(0), h: (work.h - 2 * gap).max(0) };
+    let (w, h) = (width.min(room.w), height.min(room.h));
+    let x = if edge == Edge::Left { room.x } else { room.x + room.w - w };
+    let y = if edge == Edge::Top { room.y } else { room.y + room.h - h };
     Rect { x, y, w, h }
 }
 
@@ -97,12 +128,33 @@ pub struct Screen {
     pub monitor: Rect,
     pub work: Rect,
     pub dpi: u32,
-    /// The icon's anchor point, when the tray gave one.
-    pub anchor: Option<(i32, i32)>,
+    /// What the tray said of the taskbar and the icon.
+    pub hint: Hint,
+}
+
+/// The side of the screen the taskbar is on, as Windows says it, when the taskbar is on the screen the
+/// icon is on (Windows names the main one's).
+pub fn taskbar_side(anchor: (i32, i32)) -> Option<Edge> {
+    unsafe {
+        let mut bar = APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, ..Default::default() };
+        if SHAppBarMessage(ABM_GETTASKBARPOS, &mut bar) == 0 {
+            return None;
+        }
+        let on = MonitorFromRect(&bar.rc, MONITOR_DEFAULTTONEAREST);
+        if on != MonitorFromPoint(POINT { x: anchor.0, y: anchor.1 }, MONITOR_DEFAULTTONEAREST) {
+            return None;
+        }
+        Some(match bar.uEdge {
+            ABE_LEFT => Edge::Left,
+            ABE_TOP => Edge::Top,
+            ABE_RIGHT => Edge::Right,
+            _ => Edge::Bottom,
+        })
+    }
 }
 
 /// The screen at `at`, or the one under the pointer when there is no point.
-pub fn screen_at(at: Option<(i32, i32)>) -> Option<Screen> {
+pub fn screen_at(at: Option<(i32, i32)>, edge: Option<Edge>) -> Option<Screen> {
     unsafe {
         let (x, y) = match at {
             Some(point) => point,
@@ -133,7 +185,7 @@ pub fn screen_at(at: Option<(i32, i32)>) -> Option<Screen> {
             monitor: rect(info.rcMonitor),
             work: rect(info.rcWork),
             dpi,
-            anchor: at,
+            hint: Hint { edge, anchor: at },
         })
     }
 }
@@ -219,40 +271,58 @@ mod tests {
     #[test]
     fn the_taskbar_is_where_the_work_area_is_furthest_in() {
         assert_eq!(
-            [BOTTOM, TOP, LEFT, RIGHT].map(|work| taskbar_edge(MAIN, work, None)),
+            [BOTTOM, TOP, LEFT, RIGHT].map(|work| taskbar_edge(MAIN, work, Hint::default())),
             [Edge::Bottom, Edge::Top, Edge::Left, Edge::Right]
         );
         // No taskbar, or one that hides, leaves the whole screen: the bottom.
-        assert_eq!(taskbar_edge(MAIN, MAIN, None), Edge::Bottom);
+        assert_eq!(taskbar_edge(MAIN, MAIN, Hint::default()), Edge::Bottom);
     }
 
     #[test]
     fn the_panel_sits_in_the_corner_nearest_the_taskbar_on_each_edge() {
-        assert_eq!(place(MAIN, BOTTOM, SIZE, None), rect(1536, 532, 384, 500));
-        assert_eq!(place(MAIN, RIGHT, SIZE, None), rect(1488, 580, 384, 500));
-        assert_eq!(place(MAIN, LEFT, SIZE, None), rect(48, 580, 384, 500));
-        assert_eq!(place(MAIN, TOP, SIZE, None), rect(1536, 48, 384, 500));
+        assert_eq!(place(MAIN, BOTTOM, SIZE, Hint::default(), 0), rect(1536, 532, 384, 500));
+        assert_eq!(place(MAIN, RIGHT, SIZE, Hint::default(), 0), rect(1488, 580, 384, 500));
+        assert_eq!(place(MAIN, LEFT, SIZE, Hint::default(), 0), rect(48, 580, 384, 500));
+        assert_eq!(place(MAIN, TOP, SIZE, Hint::default(), 0), rect(1536, 48, 384, 500));
     }
 
     #[test]
-    fn the_anchor_picks_the_edge_even_when_the_taskbar_hides() {
+    fn the_anchor_picks_the_edge_when_the_taskbar_hides() {
         // An auto-hidden taskbar leaves the work area as big as the screen, so only the icon says where it is.
-        let at = |x, y| Some((x, y));
-        assert_eq!(place(MAIN, MAIN, SIZE, at(1800, 1070)), rect(1536, 580, 384, 500));
-        assert_eq!(place(MAIN, MAIN, SIZE, at(1800, 5)), rect(1536, 0, 384, 500));
-        assert_eq!(place(MAIN, MAIN, SIZE, at(5, 700)), rect(0, 580, 384, 500));
-        assert_eq!(place(MAIN, MAIN, SIZE, at(1915, 700)), rect(1536, 580, 384, 500));
+        let at = |x, y| Hint { edge: None, anchor: Some((x, y)) };
+        assert_eq!(place(MAIN, MAIN, SIZE, at(1800, 1070), 0), rect(1536, 580, 384, 500));
+        assert_eq!(place(MAIN, MAIN, SIZE, at(1800, 5), 0), rect(1536, 0, 384, 500));
+        assert_eq!(place(MAIN, MAIN, SIZE, at(5, 700), 0), rect(0, 580, 384, 500));
         assert_eq!(taskbar_edge(MAIN, MAIN, at(1915, 700)), Edge::Right);
-        // A shown taskbar: the icon sits in it, past the work area, and the same edge comes out.
-        assert_eq!(taskbar_edge(MAIN, TOP, at(1800, 20)), Edge::Top);
-        assert_eq!(taskbar_edge(MAIN, LEFT, at(20, 600)), Edge::Left);
-        // A docked toolbar on the left doesn't turn a bottom taskbar into a left one.
-        let both = rect(100, 0, 1820, 1032);
-        assert_eq!(taskbar_edge(MAIN, both, at(1800, 1060)), Edge::Bottom);
-        assert_eq!(taskbar_edge(MAIN, both, None), Edge::Left);
+        // A taskbar that shows has the work area's say first, wherever the icon is.
+        assert_eq!(taskbar_edge(MAIN, TOP, at(20, 700)), Edge::Top);
+        assert_eq!(taskbar_edge(MAIN, LEFT, at(1800, 1070)), Edge::Left);
         // On a second screen, from its own work area.
         let monitor = rect(1920, 0, 2560, 1440);
-        assert_eq!(place(monitor, monitor, SIZE, at(2000, 3)), rect(4096, 0, 384, 500));
+        assert_eq!(place(monitor, monitor, SIZE, at(2000, 3), 0), rect(4096, 0, 384, 500));
+    }
+
+    #[test]
+    fn what_windows_says_of_the_taskbar_comes_first() {
+        // A docked toolbar on the left makes the work area look as if the taskbar were there.
+        let both = rect(100, 0, 1820, 1032);
+        assert_eq!(taskbar_edge(MAIN, both, Hint::default()), Edge::Left);
+        for edge in [Edge::Left, Edge::Top, Edge::Right, Edge::Bottom] {
+            let hint = Hint { edge: Some(edge), anchor: Some((1800, 1060)) };
+            assert_eq!(taskbar_edge(MAIN, both, hint), edge);
+            assert_eq!(Edge::parse(edge.name()), Some(edge));
+        }
+        assert_eq!(Edge::parse("middle"), None);
+    }
+
+    #[test]
+    fn the_window_sits_a_gap_in_from_the_work_area() {
+        assert_eq!(place(MAIN, BOTTOM, SIZE, Hint::default(), 12), rect(1524, 520, 384, 500));
+        assert_eq!(place(MAIN, TOP, SIZE, Hint::default(), 12), rect(1524, 60, 384, 500));
+        assert_eq!(place(MAIN, LEFT, SIZE, Hint::default(), 12), rect(60, 568, 384, 500));
+        assert_eq!(place(MAIN, RIGHT, SIZE, Hint::default(), 12), rect(1476, 568, 384, 500));
+        // A work area smaller than the window and its gaps shrinks the window.
+        assert_eq!(place(MAIN, rect(0, 0, 1920, 400), (384, 900), Hint::default(), 12), rect(1524, 12, 384, 376));
     }
 
     #[test]
@@ -261,7 +331,10 @@ mod tests {
         let monitor = rect(0, 0, 2880, 1620);
         let work = rect(0, 0, 2880, 1548);
         let size = (scaled(384., 144), scaled(500., 144));
-        assert_eq!(place(monitor, work, size, Some((2800, 1600))), rect(2304, 798, 576, 750));
+        assert_eq!(
+            place(monitor, work, size, Hint { edge: None, anchor: Some((2800, 1600)) }, 18),
+            rect(2286, 780, 576, 750)
+        );
     }
 
     #[test]
@@ -270,16 +343,16 @@ mod tests {
         // of it that is above the main one's top.
         let monitor = rect(1920, -200, 2560, 1440);
         let work = rect(1920, -200, 2560, 1392);
-        assert_eq!(place(monitor, work, SIZE, None), rect(4096, 692, 384, 500));
+        assert_eq!(place(monitor, work, SIZE, Hint::default(), 0), rect(4096, 692, 384, 500));
         let monitor = rect(-1280, -720, 1280, 720);
         let work = rect(-1280, -720 + 40, 1280, 680);
-        assert_eq!(place(monitor, work, SIZE, None), rect(-384, -720 + 40, 384, 500));
+        assert_eq!(place(monitor, work, SIZE, Hint::default(), 0), rect(-384, -720 + 40, 384, 500));
     }
 
     #[test]
     fn a_work_area_smaller_than_the_panel_shrinks_it() {
-        assert_eq!(place(MAIN, rect(0, 0, 1920, 400), (384, 900), None), rect(1536, 0, 384, 400));
-        assert_eq!(place(MAIN, rect(0, 0, 300, 1032), (384, 500), None), rect(0, 532, 300, 500));
+        assert_eq!(place(MAIN, rect(0, 0, 1920, 400), (384, 900), Hint::default(), 0), rect(1536, 0, 384, 400));
+        assert_eq!(place(MAIN, rect(0, 0, 300, 1032), (384, 500), Hint::default(), 0), rect(0, 532, 300, 500));
     }
 
     #[test]

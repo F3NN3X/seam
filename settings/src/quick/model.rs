@@ -6,9 +6,13 @@ use seam::display::{BrightnessView, How, ScreenView};
 use serde_json::Value;
 
 /// How far one notch of the mouse wheel moves a slider.
-const WHEEL_STEP: f32 = 2.;
+const WHEEL_STEP: i32 = 2;
 /// How many pixels of a smooth scroll (a touchpad) make one notch.
 const PIXELS_PER_NOTCH: f32 = 40.;
+/// The Windows wheel delta of one notch.
+const UNITS_PER_NOTCH: f32 = 120.;
+/// The lines one notch is, as Windows has it unless the user changed it.
+const LINES_PER_NOTCH: f32 = 3.;
 
 /// A screen with something to show: its brightness, the controls chosen for it, or an input pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,33 +68,33 @@ pub fn all_screens_level(rows: &[ScreenRow]) -> Option<u32> {
     Some((levels.iter().sum::<u32>() + count / 2) / count)
 }
 
-/// How many notches a scroll event is, up being positive. On Windows a notch of a mouse wheel arrives as
-/// "lines", as many as the user's setting says (3 by default, or a whole page), so the count of lines
-/// is no measure of it: each event is one notch, in its direction. Smooth scrolling is by pixels.
-pub fn notches(delta: ScrollDelta) -> f32 {
-    match delta {
-        ScrollDelta::Lines(by) if by.y != 0. => by.y.signum(),
-        ScrollDelta::Lines(_) => 0.,
-        ScrollDelta::Pixels(by) => f32::from(by.y) / PIXELS_PER_NOTCH,
+/// The wheel's turns added up: a notch is 120 units, the Windows wheel delta. A free-spinning or
+/// high-resolution wheel sends less than a notch at a time, so what is left over waits for the next event.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wheel(f32);
+
+impl Wheel {
+    /// Add an event. The whole notches it completes, up being positive.
+    pub fn turn(&mut self, delta: ScrollDelta) -> i32 {
+        let units = match delta {
+            // 3 lines is a notch, which is Windows' setting by default.
+            ScrollDelta::Lines(by) => by.y * UNITS_PER_NOTCH / LINES_PER_NOTCH,
+            ScrollDelta::Pixels(by) => f32::from(by.y) * UNITS_PER_NOTCH / PIXELS_PER_NOTCH,
+        };
+        // Turning back starts again.
+        if units != 0. && self.0 != 0. && units.signum() != self.0.signum() {
+            self.0 = 0.;
+        }
+        self.0 += units;
+        let notches = (self.0 / UNITS_PER_NOTCH).trunc();
+        self.0 -= notches * UNITS_PER_NOTCH;
+        notches as i32
     }
 }
 
-/// How tall a menu of `entries` is: it scrolls past 16, at a set height.
-fn menu_room(entries: usize) -> f32 {
-    if entries > 16 { 320. } else { entries as f32 * 32. + 8. }
-}
-
-/// The least height of the card, in logical pixels, so a Select's menu fits in the window: the window
-/// is as big as the card and a menu can't leave it. A list control has about a dozen entries.
-pub fn min_card_height(workspaces: usize, lists: bool) -> f32 {
-    let entries = workspaces.max(if lists { 12 } else { 0 });
-    if entries == 0 { 0. } else { menu_room(entries) + 48. }
-}
-
-/// Where a slider at `current` goes when the wheel turns `lines` notches, up being positive.
-pub fn wheel_level(current: u32, lines: f32) -> u32 {
-    let to = current as i32 + (lines * WHEEL_STEP).round() as i32;
-    to.clamp(0, 100) as u32
+/// Where a slider at `current` goes when the wheel turns `notches`, up being positive.
+pub fn wheel_level(current: u32, notches: i32) -> u32 {
+    (current as i32 + notches * WHEEL_STEP).clamp(0, 100) as u32
 }
 
 /// A workspace of this desk.
@@ -159,8 +163,7 @@ pub fn active_workspace(list: &[Workspace]) -> Option<&str> {
 mod tests {
     // Not `super::*`: it would bring in gpui's own `test` attribute.
     use super::{
-        ScreenRow, active_workspace, all_screens_level, estimate_height, min_card_height, notches, screen_rows,
-        wheel_level, workspaces,
+        ScreenRow, Wheel, active_workspace, all_screens_level, estimate_height, screen_rows, wheel_level, workspaces,
     };
     use gpui_kit::{ScrollDelta, point, px};
     use seam::config::Config;
@@ -207,12 +210,9 @@ mod tests {
 
     #[test]
     fn the_wheel_moves_a_slider_by_two_a_notch_and_stops_at_its_ends() {
-        assert_eq!((wheel_level(50, 1.), wheel_level(50, -1.), wheel_level(50, 3.)), (52, 48, 56));
-        assert_eq!(
-            (wheel_level(99, 1.), wheel_level(1, -2.), wheel_level(100, 5.), wheel_level(0, -1.)),
-            (100, 0, 100, 0)
-        );
-        assert_eq!(wheel_level(50, 0.), 50);
+        assert_eq!((wheel_level(50, 1), wheel_level(50, -1), wheel_level(50, 3)), (52, 48, 56));
+        assert_eq!((wheel_level(99, 1), wheel_level(1, -2), wheel_level(100, 5), wheel_level(0, -1)), (100, 0, 100, 0));
+        assert_eq!(wheel_level(50, 0), 50);
     }
 
     #[test]
@@ -275,28 +275,39 @@ mod tests {
         assert!(estimate_height(&[], false, false) > 0.);
     }
 
-    #[test]
-    fn a_notch_is_one_whatever_lines_windows_makes_of_it() {
-        // One notch is 3 lines at the default setting, 1 at the smallest, and a page at the largest.
-        for lines in [1., 3., 100.] {
-            assert_eq!(notches(ScrollDelta::Lines(point(0., lines))), 1.);
-            assert_eq!(notches(ScrollDelta::Lines(point(0., -lines))), -1.);
-        }
-        assert_eq!(notches(ScrollDelta::Lines(point(3., 0.))), 0.);
-        assert_eq!(notches(ScrollDelta::Pixels(point(px(0.), px(40.)))), 1.);
-        assert_eq!(notches(ScrollDelta::Pixels(point(px(0.), px(-20.)))), -0.5);
-        // So one notch at the default setting moves a slider by 2, as it should.
-        assert_eq!(wheel_level(50, notches(ScrollDelta::Lines(point(0., 3.)))), 52);
-        assert_eq!(wheel_level(50, notches(ScrollDelta::Lines(point(0., -3.)))), 48);
+    fn lines(by: f32) -> ScrollDelta {
+        ScrollDelta::Lines(point(0., by))
     }
 
     #[test]
-    fn the_card_is_tall_enough_for_the_menus_it_can_open() {
-        assert_eq!(min_card_height(0, false), 0.);
-        // Three workspaces: a menu of 104 and room round it.
-        assert_eq!(min_card_height(3, false), 3. * 32. + 8. + 48.);
-        // A control with a list is taken as a dozen entries, a long list scrolls at a set height.
-        assert_eq!(min_card_height(0, true), 12. * 32. + 8. + 48.);
-        assert_eq!(min_card_height(40, false), 320. + 48.);
+    fn a_notch_is_three_lines_and_moves_a_slider_by_two() {
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel_level(50, wheel.turn(lines(3.))), 52);
+        assert_eq!(wheel_level(50, wheel.turn(lines(-3.))), 48);
+        // Three notches at once.
+        assert_eq!(wheel.turn(lines(9.)), 3);
+        assert_eq!(wheel.turn(ScrollDelta::Lines(point(3., 0.))), 0);
+    }
+
+    #[test]
+    fn a_wheel_that_turns_a_part_of_a_notch_at_a_time_adds_up() {
+        // A high-resolution wheel: a notch in three events of a line, or twelve of a quarter.
+        let mut wheel = Wheel::default();
+        assert_eq!([wheel.turn(lines(1.)), wheel.turn(lines(1.)), wheel.turn(lines(1.))], [0, 0, 1]);
+        let moved: i32 = (0..12).map(|_| wheel.turn(lines(0.75))).sum();
+        assert_eq!(moved, 3);
+        // What is left over waits: 2 lines then 2 lines is a notch and a third.
+        assert_eq!([wheel.turn(lines(2.)), wheel.turn(lines(2.)), wheel.turn(lines(2.))], [0, 1, 1]);
+    }
+
+    #[test]
+    fn turning_back_starts_again_and_pixels_count_by_forty() {
+        let mut wheel = Wheel::default();
+        assert_eq!(wheel.turn(lines(2.)), 0);
+        // Two lines up don't make the next notch down come early.
+        assert_eq!([wheel.turn(lines(-2.)), wheel.turn(lines(-1.))], [0, -1]);
+        assert_eq!(wheel.turn(ScrollDelta::Pixels(point(px(0.), px(40.)))), 1);
+        assert_eq!(wheel.turn(ScrollDelta::Pixels(point(px(0.), px(-20.)))), 0);
+        assert_eq!(wheel.turn(ScrollDelta::Pixels(point(px(0.), px(-20.)))), -1);
     }
 }

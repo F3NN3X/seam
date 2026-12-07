@@ -719,10 +719,15 @@ fn open_panel_with(app: &mut App, page: Option<&str>, close: Option<&str>, selec
 fn open_quick_panel(app: &mut App, at: (i32, i32)) -> bool {
     let panel = std::env::current_exe().map(|exe| exe.with_file_name("seam-settings.exe"));
     quickpanel::allow_foreground();
+    // Which side of the screen the taskbar is on, as Windows says it, for a taskbar that hides.
+    let edge = quickpanel::taskbar_side(at);
     let started = panel.and_then(|p| {
-        std::process::Command::new(p)
-            .args(["--quick", "--token", &app.token, "--at", &format!("{},{}", at.0, at.1)])
-            .spawn()
+        let mut command = std::process::Command::new(p);
+        command.args(["--quick", "--token", &app.token, "--at", &format!("{},{}", at.0, at.1)]);
+        if let Some(edge) = edge {
+            command.args(["--edge", edge.name()]);
+        }
+        command.spawn()
     });
     if started.is_err() {
         notify(app, "Can't open Seam", "seam-settings.exe needs to be next to seam.exe.", BalloonAction::None);

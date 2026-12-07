@@ -12,7 +12,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use seam::display::vcp::{VCP_INPUT, VCP_MUTE};
 use seam::display::{ControlView, code_name, known_value_name};
-use seam::quickpanel;
 
 /// The width of a Select in a row.
 const SELECT_WIDTH: f32 = 168.;
@@ -93,9 +92,9 @@ impl Quick {
         let wheel = {
             let key = key.clone();
             cx.listener(move |this, event: &ScrollEvent, window, cx| {
-                let lines = model::notches(event.delta);
+                let notches = this.wheel.turn(event.delta);
                 let now = this.levels.value(&key).unwrap_or(0);
-                let next = model::wheel_level(now, lines);
+                let next = model::wheel_level(now, notches);
                 if next != now {
                     this.levels.move_slider(&key, next, window, cx);
                     this.move_key(key.clone(), next, window, cx);
@@ -304,14 +303,12 @@ impl Render for Quick {
             .border_1()
             .border_color(p.hairline)
             .rounded(px(tokens::RADIUS_12))
-            .shadow_lg()
             .child(content);
         div()
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Close, window, cx| this.close(window, cx)))
             .size_full()
-            .p(px(quickpanel::MARGIN))
             .child(card)
     }
 }

@@ -103,6 +103,7 @@ fn quick_panel(token: String) {
         return;
     }
     let at = arg_after("--at").and_then(|a| quickpanel::parse_anchor(&a));
+    let edge = arg_after("--edge").and_then(|e| quickpanel::Edge::parse(&e));
     // Asking the tray runs beside gpui starting.
     let loading = {
         let token = token.clone();
@@ -110,7 +111,7 @@ fn quick_panel(token: String) {
     };
     application().with_assets(assets::AllAssets).run(move |cx| {
         // Only once gpui has made the process aware of each screen's scale does Windows say it right.
-        let screen = quickpanel::screen_at(at);
+        let screen = quickpanel::screen_at(at, edge);
         let (Some(loaded), Some(screen)) = (loading.join().ok().flatten(), screen) else {
             cx.quit();
             return;

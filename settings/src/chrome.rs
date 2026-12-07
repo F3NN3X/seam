@@ -62,7 +62,7 @@ pub fn init(cx: &mut App) -> WindowBackgroundAppearance {
 }
 
 /// For a window that floats clear of the rest: no Mica, and the theme's ground clear, so the card the window
-/// draws is all of it that shows and its margin takes the shadow.
+/// draws is all of it that shows, with its rounded corners.
 pub fn init_clear(cx: &mut App) -> WindowBackgroundAppearance {
     read_motion(cx);
     read_look(cx);

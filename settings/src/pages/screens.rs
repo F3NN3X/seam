@@ -99,7 +99,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     let p = palette(cx);
     let at = chosen(panel);
     let number = at.map(|i| panel.display[i].number);
-    let identify = ui::secondary("identify-screens", "Identify screens", cx).disabled(number.is_none()).on_click(
+    let identify = ui::secondary("identify-screen", "Identify screen", cx).disabled(number.is_none()).on_click(
         cx.listener(move |panel, _, window, cx| {
             if let Some(number) = number {
                 panel.command("screen.identify", json!({ "number": number }), window, cx);

@@ -3,7 +3,7 @@
 use super::*;
 use crate::workspace::Edit;
 
-fn str_param(params: &Value, key: &str) -> Result<Option<String>, RpcError> {
+pub(super) fn str_param(params: &Value, key: &str) -> Result<Option<String>, RpcError> {
     match params.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(s)) => Ok(Some(s.clone())),
@@ -188,6 +188,14 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "display.keep" => Command::DisplayKeep,
         "display.revert" => Command::DisplayRevert,
         "display.undo" => Command::DisplayUndo,
+        "brightness.get" => Command::BrightnessGet,
+        "brightness.set" => ddc::brightness_set(p)?,
+        "brightness.step" => ddc::brightness_step(p)?,
+        "ddc.caps" => ddc::caps(p)?,
+        "ddc.values" => Command::DdcValues { id: id_param(p)? },
+        "ddc.set" => ddc::set(p)?,
+        "displays.off" => Command::DisplaysOff,
+        "screen.prefs" => ddc::prefs(p)?,
         "autoapply.set" => Command::AutoApplySet(on_param(p)?),
         "cursor_easing.set" => Command::CursorEasingSet(on_param(p)?),
         "remap.set" => Command::RemapSet(on_param(p)?),
@@ -338,7 +346,7 @@ fn display_set(p: &Value) -> Result<Command, RpcError> {
     }
 }
 
-fn id_param(p: &Value) -> Result<String, RpcError> {
+pub(super) fn id_param(p: &Value) -> Result<String, RpcError> {
     str_param(p, "id")?.ok_or_else(|| RpcError::new(INVALID_PARAMS, "id is required"))
 }
 
@@ -702,7 +710,12 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::DisplaySet { .. }
         | Command::DisplayKeep
         | Command::DisplayRevert
-        | Command::DisplayUndo => peer.panel || peer.own_image,
+        | Command::DisplayUndo
+        | Command::BrightnessGet
+        | Command::DdcCaps { .. }
+        | Command::DdcValues { .. }
+        | Command::DdcSet { .. }
+        | Command::ScreenPrefs { .. } => peer.panel || peer.own_image,
         _ => true,
     };
     permitted.then_some(()).ok_or_else(|| RpcError::new(FORBIDDEN, "Only Seam can do that"))

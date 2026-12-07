@@ -1,5 +1,6 @@
 //! Settings and saved layouts, stored as JSON in %APPDATA%\Seam\config.json.
 
+use crate::display::ScreenPrefs;
 use crate::geom::{EdgeMap, Side};
 use crate::log;
 use crate::palette;
@@ -152,6 +153,15 @@ pub struct Hotkeys {
     pub column_right: Option<String>,
     /// "Column width": the focused window's column goes to the next of 1/3, 1/2, 2/3 and full.
     pub column_width: Option<String>,
+    /// "Raise brightness" and "Lower brightness": every screen that takes it goes up or down by
+    /// `brightness_step`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brightness_up: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub brightness_down: Option<String>,
+    /// "Turn displays off": every screen goes to sleep until a key or the mouse wakes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub displays_off: Option<String>,
 }
 
 impl Default for Hotkeys {
@@ -219,6 +229,9 @@ impl Default for Hotkeys {
             column_left: None,
             column_right: None,
             column_width: None,
+            brightness_up: None,
+            brightness_down: None,
+            displays_off: None,
         }
     }
 }
@@ -417,6 +430,9 @@ pub struct PointerSettings {
     /// `MAX_GLUE_PUSH_PX`.
     pub glue_push_px: u32,
 }
+
+/// The brightness shortcuts move every screen this far, in %, until it is set.
+pub const DEFAULT_BRIGHTNESS_STEP: u32 = 10;
 
 pub const MAX_EDGE_RESISTANCE_PX: u32 = 100;
 pub const MAX_GLUE_PUSH_PX: u32 = 200;
@@ -830,6 +846,13 @@ pub struct Config {
     pub updates: UpdateSettings,
     pub api: ApiSettings,
     pub pointer: PointerSettings,
+    /// "Brightness step": how far the brightness shortcuts and `brightness.step` move every screen,
+    /// in % from 1 to 100.
+    pub brightness_step: u32,
+    /// Screen key (EDID model and serial, see `display::identity`) -> what Seam keeps for that screen.
+    /// Left out while empty, and an older Seam drops it, which gives every screen its defaults.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub screens: BTreeMap<String, ScreenPrefs>,
     /// Layout signature (sorted device paths) -> desk.
     pub desks: BTreeMap<String, Desk>,
     /// Signatures we've already offered to line up, so we only ask once.
@@ -897,6 +920,8 @@ impl Default for Config {
             updates: UpdateSettings::default(),
             api: ApiSettings::default(),
             pointer: PointerSettings::default(),
+            brightness_step: DEFAULT_BRIGHTNESS_STEP,
+            screens: BTreeMap::new(),
             desks: BTreeMap::new(),
             seen: Vec::new(),
             layouts: BTreeMap::new(),
@@ -963,6 +988,17 @@ impl Desk {
 }
 
 impl Config {
+    /// What a hand edit can't leave among the screens: a step that isn't from 1 to 100 (0 is the
+    /// default one), and each screen's own repairs. A screen left with nothing set has no entry.
+    pub fn repair_screens(&mut self) {
+        self.brightness_step = match self.brightness_step {
+            0 => DEFAULT_BRIGHTNESS_STEP,
+            step => step.min(100),
+        };
+        self.screens.values_mut().for_each(ScreenPrefs::repair);
+        self.screens.retain(|_, prefs| !prefs.is_default());
+    }
+
     /// What each app that isn't open starts at in Update from screen.
     pub fn closed_apps(&self) -> ClosedApps {
         self.workspaces_update_closed.unwrap_or(if self.workspaces_update_removes_closed {
@@ -995,6 +1031,7 @@ impl Config {
         let mut config: Config = serde_json::from_value(merged)?;
         config.windows.focus_color = palette::normalise(&config.windows.focus_color, palette::FOCUS_DEFAULT);
         config.windows.pin_color = palette::normalise(&config.windows.pin_color, palette::PIN_DEFAULT);
+        config.repair_screens();
         // An older client changes the old switch: that is every desk's choice, stated outright,
         // except a desk the same patch gives its own. An unchanged value says nothing.
         let switched =

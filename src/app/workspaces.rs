@@ -126,6 +126,9 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         (HOTKEY_COLUMN_LEFT, "column_left".to_string(), keys.column_left.clone()),
         (HOTKEY_COLUMN_RIGHT, "column_right".to_string(), keys.column_right.clone()),
         (HOTKEY_COLUMN_WIDTH, "column_width".to_string(), keys.column_width.clone()),
+        (HOTKEY_BRIGHTNESS_UP, "brightness_up".to_string(), keys.brightness_up.clone()),
+        (HOTKEY_BRIGHTNESS_DOWN, "brightness_down".to_string(), keys.brightness_down.clone()),
+        (HOTKEY_DISPLAYS_OFF, "displays_off".to_string(), keys.displays_off.clone()),
     ];
     wanted.extend([
         (HOTKEY_WORKSPACE_NEXT, "workspace_next".to_string(), keys.workspace_next.clone()),

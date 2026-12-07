@@ -13,6 +13,8 @@ pub(super) fn refresh(app: &mut App) {
         app.mons.len() != before.len() || app.mons.iter().zip(&before).any(|(m, b)| (&m.id, m.rect) != (&b.0, b.1));
     app.inactive = monitors::inactive().into_iter().map(|(id, name)| state::InactiveScreen { id, name }).collect();
     spotlight::screens_changed(&app.mons);
+    // A veil follows its screen.
+    seam::display::veil::sync(&app.mons);
     // A display change can make a window cover its screen, or stop it.
     standby_check(app);
     let sig = signature(app.mons.iter().map(|m| m.id.as_str()));

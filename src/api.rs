@@ -306,6 +306,39 @@ pub enum Command {
     DisplayRevert,
     /// `display.undo`: put back the last change that didn't wait to be kept.
     DisplayUndo,
+    /// `brightness.get`: each screen's brightness and how it is set.
+    BrightnessGet,
+    /// `brightness.set`: one screen's brightness, or with no `id` every screen's, in % from 0 to 100.
+    BrightnessSet {
+        id: Option<String>,
+        level: u32,
+    },
+    /// `brightness.step`: every screen up or down by the brightness step.
+    BrightnessStep {
+        up: bool,
+    },
+    /// `ddc.caps`: the codes a screen lists, read again with `refresh`.
+    DdcCaps {
+        id: String,
+        refresh: bool,
+    },
+    /// `ddc.values`: the value of each code a screen lists.
+    DdcValues {
+        id: String,
+    },
+    /// `ddc.set`: one code of one screen. A code with a list takes a value from it, any other a %.
+    DdcSet {
+        id: String,
+        code: u8,
+        value: u32,
+    },
+    /// `displays.off`: every screen goes to sleep.
+    DisplaysOff,
+    /// `screen.prefs`: a screen's own settings, by its key.
+    ScreenPrefs {
+        key: String,
+        change: crate::display::PrefsChange,
+    },
     /// "Put apps in place when they open".
     AutoApplySet(bool),
     /// Windows' "Ease cursor movement between displays". Only on is carried out.
@@ -435,6 +468,7 @@ pub const MCP_OFF: &str = "Assistant access is off in Seam, General";
 pub type Rejected = (Value, RpcError);
 
 mod client;
+mod ddc;
 mod parse;
 
 pub use client::{CallError, Client, Event, pipe_name};

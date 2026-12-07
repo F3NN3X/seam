@@ -1,4 +1,5 @@
-//! What Windows has set on each screen: its mode, rotation, scale and HDR, and changing them.
+//! What Windows has set on each screen: its mode, rotation, scale and HDR, and changing them. Also
+//! each screen's brightness and DDC/CI controls.
 //!
 //! The types are shared with the settings window. Reading and writing them is Windows only.
 
@@ -7,10 +8,21 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 #[cfg(windows)]
+pub mod brightness;
+#[cfg(windows)]
 mod ccd;
 #[cfg(windows)]
+pub mod ddc;
+pub mod identity;
+#[cfg(windows)]
 mod modes;
+mod prefs;
 mod rules;
+pub mod vcp;
+#[cfg(windows)]
+pub mod veil;
+#[cfg(windows)]
+mod wmi;
 #[cfg(windows)]
 mod write;
 
@@ -18,6 +30,10 @@ mod write;
 pub use ccd::screens;
 #[cfg(windows)]
 pub use modes::forget_modes;
+pub use prefs::{PrefsChange, ScreenPrefs};
+pub use vcp::{
+    BrightnessState, BrightnessView, CapsView, ControlView, Group, How, Range, ValuesView, code_name, value_name,
+};
 #[cfg(windows)]
 pub use write::{Applied, Snapshot, apply, persist, restore, snapshot};
 
@@ -31,6 +47,9 @@ pub const DPI_STEPS: [u32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 4
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenView {
     pub id: String,
+    /// What the screen's own settings are kept under: its model and serial number, or its id when
+    /// it has no serial number.
+    pub key: String,
     /// Line Up number, from 1. A screen that is off is numbered after those in use.
     pub number: u32,
     pub name: String,

@@ -231,6 +231,19 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 }
                 LRESULT(0)
             }
+            WM_APP_DDC | seam::display::veil::WM_APP_VEILS => {
+                // Busy elsewhere: a timer tries again.
+                if with_app(ddc_answered).is_none() {
+                    SetTimer(Some(hwnd), TIMER_DDC, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_DDC => {
+                if with_app(ddc_answered).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_DDC);
+                }
+                LRESULT(0)
+            }
             seam::wallpaper::worker::WM_APP_WALLPAPER => {
                 // Busy elsewhere: the reports wait with the worker, and a timer tries again.
                 if with_app(wallpaper_reported).is_none() {
@@ -484,6 +497,10 @@ unsafe fn on_hotkey(id: i32) {
             HOTKEY_PAUSE_SEAM => {
                 with_app(|a| set_paused(a, None));
             }
+            id @ (HOTKEY_BRIGHTNESS_UP | HOTKEY_BRIGHTNESS_DOWN) => {
+                with_app(|a| ddc::step_from_key(a, id == HOTKEY_BRIGHTNESS_UP));
+            }
+            HOTKEY_DISPLAYS_OFF => ddc::displays_off(),
             id @ (HOTKEY_NEXT_ZONE | HOTKEY_PREV_ZONE) => {
                 if let Err(why) = snap::move_foreground(id == HOTKEY_NEXT_ZONE) {
                     log::info!("zone hotkey: {why}");
@@ -643,6 +660,8 @@ unsafe fn on_destroy() {
         hook::enable(false);
         // A change that wasn't kept goes back first: nothing else can after Seam is gone.
         displays::settle_before_exit(displays::QUIT_WAITS);
+        // The software dimming goes with Seam.
+        seam::display::veil::clear();
         // One second for the whole quit: the pins, the tiled windows and the parked ones share it.
         let until = Instant::now() + Duration::from_secs(1);
         let mut wallpaper_back = None;

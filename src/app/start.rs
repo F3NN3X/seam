@@ -195,6 +195,7 @@ unsafe fn start_services(hwnd: HWND) {
     unsafe {
         with_app(|a| {
             add_icon(a);
+            seam::display::veil::bind(a.hwnd);
             migrate_hotkeys(a);
             // Before the shortcuts, so a game already in front keeps its keys.
             standby_configure(a);

@@ -24,6 +24,8 @@ const SHARED_TOP: &[&str] = &[
     "app_rules",
     "custom_layouts",
     "pointer",
+    "brightness_step",
+    "screens",
     "restore_session",
     "desks",
 ];
@@ -60,6 +62,7 @@ fn every_field_set() -> Value {
         custom_layouts: vec![json!(1)],
         restore_apps_saved: Some(1),
         seen: vec!["x".into()],
+        screens: BTreeMap::from([("k".to_string(), ScreenPrefs { blocked: true, ..ScreenPrefs::default() })]),
         desks: BTreeMap::from([("sig".to_string(), desk)]),
         config_folder: Some(r"D:\Sync".into()),
         sync: Some(SyncStamp { pc: "PC".into(), at: 1 }),

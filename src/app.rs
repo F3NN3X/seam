@@ -1,6 +1,7 @@
 //! Tray app: owns config, tracks monitor changes, runs the hook and the overlay.
 
 mod commands;
+mod ddc;
 mod displays;
 mod escape;
 mod messages;
@@ -43,6 +44,7 @@ use crate::{
     spotlight, switch_label, wincontrol, wm,
 };
 use commands::{align_finished, busy, drain_api, patch_config, refused};
+use ddc::answered as ddc_answered;
 use messages::wndproc;
 use pause::{set_paused, standby_check, standby_configure};
 use pointer::{lineup_done, set_cursor_easing, set_remap, start_lineup, warn_about_ease};
@@ -118,6 +120,8 @@ const WM_APP_ALIGNED: u32 = WM_APP + 11;
 const WM_APP_UPDATE: u32 = WM_APP + 13;
 /// A worker finished a change to the screens.
 const WM_APP_DISPLAYED: u32 = WM_APP + 49;
+/// The brightness worker finished a request.
+const WM_APP_DDC: u32 = WM_APP + 51;
 const TIMER_REFRESH: usize = 1;
 /// Retries the quick layout overlay's picks the app was too busy for (menu open).
 const TIMER_QUICK: usize = 40;
@@ -129,6 +133,8 @@ const TIMER_DIVIDER: usize = 41;
 const TIMER_OVERVIEW: usize = 43;
 /// Retries taking the wallpaper worker's reports the app was too busy for (menu open).
 const TIMER_WALLPAPER: usize = 44;
+/// Retries taking the brightness worker's answers, and the veils, the app was too busy for (menu open).
+const TIMER_DDC: usize = 45;
 /// Windows silently removes low-level hooks that ever time out, so re-arm periodically.
 const TIMER_REARM: usize = 2;
 /// Retries API commands the app was too busy for (menu open).
@@ -209,6 +215,10 @@ const HOTKEY_FOCUS_ONLY: i32 = 40;
 const HOTKEY_SPOTLIGHT: i32 = 41;
 /// The size menu: share or take out the focused snapped window.
 const HOTKEY_DIVIDER_MENU: i32 = 60;
+/// Raise and lower the brightness of every screen, and turn the displays off.
+const HOTKEY_BRIGHTNESS_UP: i32 = 26;
+const HOTKEY_BRIGHTNESS_DOWN: i32 = 27;
+const HOTKEY_DISPLAYS_OFF: i32 = 28;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.

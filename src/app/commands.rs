@@ -125,6 +125,13 @@ pub(super) fn align_finished(app: &mut App) {
     let _ = job.reply.send(if result.is_ok() { Ok(json!({ "ok": true })) } else { refused(message) });
 }
 
+/// Hand a request about the screens to the brightness worker, which answers it.
+fn ask_screens(app: &App, work: ddc::Work, reply: Sender<Reply>) {
+    if let Some(refusal) = ddc::ask(app, work, reply.clone()) {
+        let _ = reply.send(refusal);
+    }
+}
+
 /// Run one command and answer it, unless a worker will answer it later.
 pub(super) fn run_command(app: &mut App, queued: Queued) {
     let Queued { command, reply, panel, client, assistant } = queued;
@@ -167,6 +174,20 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             }
             return;
         }
+        Command::BrightnessGet => return ask_screens(app, ddc::Work::Get, reply),
+        Command::BrightnessSet { id, level } => return ask_screens(app, ddc::Work::Set { id, level }, reply),
+        Command::BrightnessStep { up } => {
+            let step = app.cfg.brightness_step;
+            return ask_screens(app, ddc::Work::Step { up, step }, reply);
+        }
+        Command::DdcCaps { id, refresh } => return ask_screens(app, ddc::Work::Caps { id, refresh }, reply),
+        Command::DdcValues { id } => return ask_screens(app, ddc::Work::Values { id }, reply),
+        Command::DdcSet { id, code, value } => return ask_screens(app, ddc::Work::Code { id, code, value }, reply),
+        Command::DisplaysOff => {
+            ddc::displays_off();
+            Ok(json!({ "ok": true }))
+        }
+        Command::ScreenPrefs { key, change } => ddc::set_prefs(app, key, &change),
         Command::ScreenTile(Some(number)) if number.checked_sub(1).and_then(|i| app.mons.get(i as usize)).is_none() => {
             Err(RpcError::new(api::NOT_FOUND, "no such screen"))
         }

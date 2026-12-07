@@ -1,7 +1,7 @@
 //! Reading the display configuration (CCD) and what Windows keeps beside it: the scale and HDR.
 
 use super::modes::{gdi_modes, gdi_name, native_mode};
-use super::{ModeNow, ScreenView, hdr_from_color, hdr_from_color2, rotation_degrees, scale_view};
+use super::{ModeNow, ScreenView, hdr_from_color, hdr_from_color2, identity, rotation_degrees, scale_view};
 use crate::desk::Mon;
 use crate::monitors::target_info;
 use crate::state::InactiveScreen;
@@ -153,6 +153,7 @@ fn active_screen(cfg: &Config, number: u32, mon: &Mon, p: &DISPLAYCONFIG_PATH_IN
 fn bare(number: u32, id: &str, name: &str, primary: bool, active: bool) -> ScreenView {
     ScreenView {
         id: id.to_string(),
+        key: id.to_string(),
         number,
         name: name.to_string(),
         primary,
@@ -187,5 +188,12 @@ pub fn screens(mons: &[Mon], inactive: &[InactiveScreen]) -> Vec<ScreenView> {
         let name = if s.name.is_empty() { format!("Display {}", mons.len() + i + 1) } else { s.name.clone() };
         bare((mons.len() + i) as u32 + 1, &s.id, &name, false, false)
     });
-    on.chain(off).collect()
+    let mut list: Vec<ScreenView> = on.chain(off).collect();
+    let keys = identity::keys_of(list.iter().map(|s| s.id.as_str()));
+    for screen in &mut list {
+        if let Some(key) = keys.get(&screen.id) {
+            screen.key.clone_from(key);
+        }
+    }
+    list
 }

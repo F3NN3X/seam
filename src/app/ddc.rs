@@ -7,8 +7,10 @@
 
 use super::*;
 use seam::display::brightness::{Engine, Screens};
-use seam::display::vcp::{self, SYSTEM_CODES};
-use seam::display::{BrightnessState, CapsView, ControlView, PrefsChange, ScreenPrefs, ValuesView, ddc, identity};
+use seam::display::vcp::{self, SYSTEM_CODES, VCP_INPUT};
+use seam::display::{
+    BrightnessState, CapsView, ControlView, PrefsChange, ScreenPrefs, ValuesView, ddc, identity, next_input,
+};
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::sync::mpsc::Receiver;
@@ -17,11 +19,31 @@ use std::sync::mpsc::Receiver;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Work {
     Get,
-    Set { id: Option<String>, level: u32 },
-    Step { up: bool, step: u32 },
-    Caps { id: String, refresh: bool },
-    Values { id: String, all: bool },
-    Code { id: String, code: u8, value: u32 },
+    Set {
+        id: Option<String>,
+        level: u32,
+    },
+    Step {
+        up: bool,
+        step: u32,
+    },
+    Caps {
+        id: String,
+        refresh: bool,
+    },
+    Values {
+        id: String,
+        all: bool,
+    },
+    Code {
+        id: String,
+        code: u8,
+        value: u32,
+    },
+    /// The screen goes to the other input of its pair.
+    SwitchInput {
+        id: String,
+    },
 }
 
 /// The screens when a request was made: every id (those in use first), and what Seam keeps for
@@ -133,8 +155,8 @@ fn failed(reply: Sender<Reply>, why: impl Into<String>) -> Finished {
 
 /// Do one request.
 fn work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Finished {
-    let what =
-        matches!(job.work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. }).then(|| format!("{:?}", job.work));
+    let what = matches!(job.work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. } | Work::SwitchInput { .. })
+        .then(|| format!("{:?}", job.work));
     let done = do_work(engine, no_codes, job);
     if let Some(what) = what {
         let how = match &done.result {
@@ -200,7 +222,88 @@ fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Fi
             let Some(prefs) = prefs(&id) else { return failed(reply, NOT_CONNECTED) };
             done(set_code(&id, &prefs, code, value).map(|()| json!({ "ok": true })))
         }
+        Work::SwitchInput { id } => {
+            let Some(prefs) = prefs(&id) else { return failed(reply, NOT_CONNECTED) };
+            done(switch_input(&id, &keys[&id], &prefs))
+        }
     }
+}
+
+/// Read the input the screen shows and send the other one of its pair. A failed read goes to the
+/// first. The screen may drop out of Windows once it shows another input, so the log says which
+/// screen it was, to line up with the desk change that follows.
+fn switch_input(id: &str, key: &str, prefs: &ScreenPrefs) -> Result<Value, String> {
+    let pair = prefs.inputs.ok_or("That screen has no pair of inputs")?;
+    prefs.check_inputs(pair)?;
+    let shown = ddc::values(id, prefs, &[VCP_INPUT]).ok().and_then(|read| read.first().and_then(|(_, v)| *v));
+    let to = next_input(pair, shown.map(|(current, _)| current));
+    let result = set_code(id, prefs, VCP_INPUT, u32::from(to));
+    let name = vcp::value_name(VCP_INPUT, to);
+    log::info!("input: screen {key} ({id}), showed {:?}, going to {to:#04x} {name}: {result:?}", shown.map(|v| v.0));
+    result?;
+    Ok(json!({ "ok": true, "input": to, "name": name }))
+}
+
+/// A connected screen that keeps a pair of inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Paired {
+    pub id: String,
+    /// What its settings are kept under.
+    pub key: String,
+    /// Line Up number, from 1.
+    pub number: usize,
+    pub name: String,
+    pub hotkey: Option<String>,
+}
+
+impl Paired {
+    /// "Screen 1, PG32UCDM", as the tray menu lists it.
+    pub fn label(&self) -> String {
+        format!("Screen {}, {}", self.number, self.name)
+    }
+}
+
+/// The screens in `screens` (id and name, in Line Up order) that keep a pair, most `INPUT_KEYS`.
+fn paired_of(
+    screens: &[(&str, &str)],
+    keys: &BTreeMap<String, String>,
+    kept: &BTreeMap<String, ScreenPrefs>,
+) -> Vec<Paired> {
+    let paired = screens.iter().enumerate().filter_map(|(i, (id, name))| {
+        let key = keys.get(*id)?;
+        let prefs = kept.get(key).filter(|p| p.inputs.is_some())?;
+        let (id, key, name) = (id.to_string(), key.clone(), name.to_string());
+        Some(Paired { id, key, number: i + 1, name, hotkey: prefs.input_hotkey.clone() })
+    });
+    paired.take(INPUT_KEYS).collect()
+}
+
+/// The connected screens that keep a pair of inputs, for their shortcuts and the tray menu.
+pub(super) fn paired_screens(app: &App) -> Vec<Paired> {
+    if !app.cfg.screens.values().any(|p| p.inputs.is_some()) {
+        return Vec::new();
+    }
+    let keys = identity::keys_of(app.mons.iter().map(|m| m.id.as_str()));
+    let screens: Vec<(&str, &str)> = app.mons.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
+    paired_of(&screens, &keys, &app.cfg.screens)
+}
+
+/// Whether a shortcut id is one of the screens' input keys, which sit above the workspaces'.
+pub(super) fn is_input_key(id: i32) -> bool {
+    (HOTKEY_INPUT..HOTKEY_INPUT + INPUT_KEYS as i32).contains(&id)
+}
+
+/// Whether a menu id is one of the Switch input items.
+pub(super) fn is_input_menu(id: usize) -> bool {
+    (ID_INPUT..ID_INPUT + INPUT_KEYS).contains(&id)
+}
+
+/// "Switch input", from a shortcut or the tray menu: the screen with this key goes to the other
+/// input of its pair, asked for off the tray thread and not answered to anyone.
+pub(super) fn switch_from_key(app: &App, key: &str) {
+    let Some(screen) = paired_screens(app).into_iter().find(|s| s.key == key) else { return };
+    let (reply, _) = std::sync::mpsc::channel();
+    let _ = ask(app, Work::SwitchInput { id: screen.id }, reply);
 }
 
 const NOT_CONNECTED: &str = "That screen isn't connected";
@@ -255,7 +358,7 @@ impl Asker {
 
     /// Queue a request. `None` when the worker took it and will answer.
     fn send(&self, work: Work, reply: Sender<Reply>) -> Option<Reply> {
-        if matches!(work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. }) {
+        if matches!(work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. } | Work::SwitchInput { .. }) {
             log::info!("ddc: asked {work:?}");
         }
         let owner = self.owner;
@@ -297,11 +400,19 @@ pub(super) fn finished(app: &mut App) {
 /// `screen.prefs`: change what Seam keeps for a screen.
 pub(super) fn set_prefs(app: &mut App, key: String, change: &PrefsChange) -> Reply {
     let mut prefs = app.cfg.screens.get(&key).cloned().unwrap_or_default();
+    // A pair is of inputs the screen lists, which Seam knows from the list it kept.
+    if let Some(Some(pair)) = change.inputs
+        && let Err(why) = prefs.check_inputs(pair)
+    {
+        return refused(why);
+    }
     change.apply(&mut prefs);
     log::info!("screen {key}: settings changed");
     app.cfg.screens.insert(key, prefs);
     app.cfg.repair_screens();
     persist(app);
+    // A shortcut for a screen's inputs comes and goes with them.
+    apply_hotkeys(app);
     publish(app);
     Ok(json!({ "ok": true }))
 }
@@ -401,5 +512,56 @@ mod tests {
         let mut one = [step(false)];
         assert_eq!(merge_steps(&mut one), [false]);
         assert_eq!(one[0], Work::Step { up: false, step: 10 });
+    }
+
+    #[test]
+    fn a_screen_is_paired_when_it_is_connected_and_keeps_a_pair() {
+        let kept = BTreeMap::from([
+            ("A/1".to_string(), ScreenPrefs { inputs: Some((0x0F, 0x11)), ..ScreenPrefs::default() }),
+            ("B/2".to_string(), ScreenPrefs { blocked: true, ..ScreenPrefs::default() }),
+            (
+                "C/3".to_string(),
+                ScreenPrefs { inputs: Some((1, 3)), input_hotkey: Some("Ctrl+Alt+I".into()), ..ScreenPrefs::default() },
+            ),
+            // Kept, but not connected.
+            ("D/4".to_string(), ScreenPrefs { inputs: Some((1, 3)), ..ScreenPrefs::default() }),
+        ]);
+        let keys: BTreeMap<String, String> =
+            [("a", "A/1"), ("b", "B/2"), ("c", "C/3")].map(|(id, k)| (id.to_string(), k.to_string())).into();
+        let got = paired_of(&[("a", "PG32UCDM"), ("b", "LG TV"), ("c", "U2723")], &keys, &kept);
+        assert_eq!(got.iter().map(|s| (s.number, s.key.as_str())).collect::<Vec<_>>(), [(1, "A/1"), (3, "C/3")]);
+        assert_eq!((got[0].label(), got[1].hotkey.as_deref()), ("Screen 1, PG32UCDM".to_string(), Some("Ctrl+Alt+I")));
+        assert!(paired_of(&[], &keys, &kept).is_empty());
+    }
+
+    #[test]
+    fn only_so_many_screens_get_a_shortcut() {
+        let kept = BTreeMap::from([("K".to_string(), ScreenPrefs { inputs: Some((1, 3)), ..ScreenPrefs::default() })]);
+        let ids: Vec<String> = (0..INPUT_KEYS + 5).map(|n| n.to_string()).collect();
+        let keys: BTreeMap<String, String> = ids.iter().map(|id| (id.clone(), "K".to_string())).collect();
+        let screens: Vec<(&str, &str)> = ids.iter().map(|id| (id.as_str(), "x")).collect();
+        assert_eq!(paired_of(&screens, &keys, &kept).len(), INPUT_KEYS);
+    }
+
+    #[test]
+    fn the_input_range_and_the_workspace_range_never_swallow_each_other() {
+        // The range of a workspace's shortcuts: from its base up to the inputs'.
+        let workspace = |id: i32| (HOTKEY_WORKSPACE..HOTKEY_INPUT).contains(&id);
+        assert!(workspace(HOTKEY_WORKSPACE) && workspace(HOTKEY_INPUT - 1) && !workspace(HOTKEY_INPUT));
+        assert!(is_input_key(HOTKEY_INPUT) && is_input_key(HOTKEY_INPUT + INPUT_KEYS as i32 - 1));
+        assert!(!is_input_key(HOTKEY_INPUT + INPUT_KEYS as i32) && !is_input_key(HOTKEY_WORKSPACE));
+        // No workspace slot is an input slot, and the other way round.
+        assert!((HOTKEY_WORKSPACE..HOTKEY_INPUT).all(|id| !is_input_key(id)));
+        assert!((HOTKEY_INPUT..HOTKEY_INPUT + INPUT_KEYS as i32).all(|id| !workspace(id)));
+        // The tray menu: the workspaces' ids stop where the inputs' start.
+        assert!(is_input_menu(ID_INPUT) && !is_input_menu(ID_WORKSPACE) && !is_input_menu(ID_INPUT + INPUT_KEYS));
+    }
+
+    #[test]
+    fn a_switch_needs_a_pair_the_screen_lists() {
+        let none = ScreenPrefs::default();
+        assert_eq!(switch_input("m", "k", &none), Err("That screen has no pair of inputs".to_string()));
+        let unlisted = ScreenPrefs { inputs: Some((0x0F, 0x11)), ..ScreenPrefs::default() };
+        assert_eq!(switch_input("m", "k", &unlisted), Err("That screen doesn't list that input".to_string()));
     }
 }

@@ -34,7 +34,7 @@ mod write;
 pub use ccd::screens;
 #[cfg(windows)]
 pub use modes::forget_modes;
-pub use prefs::{PrefsChange, ScreenPrefs};
+pub use prefs::{PrefsChange, ScreenPrefs, next_input};
 pub use rules::turned_size;
 pub use vcp::{
     BrightnessState, BrightnessView, CapsView, ControlView, Group, How, Range, ValuesView, code_name, known_name,

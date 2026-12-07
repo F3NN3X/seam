@@ -107,7 +107,8 @@ pub fn suggest(items: &[Item]) -> Vec<(String, String)> {
     let back = |keys: &str| hotkey::with_shift(keys).and_then(|c| hotkey::parse(&c));
     taken.extend(items.iter().filter(|i| i.action == "rotate").filter_map(|i| back(i.combo.as_deref()?)));
     let mut chosen = Vec::new();
-    for item in items.iter().filter(|i| i.combo.is_none()) {
+    // A screen's input switch has no suggested keys: it is the owner's to pick.
+    for item in items.iter().filter(|i| i.combo.is_none() && !i.action.starts_with("input:")) {
         let rotate = item.action == "rotate";
         let mut free = |keys: &String| {
             let combo = hotkey::parse(keys)?;
@@ -192,6 +193,14 @@ mod tests {
         assert_eq!(conflict("Ctrl+Shift+Alt+B", "workspace_next", &items).as_deref(), Some("Also used by SWITCH_BACK"));
         assert_eq!(conflict("Ctrl+Shift+Alt+M", "add_to_next", &items).as_deref(), Some("Also used by ADD_TO_PREV"));
         assert!(conflict("Ctrl+Shift+Alt+M", "add_to_prev", &items).is_none());
+    }
+
+    #[test]
+    fn a_screens_input_switch_gets_no_suggestion_but_clashes_like_any_row() {
+        let items = [item("input:GBT3214/1", None, Some("Ctrl+Shift+Alt+I")), item("grow", None, None)];
+        assert_eq!(suggest(&items).iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["grow"]);
+        let items = [item("input:GBT3214/1", Some("Ctrl+Shift+Alt+I"), None), item("grow", None, None)];
+        assert_eq!(conflict("Ctrl+Shift+Alt+I", "grow", &items).as_deref(), Some("Also used by INPUT:GBT3214/1"));
     }
 
     #[test]

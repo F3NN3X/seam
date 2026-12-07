@@ -1,6 +1,7 @@
 //! What Seam keeps for one screen: how to talk to it over DDC/CI, and what it said it can do.
 
-use super::vcp::{BRIGHTNESS_CODES, Range, SYSTEM_CODES, brightness_code};
+use super::vcp::{BRIGHTNESS_CODES, Range, SYSTEM_CODES, VCP_INPUT, brightness_code};
+use crate::hotkey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -25,10 +26,22 @@ pub struct ScreenPrefs {
     /// Codes added by hand, which the screen didn't list.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_codes: Vec<u8>,
+    /// Two values of the input code (0x60) that one shortcut switches the screen between.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<(u8, u8)>,
+    /// The shortcut that switches between `inputs`, in the config's form. Kept with the pair.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_hotkey: Option<String>,
 }
 
 fn is_full(range: &Range) -> bool {
     *range == Range::FULL
+}
+
+/// The input to switch to: the second of the pair when the screen shows the first, else the first,
+/// which is also where an unreadable input goes. A screen can answer with a high byte set.
+pub fn next_input((a, b): (u8, u8), current: Option<u32>) -> u8 {
+    if current.map(|c| c & 0xFF) == Some(u32::from(a)) { b } else { a }
 }
 
 impl ScreenPrefs {
@@ -48,8 +61,20 @@ impl ScreenPrefs {
         self.caps.get(&code).is_some_and(|list| list.iter().any(|&v| u32::from(v) == value))
     }
 
+    /// Whether `pair` can be kept: two different inputs, both in the list the screen gave.
+    pub fn check_inputs(&self, (a, b): (u8, u8)) -> Result<(), &'static str> {
+        if a == b {
+            return Err("Pick two different inputs");
+        }
+        if ![a, b].iter().all(|v| self.allows(VCP_INPUT, u32::from(*v))) {
+            return Err("That screen doesn't list that input");
+        }
+        Ok(())
+    }
+
     /// What a hand edit can't leave: a range that can't be used, a brightness code other than the
-    /// three, or system codes and repeats among the codes added.
+    /// three, system codes and repeats among the codes added, a pair of one input, and a shortcut
+    /// with no pair or no keys Seam can register.
     pub fn repair(&mut self) {
         if !self.range.valid() {
             self.range = Range::FULL;
@@ -62,6 +87,8 @@ impl ScreenPrefs {
             }
         }
         self.extra_codes = kept;
+        self.inputs = self.inputs.filter(|(a, b)| a != b);
+        self.input_hotkey = self.input_hotkey.take().filter(|c| self.inputs.is_some() && hotkey::parse(c).is_some());
     }
 
     /// Nothing set: the screen needs no entry.
@@ -78,6 +105,10 @@ pub struct PrefsChange {
     pub brightness_code: Option<Option<u8>>,
     pub range: Option<Range>,
     pub extra_codes: Option<Vec<u8>>,
+    /// `Some(None)` clears the pair, and with it the shortcut.
+    pub inputs: Option<Option<(u8, u8)>>,
+    /// `Some(None)` clears the shortcut.
+    pub input_hotkey: Option<Option<String>>,
 }
 
 impl PrefsChange {
@@ -98,6 +129,12 @@ impl PrefsChange {
         }
         if let Some(codes) = &self.extra_codes {
             prefs.extra_codes.clone_from(codes);
+        }
+        if let Some(pair) = self.inputs {
+            prefs.inputs = pair;
+        }
+        if let Some(keys) = &self.input_hotkey {
+            prefs.input_hotkey.clone_from(keys);
         }
         prefs.repair();
     }
@@ -155,5 +192,53 @@ mod tests {
         s.repair();
         assert_eq!((s.range, s.brightness_code, s.extra_codes), (Range::FULL, None, vec![0x87, 0xE2]));
         assert!(ScreenPrefs { brightness_code: Some(0x6B), ..ScreenPrefs::default() }.brightness_code().eq(&0x6B));
+    }
+
+    #[test]
+    fn the_input_to_switch_to_is_the_other_of_the_pair() {
+        assert_eq!(next_input((0x0F, 0x11), Some(0x0F)), 0x11);
+        assert_eq!(next_input((0x0F, 0x11), Some(0x11)), 0x0F);
+        // Unreadable, or an input outside the pair: the first.
+        assert_eq!(next_input((0x0F, 0x11), None), 0x0F);
+        assert_eq!(next_input((0x0F, 0x11), Some(0x03)), 0x0F);
+        // Some screens answer with a high byte set.
+        assert_eq!(next_input((0x0F, 0x11), Some(0x0F)), next_input((0x0F, 0x11), Some(0x0100_000F)));
+    }
+
+    #[test]
+    fn a_pair_is_two_different_inputs_the_screen_lists() {
+        let s = ScreenPrefs { caps: BTreeMap::from([(0x60, vec![0x0F, 0x11])]), ..ScreenPrefs::default() };
+        assert_eq!(s.check_inputs((0x0F, 0x11)), Ok(()));
+        assert_eq!(s.check_inputs((0x0F, 0x0F)), Err("Pick two different inputs"));
+        assert_eq!(s.check_inputs((0x0F, 0x03)), Err("That screen doesn't list that input"));
+        assert_eq!(ScreenPrefs::default().check_inputs((0x0F, 0x11)), Err("That screen doesn't list that input"));
+    }
+
+    #[test]
+    fn a_pair_and_its_shortcut_go_together() {
+        let keys = Some("Ctrl+Alt+I".to_string());
+        let mut s = ScreenPrefs { inputs: Some((0x0F, 0x11)), input_hotkey: keys.clone(), ..ScreenPrefs::default() };
+        s.repair();
+        assert_eq!((s.inputs, s.input_hotkey.clone()), (Some((0x0F, 0x11)), keys.clone()));
+        // Turning the pair off clears the shortcut.
+        PrefsChange { inputs: Some(None), ..PrefsChange::default() }.apply(&mut s);
+        assert_eq!((s.inputs, s.input_hotkey), (None, None));
+        // A hand edit: one input twice, keys without a pair, keys Seam can't register.
+        let mut s = ScreenPrefs { inputs: Some((3, 3)), input_hotkey: keys.clone(), ..ScreenPrefs::default() };
+        s.repair();
+        assert!(s.is_default());
+        let mut s =
+            ScreenPrefs { inputs: Some((3, 4)), input_hotkey: Some("nonsense".into()), ..ScreenPrefs::default() };
+        s.repair();
+        assert_eq!((s.inputs, s.input_hotkey), (Some((3, 4)), None));
+    }
+
+    #[test]
+    fn an_old_entry_has_no_pair_and_a_pair_is_a_pair_in_the_file() {
+        let old: ScreenPrefs = serde_json::from_str(r#"{"blocked":true}"#).unwrap();
+        assert_eq!((old.inputs, old.input_hotkey), (None, None));
+        let s: ScreenPrefs = serde_json::from_str(r#"{"inputs":[15,17],"input_hotkey":"Ctrl+Alt+I"}"#).unwrap();
+        assert_eq!(s.inputs, Some((0x0F, 0x11)));
+        assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"inputs":[15,17],"input_hotkey":"Ctrl+Alt+I"}"#);
     }
 }

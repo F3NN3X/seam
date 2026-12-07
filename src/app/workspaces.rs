@@ -147,6 +147,9 @@ pub(super) fn apply_hotkeys(app: &mut App) {
     for (id, ws) in (HOTKEY_WORKSPACE..).zip(desk_workspaces(app)) {
         wanted.push((id, format!("workspace:{}", ws.id), ws.hotkey));
     }
+    for (id, screen) in (HOTKEY_INPUT..).zip(ddc::paired_screens(app)) {
+        wanted.push((id, format!("input:{}", screen.key), screen.hotkey));
+    }
     // Standing by, the keys go back to the app in front. A paused Seam keeps the one that resumes it.
     if let Some(why) = standby::reason() {
         wanted.retain(|(id, ..)| *id == HOTKEY_PAUSE_SEAM && why == standby::Standby::Paused);

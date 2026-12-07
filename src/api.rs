@@ -143,6 +143,13 @@ pub enum FolderTake {
     Here,
 }
 
+/// A screen named in a request: its Line Up number from 1, or its id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScreenRef {
+    Number(u32),
+    Id(String),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     Hello {
@@ -370,6 +377,10 @@ pub enum Command {
     },
     /// `displays.off`: every screen goes to sleep.
     DisplaysOff,
+    /// `input.switch`: a screen goes to the other input of its pair.
+    InputSwitch {
+        screen: ScreenRef,
+    },
     /// `screen.prefs`: a screen's own settings, by its key.
     ScreenPrefs {
         key: String,

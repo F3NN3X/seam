@@ -638,7 +638,15 @@ unsafe fn on_hotkey(id: i32) {
                     }
                 });
             }
-            slot if slot >= HOTKEY_WORKSPACE => {
+            slot if ddc::is_input_key(slot) => {
+                with_app(|a| {
+                    let action = a.bound.iter().find(|(id, ..)| *id == slot).map(|(_, action, _)| action.clone());
+                    if let Some(key) = action.as_deref().and_then(|action| action.strip_prefix("input:")) {
+                        ddc::switch_from_key(a, key);
+                    }
+                });
+            }
+            slot if (HOTKEY_WORKSPACE..HOTKEY_INPUT).contains(&slot) => {
                 with_app(|a| {
                     let action = a.bound.iter().find(|(id, ..)| *id == slot).map(|(_, action, _)| action.clone());
                     let id = action.as_deref().and_then(|action| action.strip_prefix("workspace:"));

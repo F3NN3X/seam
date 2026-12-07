@@ -257,6 +257,10 @@ const HOTKEY_ADD_TO_NEXT: i32 = 96;
 const HOTKEY_ADD_TO_PREV: i32 = 97;
 /// One hotkey id per workspace on the desk, from here up.
 const HOTKEY_WORKSPACE: i32 = 100;
+/// One hotkey id per screen with an input pair, from here up to `INPUT_KEYS` of them. Far above the
+/// workspaces', which stop below it, so the two ranges never meet.
+const HOTKEY_INPUT: i32 = 10_000;
+const INPUT_KEYS: usize = 64;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 const ID_LINEUP: usize = 1;
@@ -281,8 +285,10 @@ const ID_FREE_TILING: usize = 13;
 const FREE_TILING_MAX: usize = 7;
 /// Menu ids of the screens in the Tile windows submenu, from here up to the workspaces.
 const ID_TILE_SCREEN: usize = 20;
-/// Menu ids of the workspaces in the submenu, from here up.
+/// Menu ids of the workspaces in the submenu, from here up to the screens' inputs.
 const ID_WORKSPACE: usize = 100;
+/// Menu ids of the screens in the Switch input submenu, from here up, `INPUT_KEYS` at most.
+const ID_INPUT: usize = 10_000;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]

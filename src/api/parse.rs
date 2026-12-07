@@ -195,6 +195,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "ddc.caps" => ddc::caps(p)?,
         "ddc.values" => ddc::values(p)?,
         "ddc.set" => ddc::set(p)?,
+        "input.switch" => ddc::input_switch(p)?,
         "color.list" => color::list(p)?,
         "color.add" => color::add(p)?,
         "color.default" => color::default(p)?,

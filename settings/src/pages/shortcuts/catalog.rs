@@ -20,6 +20,9 @@ const WINDOW_TITLES: [&str; 12] = [
     "Swap with window below",
 ];
 
+/// Slots of the screens' input rows, past the other Displays rows.
+const INPUT_SLOT: usize = 2000;
+
 /// The keys "Use suggested keys" tries first for an action, before any free one.
 const PREFERRED: &[(&str, &str)] = &[
     ("pause_seam", "Ctrl+Shift+Alt+Space"),
@@ -103,7 +106,7 @@ impl Group {
     /// What's inside, for the line under the group's name.
     pub fn names(self) -> &'static str {
         match self {
-            Group::Displays => "Pause Seam, Raise brightness, Lower brightness, Turn displays off",
+            Group::Displays => "Pause Seam, Raise brightness, Lower brightness, Turn displays off, Switch input",
             Group::SwapAndFocus => {
                 "Swap with the window to the left, right, above or below, Focus on this window, Spotlight"
             }
@@ -123,7 +126,8 @@ impl Group {
 #[derive(Clone)]
 pub struct Item {
     pub title: String,
-    /// The key of `hotkeys` in the config, or `workspace:` and the workspace's id.
+    /// The key of `hotkeys` in the config, or `workspace:` and the workspace's id, or `input:` and
+    /// the key of the screen whose inputs it switches.
     pub action: String,
     pub combo: Option<String>,
     /// Numbers the row, so its buttons get ids of their own.
@@ -171,6 +175,13 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     add("Raise brightness", "brightness_up", keys.brightness_up.as_ref(), 951, displays);
     add("Lower brightness", "brightness_down", keys.brightness_down.as_ref(), 952, displays);
     add("Turn displays off", "displays_off", keys.displays_off.as_ref(), 953, displays);
+    // One for each connected screen that keeps a pair of inputs, set on Monitor controls too.
+    let paired = panel.display.iter().filter(|s| s.active);
+    let paired = paired.filter_map(|s| Some((s, panel.config.screens.get(&s.key).filter(|p| p.inputs.is_some())?)));
+    for (n, (screen, prefs)) in paired.enumerate() {
+        let title = format!("Switch screen {}'s input", screen.number);
+        add(&title, &format!("input:{}", screen.key), prefs.input_hotkey.as_ref(), INPUT_SLOT + n, displays);
+    }
     windows(keys, &mut add);
     let zones = (Section::Zones, Group::Zones);
     add("Move window to next zone", "next_zone", keys.next_zone.as_ref(), 2, zones);

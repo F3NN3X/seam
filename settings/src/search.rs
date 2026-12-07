@@ -89,6 +89,12 @@ const ENTRIES: &[Entry] = &[
         "ddc brightness contrast",
     ),
     entry(
+        Page::MonitorControls,
+        "Switch input with a shortcut",
+        "Go between two inputs with one key",
+        "input hdmi displayport kvm source switch two inputs hotkey ddc",
+    ),
+    entry(
         Page::ColorProfiles,
         "Color profiles",
         "Windows uses the default profile to show colors on a screen",
@@ -446,6 +452,12 @@ const ENTRIES: &[Entry] = &[
         "Turn displays off",
         "Put every screen to sleep until a key or the mouse wakes it",
         "hotkey keyboard sleep power off screens monitors blank",
+    ),
+    entry(
+        Page::Shortcuts,
+        "Switch screen's input",
+        "One row for each screen that keeps a pair of inputs, set on Monitor controls",
+        "hotkey keyboard input hdmi displayport kvm source switch screen monitor ddc",
     ),
     entry(Page::Shortcuts, "Move window left", "Global shortcut", "hotkey keyboard direction desk"),
     entry(Page::Shortcuts, "Move window right", "Global shortcut", "hotkey keyboard direction desk"),

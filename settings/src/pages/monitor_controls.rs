@@ -19,6 +19,8 @@ use seam::display::{
 use serde_json::json;
 use std::collections::{BTreeMap, HashSet};
 
+mod inputs;
+
 /// The Select width of the Screens page, so the two pages' rows match.
 const SELECT_WIDTH: f32 = 168.;
 
@@ -130,6 +132,12 @@ fn change_prefs(
     if let Some(codes) = &change.extra_codes {
         params["extra_codes"] = json!(codes);
     }
+    if let Some(pair) = change.inputs {
+        params["inputs"] = json!(pair.map(|(a, b)| [a, b]));
+    }
+    if let Some(keys) = &change.input_hotkey {
+        params["input_hotkey"] = json!(keys);
+    }
     let mut prefs = panel.config.screens.get(key).cloned().unwrap_or_default();
     change.apply(&mut prefs);
     panel.config_mut().screens.insert(key.to_string(), prefs);
@@ -141,6 +149,18 @@ fn change_prefs(
         panel.reload_config(window, cx);
         then(panel, window, cx);
     });
+}
+
+/// Set or clear the shortcut that switches a screen between its two inputs. The tray registers it.
+pub fn set_input_hotkey(
+    panel: &mut Panel,
+    key: &str,
+    combo: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) {
+    let change = PrefsChange { input_hotkey: Some(combo), ..PrefsChange::default() };
+    change_prefs(panel, key, change, window, cx, |_, _, _| {});
 }
 
 /// Send one value of a control with a list, then show it.
@@ -262,7 +282,7 @@ fn group_section(
     group: Group,
     title: &'static str,
     read: &Read,
-    last: Option<Row>,
+    last: impl IntoIterator<Item = Row>,
     (panel, view): (&mut Panel, &Entity<Panel>),
     window: &mut Window,
     cx: &mut Context<Panel>,
@@ -485,8 +505,9 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
             .children(group_section(Group::Picture, "Picture", &read, None, (&mut *panel, &view), window, cx))
             .children(group_section(Group::Sound, "Sound", &read, None, (&mut *panel, &view), window, cx))
             .children(group_section(Group::Other, "Other controls", &read, unnamed, (&mut *panel, &view), window, cx));
+        let pair = inputs::rows(&screen, &prefs, &read, (&*panel, &view), window, cx);
         let right = column()
-            .children(group_section(Group::Input, "Input", &read, None, (&mut *panel, &view), window, cx))
+            .children(group_section(Group::Input, "Input", &read, pair, (&mut *panel, &view), window, cx))
             .child(advanced(&screen, &prefs, Some(&read), (&mut *panel, &view), window, cx));
         div().flex().items_start().gap(px(ui::SECTION_GAP)).child(left).child(right)
     } else {

@@ -190,6 +190,17 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
         Command::DdcCaps { id, refresh } => return ask_screens(app, ddc::Work::Caps { id, refresh }, reply),
         Command::DdcValues { id, all } => return ask_screens(app, ddc::Work::Values { id, all }, reply),
         Command::DdcSet { id, code, value } => return ask_screens(app, ddc::Work::Code { id, code, value }, reply),
+        Command::InputSwitch { screen } => {
+            let id = match &screen {
+                api::ScreenRef::Number(n) => app.mons.get(*n as usize - 1).map(|m| m.id.clone()),
+                api::ScreenRef::Id(id) => app.mons.iter().find(|m| &m.id == id).map(|m| m.id.clone()),
+            };
+            let Some(id) = id else {
+                let _ = reply.send(Err(RpcError::new(api::NOT_FOUND, "That screen isn't connected")));
+                return;
+            };
+            return ask_screens(app, ddc::Work::SwitchInput { id }, reply);
+        }
         Command::ColorList { id } => return ask_color(color::Work::List { id }, reply),
         Command::ColorAdd { id, path } => return ask_color(color::Work::Add { id, path }, reply),
         Command::ColorDefault { id, file, hdr } => return ask_color(color::Work::Default { id, file, hdr }, reply),

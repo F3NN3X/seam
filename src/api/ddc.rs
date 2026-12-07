@@ -5,6 +5,7 @@ use super::*;
 use crate::display::PrefsChange;
 use crate::display::Range;
 use crate::display::vcp::BRIGHTNESS_CODES;
+use crate::hotkey;
 
 fn bad(message: &str) -> RpcError {
     RpcError::new(INVALID_PARAMS, message)
@@ -58,8 +59,24 @@ pub(super) fn set(p: &Value) -> Result<Command, RpcError> {
     Ok(Command::DdcSet { id, code, value })
 }
 
+/// `input.switch`: the `screen`, by Line Up number from 1 or by id.
+pub(super) fn input_switch(p: &Value) -> Result<Command, RpcError> {
+    let screen = match p.get("screen") {
+        Some(Value::String(id)) if !id.is_empty() => ScreenRef::Id(id.clone()),
+        Some(v) => v
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok())
+            .filter(|n| *n >= 1)
+            .map(ScreenRef::Number)
+            .ok_or_else(|| bad("screen must be a screen number from 1, or a screen id"))?,
+        None => return Err(bad("screen is required")),
+    };
+    Ok(Command::InputSwitch { screen })
+}
+
 /// `screen.prefs`: a screen's `key` and at least one of `blocked`, `brightness_code` (0x10, 0x13,
-/// 0x6B or null), `range` (`[lowest, highest]`, up to 100) and `extra_codes`.
+/// 0x6B or null), `range` (`[lowest, highest]`, up to 100), `extra_codes`, `inputs` (two input
+/// values, or null) and `input_hotkey` (keys such as `Ctrl+Alt+I`, or null).
 pub(super) fn prefs(p: &Value) -> Result<Command, RpcError> {
     let key = str_param(p, "key")?.filter(|k| !k.is_empty()).ok_or_else(|| bad("key is required"))?;
     let mut change = PrefsChange::default();
@@ -91,8 +108,26 @@ pub(super) fn prefs(p: &Value) -> Result<Command, RpcError> {
             codes.as_array().filter(|a| a.len() <= 64).and_then(|a| a.iter().map(code).collect::<Option<Vec<u8>>>());
         change.extra_codes = Some(list.ok_or_else(|| bad("extra_codes must be up to 64 codes from 0 to 255"))?);
     }
+    if let Some(pair) = p.get("inputs") {
+        change.inputs = Some(match pair {
+            Value::Null => None,
+            v => Some(
+                v.as_array()
+                    .filter(|a| a.len() == 2)
+                    .and_then(|a| Some((code(&a[0])?, code(&a[1])?)))
+                    .ok_or_else(|| bad("inputs must be two input values from 0 to 255, or null"))?,
+            ),
+        });
+    }
+    if let Some(keys) = p.get("input_hotkey") {
+        change.input_hotkey = Some(match keys {
+            Value::Null => None,
+            Value::String(k) if hotkey::parse(k).is_some() => Some(k.clone()),
+            _ => return Err(bad("input_hotkey must be keys such as Ctrl+Alt+I, or null")),
+        });
+    }
     if change.is_empty() {
-        return Err(bad("give at least one of blocked, brightness_code, range and extra_codes"));
+        return Err(bad("give at least one of blocked, brightness_code, range, extra_codes, inputs and input_hotkey"));
     }
     Ok(Command::ScreenPrefs { key, change })
 }
@@ -148,9 +183,12 @@ mod tests {
     #[test]
     fn what_changes_a_screen_is_open_to_other_apps_and_what_reads_it_is_not() {
         // Like seam.pause: any app the API is on for, and no assistant.
-        for (method, params) in
-            [("brightness.set", r#"{"level":5}"#), ("brightness.step", r#"{"up":true}"#), ("displays.off", "{}")]
-        {
+        for (method, params) in [
+            ("brightness.set", r#"{"level":5}"#),
+            ("brightness.step", r#"{"up":true}"#),
+            ("displays.off", "{}"),
+            ("input.switch", r#"{"screen":1}"#),
+        ] {
             assert!(ask(method, params, ANYONE).is_ok(), "{method}");
             assert_eq!(ask(method, params, ASSISTANT), Err(FORBIDDEN), "{method}");
         }
@@ -166,6 +204,16 @@ mod tests {
             assert!(ask(method, params, OWN).is_ok(), "{method}");
             assert_eq!(ask(method, params, ANYONE), Err(FORBIDDEN), "{method}");
             assert_eq!(ask(method, params, ASSISTANT), Err(FORBIDDEN), "{method}");
+        }
+    }
+
+    #[test]
+    fn an_input_switch_names_its_screen_by_number_or_id() {
+        let switch = |screen| Ok(Command::InputSwitch { screen });
+        assert_eq!(ask("input.switch", r#"{"screen":2}"#, ANYONE), switch(ScreenRef::Number(2)));
+        assert_eq!(ask("input.switch", r#"{"screen":"m"}"#, ANYONE), switch(ScreenRef::Id("m".into())));
+        for params in [r#"{}"#, r#"{"screen":0}"#, r#"{"screen":-1}"#, r#"{"screen":1.5}"#, r#"{"screen":""}"#] {
+            assert_eq!(ask("input.switch", params, ANYONE), Err(INVALID_PARAMS), "{params}");
         }
     }
 
@@ -231,6 +279,18 @@ mod tests {
             })
         );
         assert_eq!(
+            ask("screen.prefs", r#"{"key":"GBT3214/1","inputs":[15,17],"input_hotkey":"Ctrl+Alt+I"}"#, PANEL),
+            key(PrefsChange {
+                inputs: Some(Some((0x0F, 0x11))),
+                input_hotkey: Some(Some("Ctrl+Alt+I".into())),
+                ..PrefsChange::default()
+            })
+        );
+        assert_eq!(
+            ask("screen.prefs", r#"{"key":"GBT3214/1","inputs":null,"input_hotkey":null}"#, PANEL),
+            key(PrefsChange { inputs: Some(None), input_hotkey: Some(None), ..PrefsChange::default() })
+        );
+        assert_eq!(
             ask("screen.prefs", r#"{"key":"GBT3214/1","brightness_code":null,"extra_codes":[]}"#, PANEL),
             key(PrefsChange { brightness_code: Some(None), extra_codes: Some(vec![]), ..PrefsChange::default() })
         );
@@ -254,6 +314,11 @@ mod tests {
             r#"{"key":"k","range":{"lo":0,"hi":100}}"#,
             r#"{"key":"k","extra_codes":[256]}"#,
             r#"{"key":"k","extra_codes":"87"}"#,
+            r#"{"key":"k","inputs":[15]}"#,
+            r#"{"key":"k","inputs":[15,256]}"#,
+            r#"{"key":"k","inputs":"15,17"}"#,
+            r#"{"key":"k","input_hotkey":"nonsense"}"#,
+            r#"{"key":"k","input_hotkey":5}"#,
             too_many.as_str(),
         ] {
             assert_eq!(ask("screen.prefs", params, PANEL), Err(INVALID_PARAMS), "{params}");

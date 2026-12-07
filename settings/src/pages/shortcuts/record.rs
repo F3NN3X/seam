@@ -2,7 +2,7 @@
 
 use super::catalog;
 use super::clash;
-use crate::pages::workspaces;
+use crate::pages::{monitor_controls, workspaces};
 use crate::panel::Panel;
 use gpui_kit::*;
 use seam::hotkey;
@@ -45,12 +45,22 @@ pub fn stop_recording(panel: &mut Panel) {
     panel.clash = None;
 }
 
-/// Set or clear one shortcut. A workspace's is saved with the workspace, the rest with the settings.
+/// Set or clear one shortcut. A workspace's is saved with the workspace, a screen's input switch with
+/// the screen, the rest with the settings.
 fn save(panel: &mut Panel, action: &str, value: Value, window: &mut Window, cx: &mut Context<Panel>) {
-    match action.strip_prefix("workspace:") {
-        Some(id) => workspaces::set_hotkey(panel, id, value.as_str().map(String::from), window, cx),
-        None => panel.patch(json!({ "hotkeys": { action: value } }), window, cx),
+    let combo = value.as_str().map(String::from);
+    if let Some(id) = action.strip_prefix("workspace:") {
+        workspaces::set_hotkey(panel, id, combo, window, cx);
+    } else if let Some(key) = action.strip_prefix("input:") {
+        monitor_controls::set_input_hotkey(panel, key, combo, window, cx);
+    } else {
+        panel.patch(json!({ "hotkeys": { action: value } }), window, cx);
     }
+}
+
+/// The shortcuts that aren't a field of `hotkeys`.
+fn kept_apart(action: &str) -> bool {
+    action.starts_with("workspace:") || action.starts_with("input:")
 }
 
 fn finish(panel: &mut Panel, action: &str, value: Value, window: &mut Window, cx: &mut Context<Panel>) {
@@ -97,13 +107,13 @@ pub fn use_suggested(panel: &mut Panel, window: &mut Window, cx: &mut Context<Pa
     }
     let hotkeys: Map<String, Value> = chosen
         .iter()
-        .filter(|(action, _)| !action.starts_with("workspace:"))
+        .filter(|(action, _)| !kept_apart(action))
         .map(|(action, keys)| (action.clone(), json!(keys)))
         .collect();
     if !hotkeys.is_empty() {
         panel.patch(json!({ "hotkeys": hotkeys }), window, cx);
     }
-    for (action, keys) in chosen.iter().filter(|(action, _)| action.starts_with("workspace:")) {
+    for (action, keys) in chosen.iter().filter(|(action, _)| kept_apart(action)) {
         save(panel, action, json!(keys), window, cx);
     }
     let plural = if chosen.len() == 1 { "" } else { "s" };

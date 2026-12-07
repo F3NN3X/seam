@@ -428,5 +428,7 @@ pub fn import(file: Export, here: &BTreeMap<String, ScreenInfo>, names: &[String
     // Close and Minimize are the user's opt-in, so a file can't arm them.
     workspace.other_windows = OtherWindows::Leave;
     workspace.hotkey = None;
+    // Display settings set this PC's screens, and a file can't (they stay on the PC they were saved on).
+    workspace.display = None;
     workspace
 }

@@ -1349,6 +1349,17 @@ fn import_maps_scope_and_keeps_an_unmatched_one() {
 }
 
 #[test]
+fn import_drops_display_settings() {
+    let workspace = Workspace {
+        id: "w".into(),
+        display: Some(display::DisplaySettings { on: true, ..display::DisplaySettings::default() }),
+        ..Workspace::default()
+    };
+    let file = Export { seam_workspace: Export::VERSION, workspace, screens: BTreeMap::new() };
+    assert_eq!(import(file, &BTreeMap::new(), &[], &[]).display, None);
+}
+
+#[test]
 fn import_clears_send_to() {
     let row = Rule { send_to: Some("w1".into()), ..rule("a.exe", None, "A", "a") };
     let workspace = Workspace { id: "w".into(), name: "A".into(), windows: vec![row], ..Workspace::default() };

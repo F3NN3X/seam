@@ -38,7 +38,8 @@ pub struct Seen {
 }
 
 /// The key of each screen: `GBT3214/24440B002199`, or its id when it has no serial number. Two
-/// screens that would share one are numbered in the order given (`GBT3214/1:2`).
+/// screens that would share one are numbered in the order of their ids (`GBT3214/1:2`), so each
+/// keeps its number whichever is on and whichever list it is read from.
 pub fn keys(seen: &[Seen]) -> BTreeMap<String, String> {
     let base = |x: &Seen| match (x.model.is_empty(), x.serial.is_empty()) {
         (false, false) => format!("{}/{}", x.model, x.serial),
@@ -47,7 +48,8 @@ pub fn keys(seen: &[Seen]) -> BTreeMap<String, String> {
     seen.iter()
         .map(|x| {
             let key = base(x);
-            let twins: Vec<&Seen> = seen.iter().filter(|y| base(y) == key).collect();
+            let mut twins: Vec<&Seen> = seen.iter().filter(|y| base(y) == key).collect();
+            twins.sort_by_key(|y| y.id.to_lowercase());
             let key = match twins.iter().position(|y| y.id == x.id) {
                 Some(i) if twins.len() > 1 => format!("{key}:{}", i + 1),
                 _ => key,
@@ -138,5 +140,8 @@ mod tests {
         let b = r"\\?\DISPLAY#HPN3B03#5&2&UID2#{g}";
         let keys = keys(&[seen(a, "X1"), seen(b, "X1")]);
         assert_eq!((keys[a].as_str(), keys[b].as_str()), ("HPN3B03/X1:1", "HPN3B03/X1:2"));
+        // The one that is off comes last in a screen list, and each keeps its number.
+        let swapped = super::keys(&[seen(b, "X1"), seen(a, "X1")]);
+        assert_eq!((swapped[a].as_str(), swapped[b].as_str()), ("HPN3B03/X1:1", "HPN3B03/X1:2"));
     }
 }

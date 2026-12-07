@@ -2,6 +2,9 @@
 //! Each screen is saved under its identity key (`display::identity`), so the settings find their
 //! screen on whatever port or dock it is plugged into. Pure, so the tray's capture and apply and
 //! the panel's summary agree.
+//!
+//! A workspace never turns a screen on or off: a desk is the set of screens in use, so doing that
+//! would move Seam to another desk mid-switch.
 
 use crate::display::{Change, Resolution, ScreenView, turned_size};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -12,8 +15,6 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Keep {
-    /// Screens on and off.
-    Active,
     /// Which screen is main.
     Primary,
     /// Resolution and refresh rate.
@@ -28,8 +29,7 @@ pub enum Keep {
 }
 
 /// The checklist in the order the panel shows it.
-pub const ALL_KEEPS: [Keep; 9] = [
-    Keep::Active,
+pub const ALL_KEEPS: [Keep; 8] = [
     Keep::Primary,
     Keep::Mode,
     Keep::Rotation,
@@ -41,8 +41,7 @@ pub const ALL_KEEPS: [Keep; 9] = [
 ];
 
 /// What a workspace keeps until its checklist is changed.
-pub const DEFAULT_KEEPS: [Keep; 6] =
-    [Keep::Active, Keep::Primary, Keep::Mode, Keep::Hdr, Keep::ColorProfile, Keep::Brightness];
+pub const DEFAULT_KEEPS: [Keep; 5] = [Keep::Primary, Keep::Mode, Keep::Hdr, Keep::ColorProfile, Keep::Brightness];
 
 /// A workspace's `display` block. It stays on this PC: the settings folder never carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -93,6 +92,17 @@ pub fn edited(old: Option<&DisplaySettings>, sent: Option<DisplaySettings>, omit
     Some(DisplaySettings { screens, saved_at, ..sent })
 }
 
+/// The saved workspaces without their display settings: they name this PC's screens by serial
+/// number and set them, so they stay here. Sync, export, import and a copy to another desk all
+/// leave them out.
+pub fn without_display(saved: &[Value]) -> Vec<Value> {
+    let mut saved = saved.to_vec();
+    for ws in saved.iter_mut().filter_map(Value::as_object_mut) {
+        ws.remove("display");
+    }
+    saved
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
@@ -108,12 +118,11 @@ fn lenient_keeps<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Keep>, D::Error>
     Ok(keeps)
 }
 
-/// What a capture saved of one screen: only what the checklist ticked and what could be read.
+/// What a capture saved of one screen: only what the checklist ticked and what could be read. An
+/// `active` an earlier build saved is dropped: no screen is turned on or off.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SavedScreen {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub active: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub primary: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,8 +159,8 @@ pub struct WorkerRead {
     pub vcp: BTreeMap<u8, u32>,
 }
 
-/// Each connected screen's saved settings as `keeps` ticks them, by identity key. A screen that
-/// is off keeps only that it is off. Screens saved before that aren't connected now stay saved.
+/// Each screen in use's settings as `keeps` ticks them, by identity key. One that is off has none
+/// to read, so what was saved for it stays, as for screens that aren't connected now.
 pub fn capture(
     keeps: &[Keep],
     old: &BTreeMap<String, SavedScreen>,
@@ -159,7 +168,7 @@ pub fn capture(
     read: &BTreeMap<String, WorkerRead>,
 ) -> BTreeMap<String, SavedScreen> {
     let mut saved = old.clone();
-    for screen in now {
+    for screen in now.iter().filter(|s| s.active) {
         let empty = WorkerRead::default();
         let read = read.get(&screen.id).unwrap_or(&empty);
         saved.insert(screen.key.clone(), capture_screen(keeps, screen, read));
@@ -169,23 +178,19 @@ pub fn capture(
 
 fn capture_screen(keeps: &[Keep], now: &ScreenView, read: &WorkerRead) -> SavedScreen {
     let kept = |what| keeps.contains(&what);
-    let mut saved = SavedScreen { active: kept(Keep::Active).then_some(now.active), ..SavedScreen::default() };
-    if !now.active {
-        return saved;
+    let mode = now.mode.filter(|_| kept(Keep::Mode));
+    SavedScreen {
+        primary: kept(Keep::Primary).then_some(now.primary),
+        width: mode.map(|m| m.width),
+        height: mode.map(|m| m.height),
+        refresh: mode.map(|m| m.hz),
+        rotation: kept(Keep::Rotation).then_some(now.rotation),
+        scale: now.scale.as_ref().filter(|_| kept(Keep::Scale)).map(|s| s.current),
+        hdr: now.hdr.filter(|_| kept(Keep::Hdr)),
+        color_profile: read.color_profile.clone().filter(|_| kept(Keep::ColorProfile)),
+        brightness: read.brightness.filter(|_| kept(Keep::Brightness)),
+        vcp: if kept(Keep::Controls) { read.vcp.clone() } else { BTreeMap::new() },
     }
-    saved.primary = kept(Keep::Primary).then_some(now.primary);
-    if let Some(mode) = now.mode.filter(|_| kept(Keep::Mode)) {
-        (saved.width, saved.height, saved.refresh) = (Some(mode.width), Some(mode.height), Some(mode.hz));
-    }
-    saved.rotation = kept(Keep::Rotation).then_some(now.rotation);
-    saved.scale = now.scale.as_ref().filter(|_| kept(Keep::Scale)).map(|s| s.current);
-    saved.hdr = now.hdr.filter(|_| kept(Keep::Hdr));
-    saved.color_profile = read.color_profile.clone().filter(|_| kept(Keep::ColorProfile));
-    saved.brightness = read.brightness.filter(|_| kept(Keep::Brightness));
-    if kept(Keep::Controls) {
-        saved.vcp = read.vcp.clone();
-    }
-    saved
 }
 
 /// A monitor control's value as it is saved and sent: the raw value of a setting with a list,
@@ -286,7 +291,6 @@ pub const NOT_LISTED: &str = "The screen doesn't offer that resolution and refre
 pub const NO_SCALE: &str = "Windows won't change the scale of this screen";
 pub const SCALE_NOT_OFFERED: &str = "This screen doesn't offer that scale";
 pub const NO_HDR: &str = "This screen doesn't support HDR";
-pub const LAST_SCREEN: &str = "That would leave no screen on";
 pub const IS_OFF: &str = "That screen is off";
 
 /// Each saved screen that is connected, with the screen it is now, in the order of their numbers.
@@ -312,20 +316,6 @@ fn refused(screen: &ScreenView, write: Write, why: &str) -> Item {
     step(screen, write).item(Some(why.into()))
 }
 
-/// First of an apply: the screens it keeps on that are off now.
-pub fn screens_on(settings: &DisplaySettings, now: &[ScreenView]) -> Plan {
-    let mut plan = Plan::default();
-    if !settings.keeps(Keep::Active) {
-        return plan;
-    }
-    for (saved, screen) in matched(settings, now) {
-        if saved.active == Some(true) && !screen.active {
-            plan.steps.push(step(screen, Write::Display(Change::Active(true))));
-        }
-    }
-    plan
-}
-
 /// Whether the screen lists a mode, its size either way round, as `display.set` takes it.
 fn lists(resolutions: &[Resolution], (width, height, hz): (u32, u32, u32)) -> bool {
     resolutions.iter().any(|r| {
@@ -333,15 +323,21 @@ fn lists(resolutions: &[Resolution], (width, height, hz): (u32, u32, u32)) -> bo
     })
 }
 
-/// Then, with the screens read again after turning them on: each screen's orientation, mode,
-/// scale and HDR, then the main screen, then the screens it keeps off. A screen turns before its
-/// mode is set, so a portrait mode lands on a portrait screen. Nothing that matches is written.
-pub fn the_rest(settings: &DisplaySettings, now: &[ScreenView]) -> Plan {
+/// The display writes of an apply: each screen's orientation, mode, scale and HDR, then the main
+/// screen. A screen turns before its mode is set, so a portrait mode lands on a portrait screen.
+/// Nothing that matches is written, and a screen that is off is left as it is.
+pub fn on_screens(settings: &DisplaySettings, now: &[ScreenView]) -> Plan {
     let mut plan = Plan::default();
     let pairs = matched(settings, now);
     let kept = |what| settings.keeps(what);
     for &(saved, screen) in &pairs {
         if !screen.active {
+            plan.skipped.push(Item {
+                screen: Some(screen.number),
+                key: screen.key.clone(),
+                what: "screen".into(),
+                why: Some(IS_OFF.into()),
+            });
             continue;
         }
         let rotation = saved.rotation.filter(|_| kept(Keep::Rotation)).filter(|r| [0, 90, 180, 270].contains(r));
@@ -385,28 +381,23 @@ pub fn the_rest(settings: &DisplaySettings, now: &[ScreenView]) -> Plan {
             }
         }
     }
-    let off = |saved: &SavedScreen| kept(Keep::Active) && saved.active == Some(false);
     if kept(Keep::Primary)
-        && let Some(&(_, main)) = pairs.iter().find(|(saved, s)| saved.primary == Some(true) && s.active && !off(saved))
+        && let Some(&(_, main)) = pairs.iter().find(|(saved, s)| saved.primary == Some(true) && s.active)
         && !main.primary
     {
         plan.steps.push(step(main, Write::Display(Change::Primary)));
     }
-    let mut on = now.iter().filter(|s| s.active).count();
-    for &(saved, screen) in &pairs {
-        if !(off(saved) && screen.active) {
-            continue;
-        }
-        let change = Write::Display(Change::Active(false));
-        if on <= 1 {
-            plan.skipped.push(refused(screen, change, LAST_SCREEN));
-        } else {
-            on -= 1;
-            plan.steps.push(step(screen, change));
-        }
-    }
     plan
 }
+
+/// The orientation of this screen wasn't set, so its mode, planned for the turned screen, isn't
+/// either.
+pub fn needs_turn(steps: &[Step], i: usize, unturned: &[String]) -> bool {
+    matches!(steps[i].write, Write::Display(Change::Mode { .. }))
+        && unturned.iter().any(|id| id.eq_ignore_ascii_case(&steps[i].id))
+}
+
+pub const NOT_TURNED: &str = "Its orientation wasn't set, so its resolution wasn't either";
 
 /// Last, on their workers: each screen's color profile, brightness and monitor controls, on the
 /// screens that are on. What was read and matches isn't written; what couldn't be read is.
@@ -537,21 +528,17 @@ mod tests {
             "id1".to_string(),
             WorkerRead { brightness: Some(80), color_profile: None, vcp: BTreeMap::from([(0x12, 50)]) },
         )]);
-        let old = BTreeMap::from([("C/3".to_string(), SavedScreen { active: Some(true), ..SavedScreen::default() })]);
+        let kept = SavedScreen { brightness: Some(10), ..SavedScreen::default() };
+        let old = BTreeMap::from([("B/2".to_string(), kept.clone()), ("C/3".to_string(), kept.clone())]);
         let saved = capture(&DEFAULT_KEEPS, &old, &[on, off], &read);
         let a = &saved["A/1"];
-        assert_eq!(
-            (a.active, a.primary, a.width, a.height, a.refresh),
-            (Some(true), Some(true), Some(3840), Some(2160), Some(60))
-        );
+        assert_eq!((a.primary, a.width, a.height, a.refresh), (Some(true), Some(3840), Some(2160), Some(60)));
         assert_eq!((a.hdr, a.brightness), (Some(true), Some(80)));
         // Not ticked, or not read.
         assert_eq!((a.rotation, a.scale, a.color_profile.as_ref()), (None, None, None));
         assert!(a.vcp.is_empty());
-        // A screen that is off keeps only that.
-        assert_eq!(saved["B/2"], SavedScreen { active: Some(false), ..SavedScreen::default() });
-        // One saved before that isn't here now stays.
-        assert!(saved.contains_key("C/3"));
+        // A screen that is off, and one that isn't here, keep what was saved.
+        assert_eq!((&saved["B/2"], &saved["C/3"]), (&kept, &kept));
     }
 
     #[test]
@@ -569,7 +556,7 @@ mod tests {
         let saved = SavedScreen { hdr: Some(true), ..SavedScreen::default() };
         let settings = all_kept(&[("A/1", saved), ("GONE/9", SavedScreen::default())]);
         let now = [screen(1, "B/2", true), moved];
-        assert_eq!(whats(&the_rest(&settings, &now)), vec![(2, "HDR".to_string())]);
+        assert_eq!(whats(&on_screens(&settings, &now)), vec![(2, "HDR".to_string())]);
         let missing = missing(&settings, &now);
         assert_eq!(missing.len(), 1);
         assert_eq!((missing[0].screen, missing[0].key.as_str()), (None, "GONE/9"));
@@ -579,7 +566,6 @@ mod tests {
     fn nothing_that_already_matches_is_written() {
         let now = [screen(1, "A/1", true)];
         let same = SavedScreen {
-            active: Some(true),
             primary: Some(true),
             width: Some(3840),
             height: Some(2160),
@@ -592,8 +578,7 @@ mod tests {
             vcp: BTreeMap::from([(0x12, 40)]),
         };
         let settings = all_kept(&[("A/1", same)]);
-        assert_eq!(screens_on(&settings, &now), Plan::default());
-        assert_eq!(the_rest(&settings, &now), Plan::default());
+        assert_eq!(on_screens(&settings, &now), Plan::default());
         let read = BTreeMap::from([(
             "id1".to_string(),
             WorkerRead {
@@ -613,57 +598,51 @@ mod tests {
         let mut settings = all_kept(&[("A/1", saved)]);
         settings.keeps = vec![Keep::Mode];
         let now = [screen(1, "A/1", true)];
-        assert_eq!(the_rest(&settings, &now), Plan::default());
+        assert_eq!(on_screens(&settings, &now), Plan::default());
         assert_eq!(on_workers(&settings, &now, &BTreeMap::new()), Plan::default());
     }
 
     #[test]
-    fn screens_go_on_first_and_off_last_with_the_main_screen_between() {
-        let a = SavedScreen { active: Some(false), ..SavedScreen::default() };
-        let b = SavedScreen { active: Some(true), primary: Some(true), hdr: Some(true), ..SavedScreen::default() };
-        let c = SavedScreen { active: Some(true), ..SavedScreen::default() };
-        let settings = all_kept(&[("A/1", a), ("B/2", b), ("C/3", c)]);
-        let before = [screen(1, "A/1", true), screen(2, "B/2", true), screen(3, "C/3", false)];
-        assert_eq!(whats(&screens_on(&settings, &before)), vec![(3, "screen on".to_string())]);
-        // Read again once screen 3 is on.
-        let after = [screen(1, "A/1", true), screen(2, "B/2", true), screen(3, "C/3", true)];
-        assert_eq!(
-            whats(&the_rest(&settings, &after)),
-            vec![(2, "HDR".to_string()), (2, "main screen".to_string()), (1, "screen off".to_string())]
-        );
+    fn no_screen_is_turned_on_or_off_and_a_screen_that_is_off_is_left_alone() {
+        // An earlier build saved `active`: it is read and dropped.
+        let old: SavedScreen = serde_json::from_value(json!({ "active": false, "hdr": true })).unwrap();
+        assert_eq!(old, SavedScreen { hdr: Some(true), ..SavedScreen::default() });
+        let keeps: DisplaySettings = serde_json::from_value(json!({ "keeps": ["active", "hdr"] })).unwrap();
+        assert_eq!(keeps.keeps, vec![Keep::Hdr]);
+        let main = SavedScreen { primary: Some(true), hdr: Some(true), ..SavedScreen::default() };
+        let settings = all_kept(&[("A/1", old), ("B/2", main)]);
+        let now = [screen(1, "A/1", false), screen(2, "B/2", true)];
+        let plan = on_screens(&settings, &now);
+        assert_eq!(whats(&plan), vec![(2, "HDR".to_string()), (2, "main screen".to_string())]);
+        assert_eq!((plan.skipped[0].screen, plan.skipped[0].why.as_deref()), (Some(1), Some(IS_OFF)));
     }
 
     #[test]
-    fn a_set_that_would_leave_no_screen_on_is_refused() {
-        let off = SavedScreen { active: Some(false), ..SavedScreen::default() };
-        let settings = all_kept(&[("A/1", off.clone()), ("B/2", off)]);
-        let now = [screen(1, "A/1", true), screen(2, "B/2", true)];
-        let plan = the_rest(&settings, &now);
-        assert_eq!(whats(&plan), vec![(1, "screen off".to_string())]);
-        assert_eq!(plan.skipped.len(), 1);
-        assert_eq!((plan.skipped[0].screen, plan.skipped[0].why.as_deref()), (Some(2), Some(LAST_SCREEN)));
-    }
-
-    #[test]
-    fn a_main_screen_kept_off_is_not_made_main() {
-        let a = SavedScreen { active: Some(false), primary: Some(true), ..SavedScreen::default() };
-        let settings = all_kept(&[("A/1", a)]);
-        let mut second = screen(1, "A/1", true);
-        second.primary = false;
-        let now = [second, screen(2, "B/2", true)];
-        assert_eq!(whats(&the_rest(&settings, &now)), vec![(1, "screen off".to_string())]);
+    fn a_mode_waits_for_its_screen_to_turn() {
+        let portrait = SavedScreen {
+            rotation: Some(90),
+            width: Some(1920),
+            height: Some(1080),
+            refresh: Some(60),
+            ..SavedScreen::default()
+        };
+        let plan = on_screens(&all_kept(&[("A/1", portrait)]), &[screen(1, "A/1", true)]);
+        assert_eq!(plan.steps.len(), 2);
+        let unturned = vec!["ID1".to_string()];
+        assert!(!needs_turn(&plan.steps, 0, &unturned) && needs_turn(&plan.steps, 1, &unturned));
+        assert!(!needs_turn(&plan.steps, 1, &[]));
     }
 
     #[test]
     fn a_mode_the_screen_doesnt_offer_now_is_refused() {
         let saved = SavedScreen { width: Some(5120), height: Some(1440), refresh: Some(240), ..SavedScreen::default() };
         let settings = all_kept(&[("A/1", saved)]);
-        let plan = the_rest(&settings, &[screen(1, "A/1", true)]);
+        let plan = on_screens(&settings, &[screen(1, "A/1", true)]);
         assert!(plan.steps.is_empty());
         assert_eq!(plan.skipped[0].why.as_deref(), Some(NOT_LISTED));
         // A rate the resolution has is set.
         let fast = SavedScreen { width: Some(3840), height: Some(2160), refresh: Some(240), ..SavedScreen::default() };
-        let plan = the_rest(&all_kept(&[("A/1", fast)]), &[screen(1, "A/1", true)]);
+        let plan = on_screens(&all_kept(&[("A/1", fast)]), &[screen(1, "A/1", true)]);
         assert_eq!(plan.steps[0].write, Write::Display(Change::Mode { width: 3840, height: 2160, hz: 240 }));
     }
 
@@ -676,14 +655,14 @@ mod tests {
             refresh: Some(60),
             ..SavedScreen::default()
         };
-        let plan = the_rest(&all_kept(&[("A/1", portrait.clone())]), &[screen(1, "A/1", true)]);
+        let plan = on_screens(&all_kept(&[("A/1", portrait.clone())]), &[screen(1, "A/1", true)]);
         // Turning gives it 2160 × 3840 at 60 Hz, which is what was saved.
         assert_eq!(
             plan.steps.iter().map(|s| s.write.clone()).collect::<Vec<_>>(),
             vec![Write::Display(Change::Rotation(90))]
         );
         let faster = SavedScreen { refresh: Some(144), ..portrait };
-        let plan = the_rest(&all_kept(&[("A/1", faster)]), &[screen(1, "A/1", true)]);
+        let plan = on_screens(&all_kept(&[("A/1", faster)]), &[screen(1, "A/1", true)]);
         assert_eq!(
             plan.steps.iter().map(|s| s.write.clone()).collect::<Vec<_>>(),
             vec![
@@ -698,7 +677,7 @@ mod tests {
         let saved = SavedScreen { scale: Some(300), hdr: Some(true), ..SavedScreen::default() };
         let mut no_hdr = screen(1, "A/1", true);
         no_hdr.hdr = None;
-        let plan = the_rest(&all_kept(&[("A/1", saved)]), &[no_hdr]);
+        let plan = on_screens(&all_kept(&[("A/1", saved)]), &[no_hdr]);
         let why: Vec<_> = plan.skipped.iter().map(|i| i.why.as_deref().unwrap_or_default()).collect();
         assert_eq!(why, vec![SCALE_NOT_OFFERED, NO_HDR]);
     }
@@ -714,7 +693,7 @@ mod tests {
     #[test]
     fn only_display_changes_that_can_blank_a_screen_wait_to_be_kept() {
         let mode = Write::Display(Change::Mode { width: 1, height: 1, hz: 1 });
-        assert!(mode.risky() && Write::Display(Change::Active(false)).risky());
+        assert!(mode.risky() && Write::Display(Change::Hdr(true)).risky());
         assert!(!Write::Display(Change::Scale(100)).risky() && !Write::Display(Change::Primary).risky());
         assert!(!Write::Brightness(10).risky() && !Write::ColorProfile("a.icm".into()).risky());
     }

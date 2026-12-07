@@ -19,8 +19,9 @@ pub(super) fn refresh(app: &mut App) {
     standby_check(app);
     let sig = signature(app.mons.iter().map(|m| m.id.as_str()));
     let arrived = sig != app.sig && !app.mons.is_empty();
-    // Seam's own start isn't a desk being plugged in.
-    let plugged = arrived && !app.sig.is_empty();
+    // Seam's own start isn't a desk being plugged in; docking after every screen was gone is.
+    let plugged = arrived && app.screens_seen;
+    app.screens_seen |= !app.mons.is_empty();
     app.sig = sig;
     app.new_desk_shown = false;
     if arrived {

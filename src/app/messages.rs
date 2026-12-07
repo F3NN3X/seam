@@ -403,9 +403,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     settle_restore_offer(a);
                     refresh(a);
                     displays::forget_stale(&a.mons);
-                    // A change Seam made itself is behind the refresh now, and a switch's windows
-                    // that waited for its display settings go on the new layout.
-                    displays::refreshed();
+                    // A switch's windows that waited for its display settings go on the new layout.
                     display_settled(a, true);
                 });
                 if refreshed.is_some() {
@@ -670,6 +668,8 @@ unsafe fn on_display_change(hwnd: HWND, lparam: LPARAM) {
         with_app(cancel_restore_offer);
         // Another screen may be on a connector, so what was read of its modes is stale.
         seam::display::forget_modes();
+        // One that follows Seam's own change is part of it.
+        displays::display_changed();
         SetTimer(Some(hwnd), TIMER_REFRESH, 800, None);
         snap::display_changed();
     }

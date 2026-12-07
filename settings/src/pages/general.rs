@@ -39,7 +39,9 @@ fn export(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
         for desk in desks.into_iter().flat_map(|d| d.values_mut()) {
             if let Some(list) = desk.get_mut("workspaces").and_then(Value::as_array_mut) {
                 // Startup commands stay on this PC too (D737).
-                *list = workspace::without_commands(&workspace::without_open_with(&workspace::without_places(list)));
+                // So do display settings, which name this PC's screens by serial number.
+                let kept = workspace::without_commands(&workspace::without_open_with(&workspace::without_places(list)));
+                *list = workspace::display::without_display(&kept);
             }
         }
         cx.spawn_in(window, async move |_, cx| {

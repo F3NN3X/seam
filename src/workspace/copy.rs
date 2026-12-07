@@ -115,6 +115,8 @@ pub fn copy_workspaces(
         let name = unique_name(name, &names);
         names.push(name.clone());
         fields.insert("name".into(), Value::String(name));
+        // Display settings name this PC's screens and stay with the desk they were saved on.
+        fields.remove("display");
         if let Some(rows) = fields.get_mut("windows").and_then(Value::as_array_mut) {
             for row in rows.iter_mut().filter_map(Value::as_object_mut) {
                 let moved = row.get("monitor").and_then(Value::as_str).and_then(|m| map.get(m)).cloned();
@@ -323,6 +325,13 @@ mod tests {
         assert_eq!(dev["zones"]["x"]["template"], "thirds");
         assert!(dev["zones"].get("a").is_none());
         assert_eq!(dev["future"], json!({ "keep": true }));
+    }
+
+    #[test]
+    fn a_copy_leaves_display_settings_behind() {
+        let list = vec![json!({ "id": "ws_1", "name": "Game", "display": { "on": true } })];
+        let copies = copy_workspaces(&list, &map(&[]), &[], || "ws_n".into());
+        assert!(copies[0].get("display").is_none());
     }
 
     #[test]

@@ -69,11 +69,16 @@ impl Snapshot {
             Change::Primary => {
                 let at = self.cfg.paths.iter().find(|p| is_screen(id, p)).and_then(|p| source_mode(&self.cfg, p));
                 if let Some(at) = at.map(|m| m.position) {
-                    move_origin(&mut self.cfg, (at.x, at.y));
+                    self.keep_main_at((at.x, at.y));
                 }
             }
             _ => {}
         }
+    }
+
+    /// The screen whose source sits at `at` is main in the snapshot.
+    fn keep_main_at(&mut self, at: (i32, i32)) {
+        move_origin(&mut self.cfg, at);
     }
 
     /// The screen that was main: the one whose source sits at 0,0.
@@ -548,6 +553,22 @@ mod tests {
             Config { paths: vec![path(0, INVALID), path(1, INVALID)], modes: vec![source(0, 0), source(1920, -300)] };
         move_origin(&mut cfg, (1920, -300));
         assert_eq!(cfg.modes.iter().map(at).collect::<Vec<_>>(), vec![(-1920, 300), (0, 0)]);
+    }
+
+    #[test]
+    fn a_change_that_stays_is_taken_into_the_snapshot_a_revert_puts_back() {
+        let cfg =
+            Config { paths: vec![path(0, INVALID), path(1, INVALID)], modes: vec![source(0, 0), source(1920, 0)] };
+        let mut snap = Snapshot { cfg, scales: vec![("a".into(), 100)], hdr: Vec::new() };
+        snap.keep("A", Change::Scale(150));
+        snap.keep("b", Change::Scale(125));
+        assert_eq!((snap.scale_of("a"), snap.scale_of("b")), (Some(150), Some(125)));
+        // The screen made main sits at 0,0, and the others move with it.
+        snap.keep_main_at((1920, 0));
+        assert_eq!(snap.cfg.modes.iter().map(at).collect::<Vec<_>>(), vec![(-1920, 0), (0, 0)]);
+        // A risky change isn't taken in: it goes back.
+        snap.keep("a", Change::Hdr(true));
+        assert!(snap.hdr.is_empty());
     }
 
     #[test]

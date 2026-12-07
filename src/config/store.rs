@@ -75,7 +75,7 @@ impl Config {
             let clean = |saved: &[serde_json::Value]| {
                 let typed = crate::workspace::without_open_with(&crate::workspace::without_places(saved));
                 // An item that passes its check stays, a startup command never does (D737).
-                crate::workspace::clean_imported_items(&typed)
+                crate::workspace::display::without_display(&crate::workspace::clean_imported_items(&typed))
             };
             desk.workspaces = clean(&desk.workspaces);
             // The last session never saves them, so one in a file is dropped too.

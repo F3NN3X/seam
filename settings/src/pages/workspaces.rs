@@ -268,6 +268,8 @@ fn export(panel: &Panel, mut ws: Workspace, window: &mut Window, cx: &mut Contex
     ws.windows.iter_mut().for_each(|r| (r.place, r.open_with) = (None, None));
     // A folder, web links or an editor go with it, a startup command never does (D737).
     ws.windows.iter_mut().for_each(|r| r.item = r.item.take().map(workspace::Item::without_commands));
+    // Display settings name this PC's screens by serial number and set them, so they stay here.
+    ws.display = None;
     let refers = |id: &String| {
         ws.windows.iter().any(|r| r.monitor == *id) || ws.zones.contains_key(id) || ws.scope.as_ref() == Some(id)
     };

@@ -562,6 +562,8 @@ struct App {
     wallpaper: Wallpapers,
     /// A workspace's display settings going on the screens, and the switch waiting for them.
     display_job: Option<workspaces::DisplayJob>,
+    /// A refresh has found screens since Seam started, so the next new desk is one plugged in.
+    screens_seen: bool,
     /// The `workspace.switch` being run now, for a switch that answers once its display settings
     /// are on the screens to take.
     switch_reply: Option<Sender<Reply>>,

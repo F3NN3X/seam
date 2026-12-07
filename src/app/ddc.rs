@@ -248,6 +248,11 @@ impl Asker {
         Asker { ctx, owner: app.hwnd.0 as isize }
     }
 
+    /// The tray's window, which a thread posts to when it is done.
+    pub(super) fn owner(&self) -> isize {
+        self.owner
+    }
+
     /// Queue a request. `None` when the worker took it and will answer.
     fn send(&self, work: Work, reply: Sender<Reply>) -> Option<Reply> {
         if matches!(work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. }) {

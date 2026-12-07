@@ -229,6 +229,14 @@ pub(super) fn start_switch_job(
         log::info!("workspace {}: its screen isn't connected, so it isn't switched", workspace.name);
         return refused(workspace::SCOPE_GONE);
     }
+    if let Some(refusal) = display::still_setting(app) {
+        return refusal;
+    }
+    // What a minimize took belongs to the layout this switch changes. A step and a queue of
+    // Snap backs set their own after, which a switch that waits for its screens mustn't undo.
+    app.minimized = None;
+    app.step_to = None;
+    app.put_back_queue.clear();
     // The screens' own settings go on first, and the windows once they are.
     if let Some(reply) = display::defer_switch(app, &workspace, arrange_for, alongside, via) {
         return reply;
@@ -244,11 +252,6 @@ fn switch_windows(
     alongside: bool,
     via: Via,
 ) -> Reply {
-    // What a minimize took belongs to the layout this switch changes. A step and a queue of
-    // Snap backs set their own after.
-    app.minimized = None;
-    app.step_to = None;
-    app.put_back_queue.clear();
     log::info!("switching to workspace {}", workspace.name);
     // A hotkey gives the tray the right to take focus. For anyone else this is all it can do.
     let _ = unsafe { AllowSetForegroundWindow(std::process::id()) };

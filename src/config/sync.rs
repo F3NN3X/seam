@@ -84,7 +84,7 @@ pub fn split(cfg: &Value) -> (Value, Value) {
                 side.insert(key.clone(), value.clone());
             }
             if let Some(list) = s.get("workspaces").and_then(Value::as_array) {
-                let list = without_display(&crate::workspace::without_commands(list));
+                let list = crate::workspace::display::without_display(&crate::workspace::without_commands(list));
                 s.insert("workspaces".into(), Value::Array(list));
             }
             shared_desks.insert(sig.clone(), Value::Object(s));
@@ -130,7 +130,7 @@ pub fn join(shared: &Value, local: &Value) -> Value {
             }
         }
         if let Some(list) = joined.get_mut("workspaces").and_then(Value::as_array_mut) {
-            *list = without_display(&crate::workspace::without_commands(list));
+            *list = crate::workspace::display::without_display(&crate::workspace::without_commands(list));
             let before = mine.and_then(|m| m.get("workspaces")).and_then(Value::as_array);
             let before = before.map(Vec::as_slice).unwrap_or_default();
             let kept = sealed_by_id(before);
@@ -144,15 +144,6 @@ pub fn join(shared: &Value, local: &Value) -> Value {
     }
     out.insert("desks".into(), Value::Object(desks));
     Value::Object(out)
-}
-
-/// The workspaces without the screens' own settings they keep, which stay on this PC.
-fn without_display(list: &[Value]) -> Vec<Value> {
-    let mut list = list.to_vec();
-    for ws in list.iter_mut().filter_map(Value::as_object_mut) {
-        ws.remove("display");
-    }
-    list
 }
 
 /// This PC's display settings by workspace id.
@@ -320,7 +311,7 @@ pub fn guard(theirs: &mut Value, accepted: &BTreeSet<String>) {
         let Some(desk) = desk.as_object_mut() else { continue };
         desk.retain(|key, _| !LOCAL_DESK.contains(&key.as_str()));
         let Some(list) = desk.get_mut("workspaces").and_then(Value::as_array_mut) else { continue };
-        *list = without_display(&crate::workspace::clean_imported_items(list));
+        *list = crate::workspace::display::without_display(&crate::workspace::clean_imported_items(list));
         for ws in list.iter_mut() {
             let id = ws.get("id").and_then(Value::as_str).unwrap_or_default().to_string();
             if ws.get("other_windows").and_then(Value::as_str) == Some("close") && !accepted.contains(&close_mark(&id))

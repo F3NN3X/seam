@@ -88,9 +88,50 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared { pending: None, undo: None, bu
 /// The last set's outcome, until the tray thread takes it.
 static SET_DONE: Mutex<Option<SetOutcome>> = Mutex::new(None);
 
-/// Seam is changing the screens itself: set before a write and cleared after the display refresh
-/// it causes, so the screens it turns on or off never read as a desk being plugged in.
-static OWN_CHANGE: AtomicBool = AtomicBool::new(false);
+/// Seam is changing the screens itself, so the display changes it causes never read as a desk
+/// being plugged in.
+static OWN: Mutex<Own> = Mutex::new(Own { writing: false, last: None });
+
+/// How long the screens have to stay as they are after Seam's own change before a change is no
+/// longer its own. Docks and DisplayPort screens can report a new mode a second or more late.
+const SETTLES_AFTER: Duration = Duration::from_secs(5);
+
+/// The mark of Seam's own change: set while a write runs, and held after it until the screens
+/// have gone `SETTLES_AFTER` without a display change.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Own {
+    writing: bool,
+    /// The end of the last write that changed something, or the last display change after it.
+    last: Option<Instant>,
+}
+
+impl Own {
+    fn started(&mut self) {
+        self.writing = true;
+    }
+
+    fn ended(&mut self, changed: bool, now: Instant) {
+        self.writing = false;
+        if changed {
+            self.last = Some(now);
+        }
+    }
+
+    /// A display change: one while the mark holds is Seam's own and holds it longer.
+    fn display_changed(&mut self, now: Instant) {
+        if self.holds(now) {
+            self.last = Some(now);
+        }
+    }
+
+    fn holds(&self, now: Instant) -> bool {
+        self.writing || self.last.is_some_and(|at| now.saturating_duration_since(at) < SETTLES_AFTER)
+    }
+}
+
+fn own() -> std::sync::MutexGuard<'static, Own> {
+    OWN.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 /// How long before the next try at putting the screens back, when it failed.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
@@ -145,7 +186,7 @@ fn start(
         return Some(busy(BUSY));
     }
     sh.busy = true;
-    OWN_CHANGE.store(true, Ordering::SeqCst);
+    own().started();
     sh.writing = Some(Writing { reply, what, result: None });
     let owner = hwnd.0 as isize;
     let spawned = std::thread::Builder::new().name("seam-display".into()).spawn(move || {
@@ -158,7 +199,7 @@ fn start(
     if spawned.is_err() {
         sh.busy = false;
         sh.writing = None;
-        OWN_CHANGE.store(false, Ordering::SeqCst);
+        own().ended(false, Instant::now());
         return Some(busy("Couldn't start the change to the screens"));
     }
     None
@@ -166,16 +207,14 @@ fn start(
 
 const BUSY: &str = "Another change to the screens is still being made";
 
-/// Seam is changing the screens, or just did and the display refresh that follows hasn't run yet.
+/// Seam is changing the screens, or did and they haven't settled since.
 pub(super) fn own_change() -> bool {
-    OWN_CHANGE.load(Ordering::SeqCst)
+    own().holds(Instant::now())
 }
 
-/// The display refresh ran: a change Seam finished making is behind it.
-pub(super) fn refreshed() {
-    if !shared().busy {
-        OWN_CHANGE.store(false, Ordering::SeqCst);
-    }
+/// Windows says the screens changed.
+pub(super) fn display_changed() {
+    own().display_changed(Instant::now());
 }
 
 /// How each change of a set is saved once it is kept: each screen whose mode changed through GDI,
@@ -360,11 +399,10 @@ pub(super) fn written(hwnd: HWND) {
         (_, _) => refused("The change to the screens stopped"),
     };
     drop(sh);
+    own().ended(changed, Instant::now());
     if changed {
-        // As a display change does: the refresh after it clears the mark of Seam's own change.
+        // As a display change does, so what waits on the refresh after it isn't left waiting.
         unsafe { SetTimer(Some(hwnd), TIMER_REFRESH, 800, None) };
-    } else {
-        OWN_CHANGE.store(false, Ordering::SeqCst);
     }
     if let Some(sender) = job.reply {
         let _ = sender.send(reply);
@@ -500,6 +538,28 @@ pub(super) fn settle_before_exit(waits: Duration) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seams_own_change_holds_until_the_screens_settle() {
+        let t = Instant::now();
+        let mut own = Own::default();
+        assert!(!own.holds(t));
+        own.started();
+        assert!(own.holds(t + Duration::from_secs(60)));
+        own.ended(true, t);
+        // A late report of the same change, and the refresh after it, are still its own.
+        own.display_changed(t + Duration::from_secs(3));
+        assert!(own.holds(t + Duration::from_secs(7)));
+        assert!(!own.holds(t + Duration::from_secs(9)));
+        // Once settled, a display change is someone else's, and doesn't bring the mark back.
+        own.display_changed(t + Duration::from_secs(20));
+        assert!(!own.holds(t + Duration::from_secs(20)));
+        // A write that changed nothing leaves nothing held.
+        let mut quiet = Own::default();
+        quiet.started();
+        quiet.ended(false, t);
+        assert!(!quiet.holds(t));
+    }
 
     #[test]
     fn a_set_is_saved_once_per_screen_mode_and_once_for_the_configuration() {

@@ -3,9 +3,11 @@
 //! put them back when the desk's screens connect. What to change is `seam::workspace::display`'s
 //! to decide; this reads, writes and keeps the order.
 //!
-//! A switch waits for its display settings. They are written on a worker as one set, risky
-//! changes kept or put back together (`displays`). The worker's end arms the display refresh, and
-//! only once that refresh has run are the windows placed, so zones land on the new layout.
+//! A switch waits for its display settings. The display writes go on the display worker as one
+//! set, and its end registers what waits to be kept, so the 15 s revert runs from then
+//! (`displays`). Color profile, brightness and monitor controls follow on a thread of their own,
+//! through their workers. The windows are placed once both are done and the display refresh after
+//! the writes has run, so zones land on the new layout.
 
 use super::*;
 use seam::display::color::ColorList;
@@ -13,6 +15,7 @@ use seam::display::{BrightnessState, Change, Saved, ScreenView, Snapshot, Values
 use seam::workspace::display::{
     self as wd, DisplaySettings, Item, Keep, Report, SavedScreen, Step as WriteStep, WorkerRead, Write,
 };
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex as StdMutex;
 
 /// A switch's windows, waiting for its display settings to be on the screens.
@@ -32,7 +35,20 @@ pub(in crate::app) struct DisplayJob {
     switch: Option<Deferred>,
     /// The Seam window asked, so it shows the Keep dialog itself.
     from_panel: bool,
+    settings: DisplaySettings,
+    asker: ddc::Asker,
+    /// What the display writes did, once their worker is done.
     outcome: Option<displays::SetOutcome>,
+    /// The display refresh after the writes has run.
+    refreshed: bool,
+    levels: Levels,
+}
+
+/// Color profile, brightness and monitor controls, after the display writes.
+enum Levels {
+    Waiting,
+    Running,
+    Done(Report),
 }
 
 /// "Update from screens", read off the tray thread, for the tray thread to save.
@@ -45,11 +61,14 @@ struct Captured {
 }
 
 static CAPTURED: StdMutex<Vec<Captured>> = StdMutex::new(Vec::new());
+/// What the color profile, brightness and monitor controls did, until the tray thread takes it.
+static LEVELS: StdMutex<Option<Report>> = StdMutex::new(None);
 
 /// A workspace's display settings worker or capture finished.
 pub(in crate::app) const WM_APP_DISPLAY_SET: u32 = WM_APP + 52;
 
 const STILL_SETTING: &str = "The screens are still being set for the last switch";
+const STOPPED: &str = "The change to the screens stopped";
 
 /// The display settings a switch to `ws` puts back: on, with something saved. The last session
 /// has none.
@@ -57,9 +76,15 @@ fn wanted(ws: &Workspace) -> Option<&DisplaySettings> {
     ws.display.as_ref().filter(|d| d.on && !d.screens.is_empty() && ws.id != SESSION_ID)
 }
 
+/// A switch while another waits for its screens is refused: its windows would land first.
+pub(super) fn still_setting(app: &App) -> Option<Reply> {
+    app.display_job.is_some().then(|| busy(STILL_SETTING))
+}
+
 /// Start putting a switch's display settings on the screens, its windows to follow. `None` when
-/// the workspace keeps none, so the switch goes on now. A `workspace.switch` that asked is
-/// answered once the windows start; anyone else is answered now.
+/// the workspace keeps none, or for Put windows back, which only puts windows back: the switch
+/// goes on now. A `workspace.switch` that asked is answered once the windows start; anyone else is
+/// answered now.
 pub(super) fn defer_switch(
     app: &mut App,
     workspace: &Workspace,
@@ -67,16 +92,13 @@ pub(super) fn defer_switch(
     alongside: bool,
     via: Via,
 ) -> Option<Reply> {
-    // Its windows would land before the last switch's, which wait.
-    if app.display_job.is_some() {
-        return Some(busy(STILL_SETTING));
+    if via.put_back {
+        return None;
     }
     let settings = wanted(workspace)?.clone();
     let reply = app.switch_reply.take();
     let switch = Deferred { workspace: workspace.clone(), arrange_for, alongside, via, reply };
-    let job =
-        DisplayJob { name: workspace.name.clone(), switch: Some(switch), from_panel: via.from_panel, outcome: None };
-    start_set(app, settings, job);
+    start_set(app, &workspace.name, settings, Some(switch), via.from_panel);
     Some(Ok(json!({ "ok": true, "display": "setting" })))
 }
 
@@ -95,60 +117,118 @@ pub(in crate::app) fn desk_connected(app: &mut App) {
         return;
     }
     log::info!("workspace {}: the desk connected, setting its screens", ws.name);
-    start_set(app, settings, DisplayJob { name: ws.name.clone(), switch: None, from_panel: false, outcome: None });
+    start_set(app, &ws.name, settings, None, false);
 }
 
-/// Hand the set to the display worker. Refused, the job ends now with nothing set.
-fn start_set(app: &mut App, settings: DisplaySettings, mut job: DisplayJob) {
+/// Hand the display writes to the display worker. Refused, the job ends now with nothing set.
+fn start_set(app: &mut App, name: &str, settings: DisplaySettings, switch: Option<Deferred>, from_panel: bool) {
     let asker = ddc::Asker::of(app);
-    log::info!("workspace {}: setting the screens", job.name);
-    match displays::apply_set(app, move || run_set(&settings, &asker)) {
+    log::info!("workspace {name}: setting the screens");
+    let writes = settings.clone();
+    let mut job = DisplayJob {
+        name: name.to_string(),
+        switch,
+        from_panel,
+        settings,
+        asker,
+        outcome: None,
+        refreshed: false,
+        levels: Levels::Waiting,
+    };
+    match displays::apply_set(app, move || run_set(&writes)) {
         None => app.display_job = Some(job),
         Some(refusal) => {
             let why = refusal.err().map_or_else(String::new, |e| e.message);
-            let item = Item { screen: None, key: String::new(), what: "screens".into(), why: Some(why) };
-            let report = Report { skipped: vec![item], ..Report::default() };
+            let report = Report { skipped: vec![stopped_item(why)], ..Report::default() };
             job.outcome = Some(displays::SetOutcome { report, changed: false });
+            job.levels = Levels::Done(Report::default());
             finish(app, job);
         }
     }
 }
 
-/// The display worker or a capture finished, or (`refreshed`) the display refresh after it ran.
-/// A switch's windows go once its settings are on the screens and the refresh they caused is done.
+fn stopped_item(why: impl Into<String>) -> Item {
+    Item { screen: None, key: String::new(), what: "screens".into(), why: Some(why.into()) }
+}
+
+/// The display worker, the levels or a capture finished, or (`refreshed`) the display refresh ran.
+/// Once the display writes are done, what waits to be kept is shown and the levels start. A
+/// switch's windows go once both are done and the refresh after the writes has run.
 pub(in crate::app) fn display_settled(app: &mut App, refreshed: bool) {
     for done in std::mem::take(&mut *CAPTURED.lock().unwrap_or_else(|e| e.into_inner())) {
         save_capture(app, done);
     }
     let Some(job) = app.display_job.as_mut() else { return };
+    let mut ask_keep = None;
     if job.outcome.is_none() {
         job.outcome = displays::take_set();
+        if let Some(outcome) = &job.outcome {
+            ask_keep = (!outcome.report.pending.is_empty()).then_some(job.from_panel);
+            job.levels = start_levels(&job.settings, &job.asker);
+        }
     }
-    match &job.outcome {
-        Some(outcome) if !outcome.changed || refreshed => {}
-        _ => return,
+    if job.outcome.is_some() && refreshed {
+        job.refreshed = true;
     }
-    if let Some(job) = app.display_job.take() {
-        finish(app, job);
+    if matches!(job.levels, Levels::Running)
+        && let Some(report) = LEVELS.lock().unwrap_or_else(|e| e.into_inner()).take()
+    {
+        job.levels = Levels::Done(report);
     }
-}
-
-/// The settings are on the screens: say what waits to be kept, and let the windows go.
-fn finish(app: &mut App, job: DisplayJob) {
-    let report = job.outcome.map(|o| o.report).unwrap_or_default();
-    let (set, skipped, pending) = (report.set.len(), report.skipped.len(), report.pending.len());
-    log::info!("workspace {}: display settings: {set} set, {pending} waiting to be kept, {skipped} skipped", job.name);
-    for item in &report.skipped {
-        log::info!("display settings skipped: {} {} on {:?}: {:?}", item.key, item.what, item.screen, item.why);
-    }
-    if pending > 0 {
+    let ready = match (&job.outcome, &job.levels) {
+        (Some(outcome), Levels::Done(_)) => !outcome.changed || job.refreshed,
+        _ => false,
+    };
+    if let Some(from_panel) = ask_keep {
         // The Seam window shows the Keep dialog on this. Closed, it opens on Screens to show it;
         // if it can't, the screens still go back after 15 s.
-        if job.from_panel {
+        if from_panel {
             api_server::broadcast_to_panels("display.outcome", &json!({ "outcome": "pending" }));
         } else {
             open_panel(app, Some("screens"));
         }
+    }
+    if ready && let Some(job) = app.display_job.take() {
+        finish(app, job);
+    }
+}
+
+/// Color profile, brightness and monitor controls go on their workers, from a thread of its own.
+fn start_levels(settings: &DisplaySettings, asker: &ddc::Asker) -> Levels {
+    if !wd::needs_workers(settings) {
+        return Levels::Done(Report::default());
+    }
+    let (settings, asker, owner) = (settings.clone(), asker.clone(), asker.owner());
+    let spawned = std::thread::Builder::new().name("seam-display-levels".into()).spawn(move || {
+        let report = catch_unwind(AssertUnwindSafe(|| run_levels(&settings, &asker))).unwrap_or_else(|_| {
+            log::info!("display settings: the color and brightness part stopped");
+            Report { skipped: vec![stopped_item(STOPPED)], ..Report::default() }
+        });
+        *LEVELS.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
+        unsafe {
+            let _ = PostMessageW(Some(HWND(owner as *mut _)), WM_APP_DISPLAY_SET, WPARAM(0), LPARAM(0));
+        }
+    });
+    match spawned {
+        Ok(_) => Levels::Running,
+        Err(_) => Levels::Done(Report {
+            skipped: vec![stopped_item("Couldn't start setting the screens")],
+            ..Report::default()
+        }),
+    }
+}
+
+/// Everything is on the screens: let the windows go, and say what was done.
+fn finish(app: &mut App, job: DisplayJob) {
+    let mut report = job.outcome.map(|o| o.report).unwrap_or_default();
+    if let Levels::Done(levels) = job.levels {
+        report.add(levels);
+    }
+    let (set, skipped, pending) = (report.set.len(), report.skipped.len(), report.pending.len());
+    log::info!("workspace {}: display settings: {set} set, {pending} waiting to be kept, {skipped} skipped", job.name);
+    for item in &report.skipped {
+        let on = item.screen.map_or_else(|| "a screen not connected".to_string(), |n| format!("screen {n}"));
+        log::info!("display settings skipped: {} on {on}: {:?}", item.what, item.why);
     }
     let Some(Deferred { workspace, arrange_for, alongside, via, reply }) = job.switch else { return };
     let mut answer = switch_windows(app, workspace, arrange_for, alongside, via);
@@ -167,10 +247,10 @@ fn screens_now() -> Vec<ScreenView> {
     seam::display::screens(&monitors::enumerate(), &inactive)
 }
 
-/// The display writes of a set, as they are made.
-#[derive(Default)]
-struct Writes {
-    before: Option<Snapshot>,
+/// The display writes of a set, as they are made. `S` is what a write saw before it, a snapshot
+/// of the screens.
+struct Writes<S> {
+    before: Option<S>,
     risky: Vec<(String, Change)>,
     /// Changes that don't wait, which a revert of the set leaves as they are.
     stay: Vec<(String, Change)>,
@@ -179,66 +259,56 @@ struct Writes {
     changed: bool,
 }
 
-impl Writes {
-    fn display(&mut self, step: &WriteStep, change: Change, save: bool, report: &mut Report) {
-        match seam::display::apply_as(&step.id, change, save) {
-            Ok(applied) => {
-                self.before.get_or_insert(applied.before);
-                if !applied.changed {
-                    return;
-                }
-                self.changed = true;
-                if change.risky() {
-                    self.risky.push((step.id.clone(), change));
-                    report.pending.push(step.item(None));
-                } else {
-                    self.stay.push((step.id.clone(), change));
-                    self.unsaved |= !save && change == Change::Primary;
-                    report.set.push(step.item(None));
-                }
-            }
-            Err(why) => report.skipped.push(step.item(Some(why))),
-        }
+impl<S> Default for Writes<S> {
+    fn default() -> Self {
+        Writes { before: None, risky: Vec::new(), stay: Vec::new(), unsaved: false, changed: false }
     }
 }
 
-/// Put the settings on the screens: screens on, then each screen's orientation, mode, scale and
-/// HDR, then the main screen, then screens off, then color profile, brightness and monitor
-/// controls on their workers. On the display worker, never the tray thread.
-fn run_set(settings: &DisplaySettings, asker: &ddc::Asker) -> displays::SetDone {
-    let now = screens_now();
-    let mut report = Report { skipped: wd::missing(settings, &now), ..Report::default() };
-    let mut writes = Writes::default();
-    let first = wd::screens_on(settings, &now);
-    report.skipped.extend(first.skipped);
-    for step in &first.steps {
-        if let Write::Display(change) = step.write {
-            writes.display(step, change, false, &mut report);
-        }
-    }
-    // A screen that came on has its modes, scale and HDR to read.
-    let now = if writes.changed { screens_now() } else { now };
-    let rest = wd::the_rest(settings, &now);
-    report.skipped.extend(rest.skipped);
-    // With a change that waits to be kept, nothing is saved until it is.
-    let risky = !first.steps.is_empty() || rest.steps.iter().any(|s| s.write.risky());
-    for step in &rest.steps {
-        if let Write::Display(change) = step.write {
-            writes.display(step, change, !change.risky() && !risky, &mut report);
-        }
-    }
-    if wd::needs_workers(settings) {
-        let now = if writes.changed { screens_now() } else { now };
-        let saved = |s: &ScreenView| s.active && settings.screens.contains_key(&s.key);
-        let (read, _) = read_workers(&settings.keeps, &now, &saved, asker);
-        let plan = wd::on_workers(settings, &now, &read);
-        report.skipped.extend(plan.skipped);
-        for step in &plan.steps {
-            match write_on_worker(step, asker) {
-                Ok(()) => report.set.push(step.item(None)),
-                Err(why) => report.skipped.push(step.item(Some(why))),
+impl<S> Writes<S> {
+    /// Note what a write did: what it saw before and whether it changed anything, or why it
+    /// failed. Whether it worked.
+    fn record(
+        &mut self,
+        step: &WriteStep,
+        change: Change,
+        save: bool,
+        done: Result<(S, bool), String>,
+        report: &mut Report,
+    ) -> bool {
+        let (before, changed) = match done {
+            Ok(done) => done,
+            Err(why) => {
+                report.skipped.push(step.item(Some(why)));
+                return false;
             }
+        };
+        self.before.get_or_insert(before);
+        if !changed {
+            return true;
         }
+        self.changed = true;
+        if change.risky() {
+            self.risky.push((step.id.clone(), change));
+            report.pending.push(step.item(None));
+        } else {
+            self.stay.push((step.id.clone(), change));
+            self.unsaved |= !save && change == Change::Primary;
+            report.set.push(step.item(None));
+        }
+        true
+    }
+}
+
+/// The display writes: each screen's orientation, mode, scale and HDR, then the main screen. On
+/// the display worker, never the tray thread. A panic part way still hands over what was written,
+/// so what waits to be kept goes back.
+fn run_set(settings: &DisplaySettings) -> displays::SetDone {
+    let mut writes: Writes<Snapshot> = Writes::default();
+    let mut report = Report::default();
+    if catch_unwind(AssertUnwindSafe(|| write_screens(settings, &mut writes, &mut report))).is_err() {
+        log::info!("display settings: the display writes stopped");
+        report.skipped.push(stopped_item(STOPPED));
     }
     // Nothing waits after all: what was made unsaved is saved now.
     if writes.risky.is_empty()
@@ -255,6 +325,44 @@ fn run_set(settings: &DisplaySettings, asker: &ddc::Asker) -> displays::SetDone 
     }
     let unsaved = writes.unsaved && !writes.risky.is_empty();
     displays::SetDone { before, risky: writes.risky, unsaved, changed: writes.changed, report }
+}
+
+fn write_screens(settings: &DisplaySettings, writes: &mut Writes<Snapshot>, report: &mut Report) {
+    let now = screens_now();
+    report.skipped.extend(wd::missing(settings, &now));
+    let plan = wd::on_screens(settings, &now);
+    report.skipped.extend(plan.skipped.iter().cloned());
+    // With a change that waits to be kept, nothing is saved until it is.
+    let risky = plan.steps.iter().any(|s| s.write.risky());
+    let mut unturned: Vec<String> = Vec::new();
+    for (i, step) in plan.steps.iter().enumerate() {
+        let Write::Display(change) = step.write else { continue };
+        if wd::needs_turn(&plan.steps, i, &unturned) {
+            report.skipped.push(step.item(Some(wd::NOT_TURNED.into())));
+            continue;
+        }
+        let save = !change.risky() && !risky;
+        let done = seam::display::apply_as(&step.id, change, save).map(|a| (a.before, a.changed));
+        if !writes.record(step, change, save, done, report) && matches!(change, Change::Rotation(_)) {
+            unturned.push(step.id.clone());
+        }
+    }
+}
+
+/// Color profile, brightness and monitor controls, on their workers, for the screens in use.
+fn run_levels(settings: &DisplaySettings, asker: &ddc::Asker) -> Report {
+    let now = screens_now();
+    let saved = |s: &ScreenView| s.active && settings.screens.contains_key(&s.key);
+    let (read, _) = read_workers(&settings.keeps, &now, &saved, asker);
+    let plan = wd::on_workers(settings, &now, &read);
+    let mut report = Report { skipped: plan.skipped, ..Report::default() };
+    for step in &plan.steps {
+        match write_on_worker(step, asker) {
+            Ok(()) => report.set.push(step.item(None)),
+            Err(why) => report.skipped.push(step.item(Some(why))),
+        }
+    }
+    report
 }
 
 fn message(reply: Reply) -> Result<Value, String> {
@@ -395,4 +503,42 @@ fn save_capture(app: &mut App, done: Captured) {
         json!({ "ok": true, "screens": screens.len(), "failed": failed })
     });
     let _ = reply.send(answer);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn step(write: Write) -> WriteStep {
+        WriteStep { id: "a".into(), key: "A/1".into(), number: 1, write }
+    }
+
+    #[test]
+    fn a_set_notes_what_waits_what_stays_and_what_was_made_unsaved() {
+        let mut writes: Writes<u8> = Writes::default();
+        let mut report = Report::default();
+        let hdr = Change::Hdr(true);
+        assert!(writes.record(&step(Write::Display(hdr)), hdr, false, Ok((1, true)), &mut report));
+        // Only the first write's snapshot is the set's.
+        assert!(writes.record(
+            &step(Write::Display(Change::Primary)),
+            Change::Primary,
+            false,
+            Ok((2, true)),
+            &mut report
+        ));
+        let scale = Change::Scale(150);
+        assert!(writes.record(&step(Write::Display(scale)), scale, false, Ok((3, false)), &mut report));
+        let turn = Change::Rotation(90);
+        assert!(!writes.record(&step(Write::Display(turn)), turn, false, Err("No".into()), &mut report));
+        assert_eq!(writes.before, Some(1));
+        assert_eq!(writes.risky, vec![("a".to_string(), hdr)]);
+        assert_eq!(writes.stay, vec![("a".to_string(), Change::Primary)]);
+        assert!(writes.unsaved && writes.changed);
+        assert_eq!((report.pending.len(), report.set.len(), report.skipped.len()), (1, 1, 1));
+        // Saved at once, a main screen isn't left unsaved.
+        let mut saved: Writes<u8> = Writes::default();
+        saved.record(&step(Write::Display(Change::Primary)), Change::Primary, true, Ok((1, true)), &mut report);
+        assert!(!saved.unsaved);
+    }
 }

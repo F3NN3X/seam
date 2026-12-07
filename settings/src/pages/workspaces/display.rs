@@ -19,7 +19,6 @@ use serde_json::{Value, json};
 /// The checklist's words for each kind of setting.
 fn label(keep: Keep) -> &'static str {
     match keep {
-        Keep::Active => "Screens on and off",
         Keep::Primary => "Main screen",
         Keep::Mode => "Resolution and refresh rate",
         Keep::Rotation => "Orientation",
@@ -219,20 +218,15 @@ fn kept_at(unix: u64) -> Option<String> {
 }
 
 /// What the workspace sets, in a sentence, from what was saved for the screens that are here:
-/// the screens it turns off first, then each one's refresh rate, HDR and brightness.
+/// each one's refresh rate, HDR, scale and brightness, by number.
 fn summary(settings: &DisplaySettings, now: &[ScreenView]) -> String {
     const MISSING: &str = "Missing screens are skipped";
     let kept = |k| settings.keeps(k);
     let mut saved: Vec<_> = now.iter().filter_map(|s| Some((s.number, settings.screens.get(&s.key)?))).collect();
-    let off = |s: &seam::workspace::display::SavedScreen| kept(Keep::Active) && s.active == Some(false);
-    saved.sort_by_key(|(n, s)| (!off(s), *n));
+    saved.sort_by_key(|(n, _)| *n);
     let mut parts: Vec<String> = Vec::new();
     for (n, s) in saved {
         let name = if parts.is_empty() { format!("Screen {n}") } else { n.to_string() };
-        if off(s) {
-            parts.push(format!("{name} off"));
-            continue;
-        }
         let mut main = Vec::new();
         if let Some(hz) = s.refresh.filter(|_| kept(Keep::Mode)) {
             main.push(format!("at {hz} Hz"));
@@ -291,13 +285,13 @@ mod tests {
     #[test]
     fn the_summary_says_what_is_set_on_the_screens_here() {
         let one = SavedScreen { refresh: Some(240), hdr: Some(true), brightness: Some(100), ..SavedScreen::default() };
-        let three = SavedScreen { active: Some(false), ..SavedScreen::default() };
-        let gone = SavedScreen { active: Some(false), ..SavedScreen::default() };
+        let three = SavedScreen { refresh: Some(60), ..SavedScreen::default() };
+        let gone = SavedScreen { refresh: Some(120), ..SavedScreen::default() };
         let s = settings(&[("A", one), ("C", three), ("GONE", gone)]);
         let now = [screen(1, "A"), screen(2, "B"), screen(3, "C")];
         assert_eq!(
             summary(&s, &now),
-            "Screen 3 off, 1 at 240 Hz with HDR on, brightness 100%. Missing screens are skipped"
+            "Screen 1 at 240 Hz with HDR on, brightness 100%, 3 at 60 Hz. Missing screens are skipped"
         );
         // What isn't ticked isn't said.
         let unticked = DisplaySettings { keeps: vec![Keep::Brightness], ..s };
@@ -320,8 +314,8 @@ mod tests {
 
     #[test]
     fn ticking_keeps_the_checklist_in_its_order() {
-        assert_eq!(ticked(&[Keep::Hdr], Keep::Active, true), vec![Keep::Active, Keep::Hdr]);
-        assert_eq!(ticked(&[Keep::Active, Keep::Hdr], Keep::Active, false), vec![Keep::Hdr]);
+        assert_eq!(ticked(&[Keep::Hdr], Keep::Primary, true), vec![Keep::Primary, Keep::Hdr]);
+        assert_eq!(ticked(&[Keep::Primary, Keep::Hdr], Keep::Primary, false), vec![Keep::Hdr]);
     }
 
     #[test]

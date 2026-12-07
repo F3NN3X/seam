@@ -432,9 +432,9 @@ pub fn persist(id: &str, how: Saved) -> Result<(), String> {
         Saved::Gdi => {
             let (_, path) = in_use(id)?;
             let (gdi, now) = gdi_now(&path)?;
-            check(unsafe {
-                ChangeDisplaySettingsExW(PCWSTR(gdi.as_ptr()), Some(&now), None, CDS_UPDATEREGISTRY, None)
-            })?;
+            // Saved without setting the mode again: it is the one the screen has.
+            let flags = CDS_UPDATEREGISTRY | CDS_NORESET;
+            check(unsafe { ChangeDisplaySettingsExW(PCWSTR(gdi.as_ptr()), Some(&now), None, flags, None) })?;
             // The screens beside it may have moved with it, and the database has their places.
             if let Err(why) = query(false).and_then(|cfg| apply_config(&cfg, true)) {
                 crate::log::info!("display: couldn't save the arrangement: {why}");

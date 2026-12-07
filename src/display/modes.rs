@@ -54,9 +54,14 @@ pub(super) fn native_mode(key: &str, t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> Opti
     if let Some(&n) = lock(&NATIVE).get(key) {
         return Some(n);
     }
+    let generation = FORGOTTEN.load(Ordering::SeqCst);
     let preferred: DISPLAYCONFIG_TARGET_PREFERRED_MODE = info(GET_PREFERRED_MODE, t.adapterId, t.id)?;
     let n = (preferred.width, preferred.height);
-    lock(&NATIVE).insert(key.to_string(), n);
+    let mut native = lock(&NATIVE);
+    // Forgotten while it was read: the connector may be another screen, so it isn't kept.
+    if FORGOTTEN.load(Ordering::SeqCst) == generation {
+        native.insert(key.to_string(), n);
+    }
     Some(n)
 }
 

@@ -9,6 +9,7 @@
 
 use super::*;
 use seam::display::{self, Applied, Change, DisplayState, PendingView, REVERT_AFTER, Snapshot};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// A risky change that is applied and not yet kept.
 struct Pending {
@@ -57,6 +58,13 @@ const REVERT_TRIES: u8 = 3;
 pub(super) const QUIT_WAITS: Duration = Duration::from_secs(4);
 /// What a sign-out leaves: Windows gives apps a few seconds to end it.
 pub(super) const SIGN_OUT_WAITS: Duration = Duration::from_secs(2);
+
+/// Seam is quitting and has begun to put the screens back, so nothing else may change them.
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+fn quitting() -> Option<Reply> {
+    QUITTING.load(Ordering::SeqCst).then(|| refused("Seam is quitting"))
+}
 
 fn shared() -> std::sync::MutexGuard<'static, Shared> {
     SHARED.lock().unwrap_or_else(|e| e.into_inner())
@@ -140,6 +148,9 @@ fn inverse(id: &str, change: Change, before: &Snapshot) -> Option<(String, Chang
 
 /// `display.set`. `None` when a worker took it and will answer.
 pub(super) fn set(app: &App, id: String, change: Change, reply: Sender<Reply>) -> Option<Reply> {
+    if let Some(refusal) = quitting() {
+        return Some(refusal);
+    }
     // Saving anything now would save the change that waits, which isn't kept yet.
     if shared().pending.is_some() {
         return Some(refused("Keep or undo the last change first"));
@@ -208,6 +219,15 @@ pub(super) fn written(hwnd: HWND) {
             event = Some(json!({ "outcome": "revert_failed", "by": by, "reason": why, "last": last }));
             refused(why)
         }
+        (What::Keep, Some(Err(why))) => {
+            log::info!("display: couldn't save the change: {why}");
+            // The dialog stays to say so, and the clock doesn't run out under it.
+            if let Some(pending) = sh.pending.as_mut() {
+                pending.until = Instant::now() + RETRY_AFTER;
+                arm(hwnd, RETRY_AFTER);
+            }
+            refused(why)
+        }
         (_, Some(Err(why))) => {
             log::info!("display: change failed: {why}");
             refused(why)
@@ -225,6 +245,9 @@ pub(super) fn written(hwnd: HWND) {
 
 /// `display.keep`: save the change that waited. `None` when a worker took it and will answer.
 pub(super) fn keep(app: &App, reply: Sender<Reply>) -> Option<Reply> {
+    if let Some(refusal) = quitting() {
+        return Some(refusal);
+    }
     let kept = shared().pending.as_ref().map(|p| (p.id.clone(), p.change.saved_by()));
     let Some((id, how)) = kept else { return Some(refused("There is no change to keep")) };
     start(app.hwnd, What::Keep, Some(reply), move || display::persist(&id, how).map(|()| None))
@@ -240,6 +263,9 @@ fn put_back(hwnd: HWND, what: What, reply: Option<Sender<Reply>>) -> Option<Repl
 
 /// `display.revert`. `None` when a worker took it and will answer.
 pub(super) fn revert(app: &App, reply: Sender<Reply>) -> Option<Reply> {
+    if let Some(refusal) = quitting() {
+        return Some(refusal);
+    }
     log::info!("display: reverting");
     put_back(app.hwnd, What::Revert, Some(reply))
 }
@@ -247,6 +273,9 @@ pub(super) fn revert(app: &App, reply: Sender<Reply>) -> Option<Reply> {
 /// `display.undo`: the last change that didn't wait to be kept goes back. `None` when a worker
 /// took it and will answer.
 pub(super) fn undo(app: &App, reply: Sender<Reply>) -> Option<Reply> {
+    if let Some(refusal) = quitting() {
+        return Some(refusal);
+    }
     let sh = shared();
     if sh.pending.is_some() {
         return Some(refused("Keep or undo the last change first"));
@@ -300,6 +329,8 @@ fn wait_pumping(until: Instant, mut done: impl FnMut() -> bool) {
             let mut msg = MSG::default();
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
+                    // Not ours to swallow: the message loop still has to end.
+                    PostQuitMessage(msg.wParam.0 as i32);
                     return;
                 }
                 let _ = TranslateMessage(&msg);
@@ -313,6 +344,7 @@ fn wait_pumping(until: Instant, mut done: impl FnMut() -> bool) {
 /// waiting to be kept, for as long as `waits` allows.
 pub(super) fn settle_before_exit(waits: Duration) {
     let until = Instant::now() + waits;
+    QUITTING.store(true, Ordering::SeqCst);
     wait_pumping(until, || !shared().busy);
     let Some(before) = shared().pending.take().map(|p| p.before) else { return };
     log::info!("display: quitting with a change not kept, putting the screens back");

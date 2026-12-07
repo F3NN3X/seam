@@ -148,6 +148,10 @@ fn answer(
                 }
                 Err(e) => {
                     answered.set(false);
+                    // The tray put the screens back meanwhile: nothing is left to keep.
+                    if panel.display_keep.is_none() {
+                        window.close_dialog(cx);
+                    }
                     window.push_notification(refusal("Changes not kept", &error_text(&e)), cx);
                     refresh(panel, window, cx);
                 }

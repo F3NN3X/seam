@@ -295,14 +295,10 @@ fn display_rows(
     };
     let Some(mode) = screen.mode.filter(|_| screen.active) else { return vec![on] };
     let recommended = screen.recommended.map(|(w, h)| format!("Recommended is {}", size(w, h)).into());
-    let tag = |(w, h): (u32, u32)| match screen.recommended == Some((w, h)) {
-        true => format!("{} (recommended)", size(w, h)),
-        false => size(w, h),
-    };
     let sizes: Vec<Choice> = screen
         .resolutions
         .iter()
-        .map(|r| Choice::new(format!("{}x{}", r.width, r.height), tag((r.width, r.height))))
+        .map(|r| Choice::new(format!("{}x{}", r.width, r.height), size(r.width, r.height)))
         .collect();
     let resolution = pick_row(
         "screen-resolution",
@@ -348,14 +344,8 @@ fn display_rows(
     );
     let (scale, scale_about) = match &screen.scale {
         Some(s) => {
-            let steps: Vec<Choice> = s
-                .offered
-                .iter()
-                .map(|pct| match *pct == s.recommended {
-                    true => Choice::new(pct.to_string(), format!("{pct}% (recommended)")),
-                    false => Choice::new(pct.to_string(), format!("{pct}%")),
-                })
-                .collect();
+            let steps: Vec<Choice> =
+                s.offered.iter().map(|pct| Choice::new(pct.to_string(), format!("{pct}%"))).collect();
             let (view, id) = (view.clone(), id.clone());
             let scale =
                 ui::select("screen-scale", "Scale", steps, &s.current.to_string(), 200., cx, move |key, window, cx| {

@@ -106,7 +106,9 @@ impl Group {
     /// What's inside, for the line under the group's name.
     pub fn names(self) -> &'static str {
         match self {
-            Group::Displays => "Pause Seam, Raise brightness, Lower brightness, Turn displays off, Switch input",
+            Group::Displays => {
+                "Pause Seam, Raise brightness, Lower brightness, Turn displays off, Turn Night light on or off, Switch input"
+            }
             Group::SwapAndFocus => {
                 "Swap with the window to the left, right, above or below, Focus on this window, Spotlight"
             }
@@ -175,6 +177,7 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     add("Raise brightness", "brightness_up", keys.brightness_up.as_ref(), 951, displays);
     add("Lower brightness", "brightness_down", keys.brightness_down.as_ref(), 952, displays);
     add("Turn displays off", "displays_off", keys.displays_off.as_ref(), 953, displays);
+    add("Turn Night light on or off", "night_light", keys.night_light.as_ref(), 954, displays);
     // One for each connected screen that keeps a pair of inputs, set on Monitor controls too.
     let paired = panel.display.iter().filter(|s| s.active);
     let paired = paired.filter_map(|s| Some((s, panel.config.screens.get(&s.key).filter(|p| p.inputs.is_some())?)));

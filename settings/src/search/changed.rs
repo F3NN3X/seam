@@ -45,6 +45,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Raise brightness", &["/hotkeys/brightness_up"]),
     (Page::Shortcuts, "Lower brightness", &["/hotkeys/brightness_down"]),
     (Page::Shortcuts, "Turn displays off", &["/hotkeys/displays_off"]),
+    (Page::Shortcuts, "Turn Night light on or off", &["/hotkeys/night_light"]),
     (Page::Shortcuts, "Brightness step", &["/brightness_step"]),
     (Page::Shortcuts, "Move window left", &["/hotkeys/move_left"]),
     (Page::Shortcuts, "Move window right", &["/hotkeys/move_right"]),
@@ -128,6 +129,7 @@ fn normalised(config: &Config) -> Value {
                 "brightness_up",
                 "brightness_down",
                 "displays_off",
+                "night_light",
             ] {
                 keys.entry(key).or_insert(Value::Null);
             }

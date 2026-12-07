@@ -107,8 +107,9 @@ pub fn suggest(items: &[Item]) -> Vec<(String, String)> {
     let back = |keys: &str| hotkey::with_shift(keys).and_then(|c| hotkey::parse(&c));
     taken.extend(items.iter().filter(|i| i.action == "rotate").filter_map(|i| back(i.combo.as_deref()?)));
     let mut chosen = Vec::new();
-    // A screen's input switch has no suggested keys: it is the owner's to pick.
-    for item in items.iter().filter(|i| i.combo.is_none() && !i.action.starts_with("input:")) {
+    // A screen's input switch and Night light have no suggested keys: they are the owner's to pick.
+    let own = |action: &str| action.starts_with("input:") || action == "night_light";
+    for item in items.iter().filter(|i| i.combo.is_none() && !own(&i.action)) {
         let rotate = item.action == "rotate";
         let mut free = |keys: &String| {
             let combo = hotkey::parse(keys)?;
@@ -201,6 +202,14 @@ mod tests {
         assert_eq!(suggest(&items).iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["grow"]);
         let items = [item("input:GBT3214/1", Some("Ctrl+Shift+Alt+I"), None), item("grow", None, None)];
         assert_eq!(conflict("Ctrl+Shift+Alt+I", "grow", &items).as_deref(), Some("Also used by INPUT:GBT3214/1"));
+    }
+
+    #[test]
+    fn night_light_gets_no_suggestion_but_clashes_like_any_row() {
+        let items = [item("night_light", None, Some("Ctrl+Shift+Alt+N")), item("grow", None, None)];
+        assert_eq!(suggest(&items).iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["grow"]);
+        let items = [item("night_light", Some("Ctrl+Shift+Alt+N"), None), item("grow", None, None)];
+        assert_eq!(conflict("Ctrl+Shift+Alt+N", "grow", &items).as_deref(), Some("Also used by NIGHT_LIGHT"));
     }
 
     #[test]

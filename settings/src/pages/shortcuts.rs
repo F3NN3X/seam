@@ -25,6 +25,7 @@ fn caption(action: &str) -> Option<&'static str> {
         "brightness_up" => Some("Raise the brightness of every screen that takes it, by the brightness step"),
         "brightness_down" => Some("Lower the brightness of every screen that takes it, by the brightness step"),
         "displays_off" => Some("Put every screen to sleep until a key or the mouse wakes it"),
+        "night_light" => Some("Turn Windows' Night light on if it is off, and off if it is on"),
         "fit_group" => Some("Stretch the focused window's group to fill its screen"),
         "stack_next" => Some("Put the next window of the focused window's stack on top"),
         "float_tile" => Some("Take the focused window out of smart tiling, or put it back in"),

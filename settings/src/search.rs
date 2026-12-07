@@ -455,6 +455,12 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Shortcuts,
+        "Turn Night light on or off",
+        "Turn Windows' Night light on if it is off, and off if it is on",
+        "hotkey keyboard night light blue warm color evening sleep toggle",
+    ),
+    entry(
+        Page::Shortcuts,
         "Switch screen's input",
         "One row for each screen that keeps a pair of inputs, set on Monitor controls",
         "hotkey keyboard input hdmi displayport kvm source switch screen monitor ddc",

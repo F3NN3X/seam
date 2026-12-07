@@ -4,7 +4,7 @@
 use super::ccd::{Config, DpiGet, GET_DPI_SCALE, hdr_info, header, info, is_active, query, scale_info, source_mode};
 use super::modes::{devmode, gdi_modes, gdi_name};
 use super::rules::{after_main, can_turn_off, change_error, config_error, pick_rate, turned_size};
-use super::{Change, forget_modes, scale_step};
+use super::{Change, Saved, forget_modes, scale_step};
 use crate::monitors::target_info;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -422,10 +422,26 @@ pub fn apply(id: &str, change: Change) -> Result<Applied, String> {
     Ok(Applied { before, changed })
 }
 
-/// Save the screens as they are now, which a change that waited to be kept has not been yet.
-pub fn persist() -> Result<(), String> {
+/// Save a change that waited to be kept, the way it was made: a mode through GDI, which saves
+/// it to the registry, and a screen turned on or off through the display configuration.
+pub fn persist(id: &str, how: Saved) -> Result<(), String> {
     let _w = lock(&WRITE);
-    apply_config(&query(false)?, true)
+    match how {
+        Saved::Already => Ok(()),
+        Saved::Ccd => apply_config(&query(false)?, true),
+        Saved::Gdi => {
+            let (_, path) = in_use(id)?;
+            let (gdi, now) = gdi_now(&path)?;
+            check(unsafe {
+                ChangeDisplaySettingsExW(PCWSTR(gdi.as_ptr()), Some(&now), None, CDS_UPDATEREGISTRY, None)
+            })?;
+            // The screens beside it may have moved with it, and the database has their places.
+            if let Err(why) = query(false).and_then(|cfg| apply_config(&cfg, true)) {
+                crate::log::info!("display: couldn't save the arrangement: {why}");
+            }
+            Ok(())
+        }
+    }
 }
 
 /// Put the screens back as a snapshot has them, saved or not. The exact configuration is tried

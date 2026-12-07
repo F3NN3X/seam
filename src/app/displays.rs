@@ -14,6 +14,11 @@ use seam::display::{self, Applied, Change, DisplayState, PendingView, REVERT_AFT
 struct Pending {
     before: Snapshot,
     until: Instant,
+    /// The screen and the change, to save it the way it was made once it is kept.
+    id: String,
+    change: Change,
+    /// Times putting the screens back has failed.
+    failed: u8,
 }
 
 /// What a worker is doing.
@@ -46,8 +51,12 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared { pending: None, undo: None, bu
 
 /// How long before the next try at putting the screens back, when it failed.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
+/// Failed tries at putting the screens back before Seam stops trying.
+const REVERT_TRIES: u8 = 3;
 /// How long a quit waits for the screens to be put back.
-const QUIT_WAITS: Duration = Duration::from_secs(4);
+pub(super) const QUIT_WAITS: Duration = Duration::from_secs(4);
+/// What a sign-out leaves: Windows gives apps a few seconds to end it.
+pub(super) const SIGN_OUT_WAITS: Duration = Duration::from_secs(2);
 
 fn shared() -> std::sync::MutexGuard<'static, Shared> {
     SHARED.lock().unwrap_or_else(|e| e.into_inner())
@@ -131,7 +140,8 @@ fn inverse(id: &str, change: Change, before: &Snapshot) -> Option<(String, Chang
 
 /// `display.set`. `None` when a worker took it and will answer.
 pub(super) fn set(app: &App, id: String, change: Change, reply: Sender<Reply>) -> Option<Reply> {
-    if change.risky() && shared().pending.is_some() {
+    // Saving anything now would save the change that waits, which isn't kept yet.
+    if shared().pending.is_some() {
         return Some(refused("Keep or undo the last change first"));
     }
     log::info!("display: set {id}: {change:?}");
@@ -150,7 +160,8 @@ pub(super) fn written(hwnd: HWND) {
             if done.changed && change.risky() {
                 // What an undo would put back is from before this change, so it is stale.
                 sh.undo = None;
-                sh.pending = Some(Pending { before: done.before, until: Instant::now() + REVERT_AFTER });
+                let until = Instant::now() + REVERT_AFTER;
+                sh.pending = Some(Pending { before: done.before, until, id, change, failed: 0 });
                 arm(hwnd, REVERT_AFTER);
             } else if done.changed {
                 sh.undo = inverse(&id, change, &done.before);
@@ -172,17 +183,29 @@ pub(super) fn written(hwnd: HWND) {
             event = Some(json!({ "outcome": "reverted", "by": by }));
             Ok(json!({ "ok": true }))
         }
-        (What::Undo, Some(Ok(_))) => Ok(json!({ "ok": true })),
+        (What::Undo, Some(Ok(_))) => {
+            sh.undo = None;
+            Ok(json!({ "ok": true }))
+        }
         (what @ (What::Revert | What::TimedOut), result) => {
             let why = result.and_then(Result::err).unwrap_or_else(|| "The change to the screens stopped".into());
             log::info!("display: the screens were not put back: {why}");
-            // Still waiting: the screens are as the change left them, so try again soon.
+            // The screens are as the change left them: try again soon, a few times.
+            let mut last = true;
             if let Some(pending) = sh.pending.as_mut() {
-                pending.until = Instant::now() + RETRY_AFTER;
-                arm(hwnd, RETRY_AFTER);
+                pending.failed += 1;
+                last = pending.failed >= REVERT_TRIES;
+                if !last {
+                    pending.until = Instant::now() + RETRY_AFTER;
+                    arm(hwnd, RETRY_AFTER);
+                }
+            }
+            if last {
+                sh.pending = None;
+                disarm(hwnd);
             }
             let by = if matches!(what, What::TimedOut) { "timeout" } else { "request" };
-            event = Some(json!({ "outcome": "revert_failed", "by": by, "reason": why }));
+            event = Some(json!({ "outcome": "revert_failed", "by": by, "reason": why, "last": last }));
             refused(why)
         }
         (_, Some(Err(why))) => {
@@ -202,10 +225,9 @@ pub(super) fn written(hwnd: HWND) {
 
 /// `display.keep`: save the change that waited. `None` when a worker took it and will answer.
 pub(super) fn keep(app: &App, reply: Sender<Reply>) -> Option<Reply> {
-    if shared().pending.is_none() {
-        return Some(refused("There is no change to keep"));
-    }
-    start(app.hwnd, What::Keep, Some(reply), || display::persist().map(|()| None))
+    let kept = shared().pending.as_ref().map(|p| (p.id.clone(), p.change.saved_by()));
+    let Some((id, how)) = kept else { return Some(refused("There is no change to keep")) };
+    start(app.hwnd, What::Keep, Some(reply), move || display::persist(&id, how).map(|()| None))
 }
 
 /// Put the screens back from what the change that waits has kept. `None` when a worker took it.
@@ -225,11 +247,11 @@ pub(super) fn revert(app: &App, reply: Sender<Reply>) -> Option<Reply> {
 /// `display.undo`: the last change that didn't wait to be kept goes back. `None` when a worker
 /// took it and will answer.
 pub(super) fn undo(app: &App, reply: Sender<Reply>) -> Option<Reply> {
-    let mut sh = shared();
+    let sh = shared();
     if sh.pending.is_some() {
         return Some(refused("Keep or undo the last change first"));
     }
-    let Some((id, change)) = sh.undo.take() else {
+    let Some((id, change)) = sh.undo.clone() else {
         return Some(refused("There is no change to undo"));
     };
     drop(sh);
@@ -265,21 +287,46 @@ pub(super) fn forget_stale(mons: &[Mon]) {
     }
 }
 
-/// Before Seam goes: wait for a write to end, then put the screens back if a change is still
-/// waiting to be kept, for as long as `QUIT_WAITS` allows.
-pub(super) fn settle_before_exit() {
-    let until = Instant::now() + QUIT_WAITS;
-    while shared().busy && Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(20));
+/// Wait until `done` or `until`, answering messages meanwhile: a display write broadcasts to the
+/// top-level windows, the tray's among them, and waits for them to answer.
+fn wait_pumping(until: Instant, mut done: impl FnMut() -> bool) {
+    while !done() {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        unsafe {
+            MsgWaitForMultipleObjects(None, false, left.as_millis().min(20) as u32, QS_ALLINPUT);
+            let mut msg = MSG::default();
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT {
+                    return;
+                }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
     }
+}
+
+/// Before Seam goes: wait for a write to end, then put the screens back if a change is still
+/// waiting to be kept, for as long as `waits` allows.
+pub(super) fn settle_before_exit(waits: Duration) {
+    let until = Instant::now() + waits;
+    wait_pumping(until, || !shared().busy);
     let Some(before) = shared().pending.take().map(|p| p.before) else { return };
     log::info!("display: quitting with a change not kept, putting the screens back");
     let (done, answer) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new().name("seam-display-quit".into()).spawn(move || {
         let _ = done.send(display::restore(&before, false));
     });
-    match answer.recv_timeout(until.saturating_duration_since(Instant::now())) {
-        Ok(Ok(())) => {}
+    let mut result = None;
+    wait_pumping(until, || {
+        result = answer.try_recv().ok();
+        result.is_some()
+    });
+    match result {
+        Some(Ok(())) => {}
         other => log::info!("display: the screens were not put back before quitting: {other:?}"),
     }
 }

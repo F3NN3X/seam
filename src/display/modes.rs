@@ -5,6 +5,7 @@ use super::ccd::info;
 use super::{RawModes, Resolution, add_mode, resolutions};
 use crate::monitors::wstr;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use windows::Win32::Devices::Display::*;
 use windows::Win32::Foundation::LUID;
@@ -23,8 +24,12 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Counts the times the modes were forgotten, so a list read before one isn't kept after it.
+static FORGOTTEN: AtomicU64 = AtomicU64::new(0);
+
 /// Forget the modes kept, at every display change: the same connector can be another screen.
 pub fn forget_modes() {
+    FORGOTTEN.fetch_add(1, Ordering::SeqCst);
     lock(&MODES).clear();
     lock(&NATIVE).clear();
 }
@@ -74,8 +79,13 @@ pub(super) fn gdi_modes(key: &str, gdi: &[u16], current: (u32, u32)) -> (Vec<Res
     // Not under the lock: listing the modes is slow, and `forget_modes` waits on it.
     let kept = lock(&MODES).get(&slot).cloned();
     let map = kept.unwrap_or_else(|| {
+        let generation = FORGOTTEN.load(Ordering::SeqCst);
         let map = raw_modes(gdi);
-        lock(&MODES).insert(slot, map.clone());
+        let mut modes = lock(&MODES);
+        // Forgotten while it was read: the list may be of another screen, so it isn't kept.
+        if FORGOTTEN.load(Ordering::SeqCst) == generation {
+            modes.insert(slot, map.clone());
+        }
         map
     });
     (resolutions(map, current), hz)

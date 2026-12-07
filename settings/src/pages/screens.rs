@@ -114,7 +114,7 @@ pub fn outcome(data: &Value, window: &mut Window, cx: &mut Context<Panel>) {
         Some("reverted") if by_timeout => {
             window.push_notification(Notification::new().message("Put the previous display settings back"), cx);
         }
-        Some("revert_failed") if by_timeout => {
+        Some("revert_failed") if by_timeout && data["last"].as_bool() == Some(true) => {
             let reason = data["reason"].as_str().unwrap_or("Windows didn't say why");
             window.push_notification(refusal("Seam couldn't put the previous display settings back", reason), cx);
         }
@@ -134,11 +134,37 @@ fn answer(
     if answered.replace(true) {
         return;
     }
+    if keep {
+        // Closes when the tray has saved it. If it couldn't, the dialog stays and says why.
+        let answered = answered.clone();
+        let _ = view.update(cx, |panel, cx| {
+            panel.call("display.keep", json!({}), window, cx, move |panel, result, window, cx| match result {
+                Ok(_) => {
+                    panel.display_seq += 1;
+                    panel.display_keep = None;
+                    panel.display_until = None;
+                    window.close_dialog(cx);
+                    refresh(panel, window, cx);
+                }
+                Err(e) => {
+                    answered.set(false);
+                    window.push_notification(refusal("Changes not kept", &error_text(&e)), cx);
+                    refresh(panel, window, cx);
+                }
+            });
+        });
+        return;
+    }
     let _ = view.update(cx, |panel, cx| {
         panel.display_seq += 1;
         panel.display_keep = None;
         panel.display_until = None;
-        panel.command(if keep { "display.keep" } else { "display.revert" }, json!({}), window, cx);
+        panel.call("display.revert", json!({}), window, cx, |panel, result, window, cx| {
+            if let Err(e) = result {
+                window.push_notification(refusal("Seam can't do that", &error_text(&e)), cx);
+            }
+            refresh(panel, window, cx);
+        });
     });
     if close {
         window.close_dialog(cx);

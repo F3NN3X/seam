@@ -109,7 +109,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             WM_ENDSESSION => {
                 if wparam.0 != 0 {
-                    displays::settle_before_exit();
+                    displays::settle_before_exit(displays::SIGN_OUT_WAITS);
                     with_app(end_session);
                 } else {
                     // The sign-out was called off.
@@ -642,7 +642,7 @@ unsafe fn on_destroy() {
     unsafe {
         hook::enable(false);
         // A change that wasn't kept goes back first: nothing else can after Seam is gone.
-        displays::settle_before_exit();
+        displays::settle_before_exit(displays::QUIT_WAITS);
         // One second for the whole quit: the pins, the tiled windows and the parked ones share it.
         let until = Instant::now() + Duration::from_secs(1);
         let mut wallpaper_back = None;

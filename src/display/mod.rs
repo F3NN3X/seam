@@ -91,11 +91,31 @@ pub enum Change {
 }
 
 impl Change {
+    /// What saves the change after it is kept, the same family of calls that applied it.
+    pub fn saved_by(self) -> Saved {
+        match self {
+            Change::Mode { .. } | Change::Rotation(_) => Saved::Gdi,
+            Change::Active(_) => Saved::Ccd,
+            Change::Hdr(_) | Change::Scale(_) | Change::Primary => Saved::Already,
+        }
+    }
+
     /// A change that can leave a screen black or hard to use, so it waits to be kept and goes back
     /// on its own.
     pub fn risky(self) -> bool {
         matches!(self, Change::Mode { .. } | Change::Rotation(_) | Change::Hdr(_) | Change::Active(_))
     }
+}
+
+/// How a change that waited is saved once it is kept: the way it was applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saved {
+    /// Through GDI: the mode is issued again to be saved.
+    Gdi,
+    /// Through the display configuration: it is saved to Windows' database.
+    Ccd,
+    /// Windows saved it itself when it was made.
+    Already,
 }
 
 /// A risky change waiting to be kept.
@@ -202,6 +222,16 @@ mod tests {
         assert!([mode, Change::Rotation(90), Change::Active(false), Change::Active(true)].iter().all(|c| c.risky()));
         assert!([Change::Hdr(true), Change::Hdr(false)].iter().all(|c| c.risky()));
         assert!(![Change::Scale(150), Change::Primary].iter().any(|c| c.risky()));
+    }
+
+    #[test]
+    fn a_kept_change_is_saved_the_way_it_was_made() {
+        let mode = Change::Mode { width: 1920, height: 1080, hz: 60 };
+        assert_eq!([mode.saved_by(), Change::Rotation(90).saved_by()], [Saved::Gdi, Saved::Gdi]);
+        assert_eq!([Change::Active(true).saved_by(), Change::Active(false).saved_by()], [Saved::Ccd, Saved::Ccd]);
+        assert_eq!(Change::Hdr(true).saved_by(), Saved::Already);
+        // Every change that waits to be kept has a way to be saved, and none that is saved at once needs one.
+        assert!([Change::Scale(150), Change::Primary].iter().all(|c| !c.risky() && c.saved_by() == Saved::Already));
     }
 
     #[test]

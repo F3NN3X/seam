@@ -442,13 +442,12 @@ impl Panel {
 
 type Session = (Client, Receiver<Event>, State, Value);
 
+/// The events the window follows. `display` carries whether a change waits to be kept.
+const TOPICS: &[&str] = &["state", "desk", "workspace", "update", "lineup", "panel", "config", "wallpaper", "display"];
+
 fn connect(token: &str) -> Result<Session, CallError> {
     let mut client = Client::connect("panel", Some(token))?;
-    let events = Client::subscribe(
-        "panel",
-        Some(token),
-        &["state", "desk", "workspace", "update", "lineup", "panel", "config", "wallpaper"],
-    )?;
+    let events = Client::subscribe("panel", Some(token), TOPICS)?;
     let state = client.call("state.get", json!({}))?;
     let state = serde_json::from_value(state).map_err(std::io::Error::other)?;
     let config = client.call("config.get", json!({}))?;
@@ -457,4 +456,17 @@ fn connect(token: &str) -> Result<Session, CallError> {
 
 fn next_event(events: &Mutex<Receiver<Event>>) -> Option<Event> {
     events.lock().ok()?.recv().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TOPICS;
+    use seam::api::topic_of;
+
+    #[test]
+    fn the_window_gets_the_events_it_handles() {
+        for kind in ["state.changed", "display.outcome", "workspace.switched", "wallpaper.changed", "desk.changed"] {
+            assert!(TOPICS.contains(&topic_of(kind)), "{kind} isn't subscribed");
+        }
+    }
 }

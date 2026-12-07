@@ -64,16 +64,20 @@ impl Raw {
         }
     }
 
-    /// The profiles in Windows' order, the account's before the ones for every account, a file in
-    /// both shown once as the account's, and then the HDR ones. `name` gives a file's name.
+    /// The profiles by file name, the account's before the ones for every account, a file in both
+    /// shown once as the account's, and then the HDR ones in Windows' order. `name` gives a file's name.
     pub fn view(&self, name: impl Fn(&str) -> String) -> Vec<ProfileView> {
         let default = self.default_file();
         let mut out: Vec<ProfileView> = Vec::new();
-        let sdr = self
+        let mut sdr: Vec<(&String, Scope)> = self
             .user
             .iter()
             .map(|f| (f, Scope::User))
-            .chain(self.system.iter().filter(|f| !has(&self.user, f)).map(|f| (f, Scope::System)));
+            .chain(self.system.iter().filter(|f| !has(&self.user, f)).map(|f| (f, Scope::System)))
+            .collect();
+        // Windows moves the default to the end of its list, so in its order the rows swap on every
+        // change and the next profile's Make default lands under the pointer.
+        sdr.sort_by_cached_key(|(file, scope)| (*scope == Scope::System, file.to_lowercase()));
         for (file, scope) in sdr {
             let default = default.is_some_and(|d| same(d, file));
             out.push(ProfileView { file: file.clone(), name: name(file), default, scope, hdr: false });
@@ -124,6 +128,22 @@ mod tests {
         let files: Vec<_> = view.iter().map(|p| (p.file.as_str(), p.scope, p.default)).collect();
         assert_eq!(files, [("cal.icm", Scope::User, true), ("sRGB.icm", Scope::System, false)]);
         assert_eq!(view[0].name, "cal");
+    }
+
+    #[test]
+    fn the_rows_keep_their_order_whichever_profile_is_the_default() {
+        let order = |user: [&str; 3]| {
+            let r = Raw {
+                user: user.map(String::from).to_vec(),
+                user_default: Some(user[2].into()),
+                system: Vec::new(),
+                ..raw()
+            };
+            r.view(names).iter().map(|p| p.file.clone()).collect::<Vec<_>>()
+        };
+        let before = order(["sRGB.icm", "b.icm", "PG32.icm"]);
+        assert_eq!(before, ["b.icm", "PG32.icm", "sRGB.icm"]);
+        assert_eq!(order(["PG32.icm", "b.icm", "sRGB.icm"]), before);
     }
 
     #[test]

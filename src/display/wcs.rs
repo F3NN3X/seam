@@ -276,14 +276,20 @@ fn display_default(
 /// The advanced color (HDR) profiles of the screen, and its default. A screen with none may answer
 /// with an error, so a failure here is logged and counts as none.
 fn advanced(t: &Target) -> (Vec<String>, Option<String>) {
-    let names = display_list(USER, t).unwrap_or_else(|e| {
-        log::info!("color: no HDR profile list for {}: {}", t.id, e.message());
-        Vec::new()
-    });
-    let default = display_default(USER, t, CPST_EXTENDED_DISPLAY_COLOR_MODE).unwrap_or_else(|e| {
-        log::info!("color: no HDR default for {}: {}", t.id, e.message());
-        None
-    });
+    let names: Vec<String> = display_list(USER, t)
+        .unwrap_or_else(|e| {
+            log::info!("color: no HDR profile list for {}: {}", t.id, e.message());
+            Vec::new()
+        })
+        .into_iter()
+        .filter(|n| icc::is_profile_name(n))
+        .collect();
+    let default = display_default(USER, t, CPST_EXTENDED_DISPLAY_COLOR_MODE)
+        .unwrap_or_else(|e| {
+            log::info!("color: no HDR default for {}: {}", t.id, e.message());
+            None
+        })
+        .filter(|n| icc::is_profile_name(n));
     (names, default)
 }
 
@@ -303,7 +309,8 @@ fn union(sources: Vec<Result<Vec<String>, String>>) -> Result<Vec<String>, Strin
         return sources.into_iter().next().unwrap_or(Ok(Vec::new()));
     }
     let mut out: Vec<String> = Vec::new();
-    for name in sources.into_iter().flatten().flatten() {
+    // A name is a bare profile file name whichever way it came, so it can't point outside the color folder.
+    for name in sources.into_iter().flatten().flatten().filter(|n| icc::is_profile_name(n)) {
         if !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
             out.push(name);
         }

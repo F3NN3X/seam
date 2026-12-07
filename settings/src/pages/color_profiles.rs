@@ -151,11 +151,9 @@ fn ask_to_uninstall(id: String, file: String, name: String, window: &mut Window,
         dialog
             .w(px(420.))
             .title(format!("Remove «{name}» from Windows?"))
-            .child(
-                text_style(div(), tokens::BODY)
-                    .text_color(p.text_secondary)
-                    .child("Windows deletes the file for every account, and Seam can't bring it back"),
-            )
+            .child(text_style(div(), tokens::BODY).text_color(p.text_secondary).child(
+                "Windows deletes the file, also for other accounts on this PC that use it. Seam can't bring it back",
+            ))
             .footer(
                 DialogFooter::new()
                     .child(DialogClose::new().trigger(|b| b.label("Keep profile")))

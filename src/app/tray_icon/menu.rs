@@ -198,7 +198,10 @@ pub(in crate::app) fn show_menu(app: &mut App) {
         // The list the menu shows is the one a click is read against, if screens change meanwhile.
         let inputs = ddc::paired_screens(app);
         add_input_menu(menu, &inputs);
-        add_night_menu(menu, night::current(), &app.cfg.hotkeys);
+        add_night_menu(menu, night::seen(), &app.cfg.hotkeys);
+        // What Windows says now is read off the tray thread, for the next time the menu opens.
+        let (reply, _) = std::sync::mpsc::channel();
+        let _ = ddc::ask(app, ddc::Work::NightState, reply);
         let _ = AppendMenuW(menu, MF_STRING, ID_RELEASE, w!("Release pinned windows"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let keys = &app.cfg.hotkeys;

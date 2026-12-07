@@ -35,14 +35,19 @@ fn error(code: u32) -> Result<(), String> {
     }
 }
 
-/// The two timeouts of `plan`, as seconds with 0 for never.
-fn read_plan(plan: &GUID) -> Result<(u32, u32), String> {
+/// The two timeouts of `plan` as the plan keeps them.
+fn read_raw(plan: &GUID) -> Result<(u32, u32), String> {
     let (mut ac, mut dc) = (0u32, 0u32);
     unsafe { PowerReadACValueIndex(None, Some(plan), Some(&VIDEO), Some(&SCREEN_OFF), &mut ac) }
         .ok()
         .map_err(|e| e.message())?;
     error(unsafe { PowerReadDCValueIndex(None, Some(plan), Some(&VIDEO), Some(&SCREEN_OFF), &mut dc) })?;
-    Ok((from_plan(ac), from_plan(dc)))
+    Ok((ac, dc))
+}
+
+/// The two timeouts of `plan`, as seconds with 0 for never.
+fn read_plan(plan: &GUID) -> Result<(u32, u32), String> {
+    read_raw(plan).map(|(ac, dc)| (from_plan(ac), from_plan(dc)))
 }
 
 /// Write the given timeouts, then make the plan take them.
@@ -71,7 +76,7 @@ pub fn write(plugged_in: Option<u32>, on_battery: Option<u32>) -> Result<ScreenO
         return Err("This PC has no battery".into());
     }
     let plan = active()?;
-    let (was_ac, was_dc) = read_plan(&plan)?;
+    let (was_ac, was_dc) = read_raw(&plan)?;
     let kept = write_plan(&plan, plugged_in, on_battery).and_then(|()| {
         let (ac, dc) = read_plan(&plan)?;
         let same = plugged_in.is_none_or(|v| v == ac) && on_battery.is_none_or(|v| v == dc);

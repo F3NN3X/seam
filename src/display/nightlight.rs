@@ -414,6 +414,11 @@ pub fn read(reg: &dyn Registry) -> Option<Night> {
     load(reg).ok()
 }
 
+/// Night light as Windows has it, or the reason it can't be changed: not set up, or a format Seam doesn't know.
+pub fn require(reg: &dyn Registry) -> Result<Night, String> {
+    load(reg).map_err(Unavailable::why)
+}
+
 /// The time now in FILETIME (100 ns since 1601).
 fn filetime(since_unix: std::time::Duration) -> u64 {
     (since_unix.as_nanos() / 100) as u64 + 116_444_736_000_000_000
@@ -453,7 +458,11 @@ fn apply_at(reg: &dyn Registry, edit: Edit, now: std::time::Duration) -> Result<
         }
     }
     b.stamp = now.as_secs().max(b.stamp + 1);
-    reg.write(key, &b.bytes())?;
+    // The OS's own words go to the log; the user gets the one reason.
+    reg.write(key, &b.bytes()).map_err(|why| {
+        crate::log::info!("night light: write failed: {why}");
+        DIDNT_TAKE.to_string()
+    })?;
     reg.settle();
     if let Ok(night) = load(reg)
         && took(edit, &night)
@@ -707,10 +716,17 @@ mod tests {
     }
 
     #[test]
+    fn what_is_needed_to_change_it_says_why_it_cannot_be_read() {
+        assert_eq!(require(&Fake::with(None, None)), Err(NOT_SET_UP.to_string()));
+        assert_eq!(require(&Fake::with(Some("43 42 01 00 00"), Some(SETTINGS_80))), Err(DIDNT_TAKE.to_string()));
+        assert!(require(&Fake::set_up()).is_ok());
+    }
+
+    #[test]
     fn a_write_that_fails_says_why() {
         let reg = Fake::set_up();
         reg.fail.set(true);
-        assert_eq!(apply_at(&reg, Edit::On(false), NOW), Err("Access is denied".to_string()));
+        assert_eq!(apply_at(&reg, Edit::On(false), NOW), Err(DIDNT_TAKE.to_string()));
     }
 
     #[test]

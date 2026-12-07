@@ -12,7 +12,8 @@ const DAY: u32 = 1440;
 const HAND_CHANGE: u32 = 2;
 
 /// One step of the day: from `minute` (since midnight) the level is `level`, in %.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Step {
     pub minute: u32,
     pub level: u32,
@@ -78,7 +79,7 @@ impl Schedule {
     }
 
     /// What to do at `minute`, given the minute last looked at the same day (`prev`).
-    pub fn run(&self, prev: Option<u32>, minute: u32) -> Run {
+    pub fn run(&self, prev: Option<i32>, minute: u32) -> Run {
         let Some(level) = self.target(minute).filter(|_| self.on) else { return Run::Idle };
         if self.steps.iter().any(|s| due(prev, minute, s.minute)) {
             Run::Follow(level)
@@ -92,10 +93,35 @@ impl Schedule {
 
 /// Whether a step at `at` begins now. `prev` is the last minute looked at the same day. A tick a
 /// minute or two late catches the step it skipped; after a sleep nothing is caught up.
-pub fn due(prev: Option<u32>, minute: u32, at: u32) -> bool {
+pub fn due(prev: Option<i32>, minute: u32, at: u32) -> bool {
     match prev {
-        Some(p) if p < minute && minute - p <= 2 => p < at && at <= minute,
+        Some(p) if p < minute as i32 && minute as i32 - p <= 2 => p < at as i32 && at <= minute,
         _ => at == minute,
+    }
+}
+
+/// The last minute the tick looked at, as (day of the month, minute since midnight).
+#[derive(Debug, Default)]
+pub struct Ticks {
+    last: Option<(u32, u32)>,
+}
+
+impl Ticks {
+    pub const fn new() -> Self {
+        Ticks { last: None }
+    }
+
+    /// A tick at `minute` of `day`: `None` when that minute was already looked at, else the previous
+    /// minute for `due`. Across midnight it is negative (23:59 is -1), so a tick that lands at 00:01 still
+    /// catches a step at 00:00.
+    pub fn next(&mut self, day: u32, minute: u32) -> Option<Option<i32>> {
+        let prev = match self.last.replace((day, minute)) {
+            Some((d, m)) if d == day && m == minute => return None,
+            Some((d, m)) if d == day && m < minute => Some(m as i32),
+            Some((d, m)) if d != day => Some(m as i32 - 1440),
+            _ => None,
+        };
+        Some(prev)
     }
 }
 
@@ -109,6 +135,8 @@ pub fn clock(minute: u32) -> String {
 pub struct Holds {
     sent: BTreeMap<String, u32>,
     held: BTreeSet<String>,
+    /// The level every screen last reached, so a glide that has nowhere new to go reads nothing.
+    reached: Option<u32>,
 }
 
 impl Holds {
@@ -120,6 +148,17 @@ impl Holds {
     /// A step begins: every screen follows again.
     pub fn follow(&mut self) {
         self.held.clear();
+        self.reached = None;
+    }
+
+    /// Every screen is at `target`: a glide to the same level has nothing to do.
+    pub fn reached(&mut self, target: u32) {
+        self.reached = Some(target);
+    }
+
+    /// Whether a glide to `target` has anything to do.
+    pub fn moving(&self, target: u32) -> bool {
+        self.reached != Some(target)
     }
 
     /// The schedule set this screen to `level`.
@@ -130,7 +169,9 @@ impl Holds {
     /// Between two steps: given each screen's level now, the ones to write `target` to. A screen
     /// more than 2 away from what was last sent was changed on the monitor, and is held until the
     /// next step. A screen is written only when its level moves by at least 1.
-    pub fn glide(&mut self, target: u32, levels: &[(String, u32)]) -> Vec<String> {
+    /// `round` is the level a screen reads back after `target` was sent to it, which a narrow
+    /// brightness range makes differ.
+    pub fn glide(&mut self, target: u32, levels: &[(String, u32)], round: impl Fn(&str, u32) -> u32) -> Vec<String> {
         for (id, level) in levels {
             if self.sent.get(id).is_some_and(|sent| level.abs_diff(*sent) > HAND_CHANGE) {
                 self.held.insert(id.clone());
@@ -138,7 +179,7 @@ impl Holds {
         }
         let moves = |(id, level): &&(String, u32)| {
             let last = self.sent.get(id).copied().unwrap_or(*level);
-            !self.held.contains(id) && last != target
+            !self.held.contains(id) && last != round(id, target)
         };
         levels.iter().filter(moves).map(|(id, _)| id.clone()).collect()
     }
@@ -154,6 +195,10 @@ mod tests {
 
     fn day(smooth: bool) -> Schedule {
         Schedule { on: true, smooth, steps: steps(&[(8 * 60, 80), (22 * 60, 20)]) }
+    }
+
+    fn same(_: &str, level: u32) -> u32 {
+        level
     }
 
     fn levels(list: &[(&str, u32)]) -> Vec<(String, u32)> {
@@ -242,33 +287,69 @@ mod tests {
     }
 
     #[test]
+    fn a_tick_remembers_its_minute_and_carries_it_across_midnight() {
+        let mut ticks = Ticks::new();
+        assert_eq!(ticks.next(5, 600), Some(None));
+        assert_eq!(ticks.next(5, 600), None);
+        assert_eq!(ticks.next(5, 601), Some(Some(600)));
+        assert_eq!(ticks.next(5, 1439), Some(Some(601)));
+        // The first tick of the next day lands at 00:01: 23:59 is -1, so a step at 00:00 is caught.
+        let prev = ticks.next(6, 1).unwrap();
+        assert_eq!(prev, Some(1439 - 1440));
+        let s = Schedule { on: true, smooth: false, steps: steps(&[(0, 10), (720, 90)]) };
+        assert_eq!(s.run(prev, 1), Run::Follow(s.target(1).unwrap()));
+        // A tick the minute after it was handled sees nothing new.
+        assert_eq!(s.run(Some(1), 2), Run::Idle);
+    }
+
+    #[test]
+    fn a_glide_that_has_reached_its_level_has_nothing_to_do_until_it_moves() {
+        let mut holds = Holds::default();
+        assert!(holds.moving(50));
+        holds.reached(50);
+        assert!(!holds.moving(50) && holds.moving(51));
+        holds.follow();
+        assert!(holds.moving(50));
+    }
+
+    #[test]
+    fn a_narrow_range_does_not_look_like_a_hand_change() {
+        // A 0-10 range: 55 is sent as 6 and reads back as 60.
+        let round = |_: &str, l: u32| (l * 10 + 50) / 100 * 10;
+        let mut holds = Holds::default();
+        holds.sent("a", round("a", 55));
+        assert!(holds.glide(55, &levels(&[("a", 60)]), round).is_empty());
+        assert_eq!(holds.glide(75, &levels(&[("a", 60)]), round), ["a"]);
+    }
+
+    #[test]
     fn a_screen_changed_on_the_monitor_is_held_until_the_next_step() {
         let mut holds = Holds::default();
         holds.sent("a", 50);
         holds.sent("b", 50);
         // The schedule's own level, or a change of 2, is not a hand's.
-        assert_eq!(holds.glide(52, &levels(&[("a", 50), ("b", 52)])), ["a", "b"]);
+        assert_eq!(holds.glide(52, &levels(&[("a", 50), ("b", 52)]), same), ["a", "b"]);
         holds.sent("a", 52);
         holds.sent("b", 52);
         // b was turned to 80 on the monitor: held, and left alone from now on.
-        assert_eq!(holds.glide(53, &levels(&[("a", 52), ("b", 80)])), ["a"]);
+        assert_eq!(holds.glide(53, &levels(&[("a", 52), ("b", 80)]), same), ["a"]);
         holds.sent("a", 53);
-        assert_eq!(holds.glide(54, &levels(&[("a", 53), ("b", 80)])), ["a"]);
+        assert_eq!(holds.glide(54, &levels(&[("a", 53), ("b", 80)]), same), ["a"]);
         // The next step: every screen follows, and the hold clears.
         holds.follow();
         holds.sent("a", 20);
         holds.sent("b", 20);
-        assert_eq!(holds.glide(21, &levels(&[("a", 20), ("b", 20)])), ["a", "b"]);
+        assert_eq!(holds.glide(21, &levels(&[("a", 20), ("b", 20)]), same), ["a", "b"]);
     }
 
     #[test]
     fn a_screen_is_written_only_when_its_level_moves() {
         let mut holds = Holds::default();
         holds.sent("a", 40);
-        assert!(holds.glide(40, &levels(&[("a", 40)])).is_empty());
+        assert!(holds.glide(40, &levels(&[("a", 40)]), same).is_empty());
         // Never sent to: judged by its own level.
-        assert!(holds.glide(40, &levels(&[("b", 40)])).is_empty());
-        assert_eq!(holds.glide(41, &levels(&[("b", 40)])), ["b"]);
+        assert!(holds.glide(40, &levels(&[("b", 40)]), same).is_empty());
+        assert_eq!(holds.glide(41, &levels(&[("b", 40)]), same), ["b"]);
     }
 
     #[test]
@@ -276,9 +357,9 @@ mod tests {
         let mut holds = Holds::default();
         holds.sent("a", 30);
         holds.hold("a");
-        assert!(holds.glide(31, &levels(&[("a", 30)])).is_empty());
+        assert!(holds.glide(31, &levels(&[("a", 30)]), same).is_empty());
         holds.follow();
-        assert_eq!(holds.glide(31, &levels(&[("a", 30)])), ["a"]);
+        assert_eq!(holds.glide(31, &levels(&[("a", 30)]), same), ["a"]);
     }
 
     #[test]

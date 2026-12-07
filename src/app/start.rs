@@ -208,6 +208,9 @@ unsafe fn start_services(hwnd: HWND) {
             sync::start(a);
             api_server::start(a.hwnd.0 as isize, a.token.clone(), snapshot(a), &a.cfg.api);
             schedule::start(a);
+            // The tray menu's Night light item shows what the worker last read.
+            let (reply, _) = std::sync::mpsc::channel();
+            let _ = ddc::ask(a, ddc::Work::NightState, reply);
         });
         SetTimer(Some(hwnd), TIMER_REARM, 60_000, None);
         if with_app(|a| a.packaged) == Some(false) {

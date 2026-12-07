@@ -16,6 +16,7 @@ use seam::display::{
 };
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Receiver;
 
 /// What the worker is asked.
@@ -55,6 +56,8 @@ pub(super) enum Work {
         glide: bool,
         level: u32,
         minute: u32,
+        /// The second try of a step that didn't reach every screen.
+        retry: bool,
     },
     NightState,
     NightSet {
@@ -249,8 +252,9 @@ fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, holds: &mut Hol
             }
             done(stepped.and_then(state))
         }
-        Work::Schedule { glide, level, minute } => {
-            done(scheduled(engine, holds, (&ctx.ids, &screens), glide, level, minute).map(|()| json!({ "ok": true })))
+        Work::Schedule { glide, level, minute, retry } => {
+            let run = (glide, level, minute, retry);
+            done(scheduled(engine, holds, (&ctx.ids, &screens), run).map(|()| json!({ "ok": true })))
         }
         Work::NightState => done(night::state()),
         Work::NightSet { on, strength } => done(night::set(on, strength)),
@@ -314,38 +318,72 @@ fn hold_by_hand(holds: &mut Holds, views: &[BrightnessView], only: Option<&str>)
     }
 }
 
+/// A step that didn't reach every screen (one asleep or busy) is asked again at the next tick, once.
+pub(super) static SCHEDULE_RETRY: AtomicBool = AtomicBool::new(false);
+
 /// Do what the schedule decided at `minute`. A step sets every screen and clears the holds. Between two
 /// steps the screens are read, one a hand changed on the monitor is held, and the rest that have moved are
-/// set. A screen without brightness isn't asked.
+/// set; a glide to the level every screen already has reads nothing. A screen without brightness isn't
+/// asked. `retry` is the second try of a step, which isn't tried a third time.
 fn scheduled(
     engine: &mut Engine,
     holds: &mut Holds,
     (ids, screens): (&[String], &Screens),
-    glide: bool,
-    level: u32,
-    minute: u32,
+    (glide, level, minute, retry): (bool, u32, u32, bool),
 ) -> Result<(), String> {
+    // What a screen reads back after `level` was sent to it, which a narrow brightness range changes.
+    let round = |id: &str, pct: u32| {
+        let range = screens.get(id).map(|p| p.range).unwrap_or_default();
+        range.to_slider(range.to_hw(pct))
+    };
+    let how = if glide { "glide" } else { "step" };
+    let mut failed = false;
     let set = if glide {
+        if !holds.moving(level) {
+            return Ok(());
+        }
         let read = engine.read(ids, screens);
         let levels: Vec<(String, u32)> = read.iter().filter_map(|v| Some((v.id.clone(), v.level?))).collect();
         let mut set = Vec::new();
-        for id in holds.glide(level, &levels) {
+        for id in holds.glide(level, &levels, round) {
             match engine.set(ids, screens, Some(&id), level) {
                 Ok(_) => set.push(id),
-                Err(why) => log::info!("schedule: {id}: {why}"),
+                Err(why) => {
+                    failed = true;
+                    log::info!("schedule: {} {how} to {level}%: {id}: {why}", clock(minute));
+                }
             }
         }
         set
     } else {
         holds.follow();
-        let views = engine.set(ids, screens, None, level)?;
-        views.into_iter().filter(|v| v.level == Some(level)).map(|v| v.id).collect()
+        match engine.set(ids, screens, None, level) {
+            Ok(views) => {
+                let with_level = views.iter().filter(|v| v.level.is_some());
+                failed = with_level.clone().any(|v| v.level != Some(level));
+                let set: Vec<String> = views.iter().filter(|v| v.level == Some(level)).map(|v| v.id.clone()).collect();
+                if failed {
+                    log::info!("schedule: {} {how} to {level}%: not every screen took it", clock(minute));
+                }
+                set
+            }
+            Err(why) => {
+                SCHEDULE_RETRY.store(!retry, Ordering::Relaxed);
+                log::info!("schedule: {} {how} to {level}%: {why}", clock(minute));
+                return Err(why);
+            }
+        }
     };
     for id in &set {
-        holds.sent(id, level);
+        holds.sent(id, round(id, level));
+    }
+    if !failed {
+        holds.reached(level);
+    }
+    if !glide {
+        SCHEDULE_RETRY.store(failed && !retry, Ordering::Relaxed);
     }
     if !set.is_empty() {
-        let how = if glide { "glide" } else { "step" };
         log::info!("schedule: {} {how}, {level}% on {}", clock(minute), set.join(", "));
     }
     Ok(())
@@ -716,7 +754,7 @@ mod tests {
     fn a_change_made_in_seam_holds_the_screens_it_set_and_no_others() {
         let view = |id: &str, level| BrightnessView { id: id.into(), level, how: seam::display::How::Ddc };
         let views = [view("a", Some(30)), view("b", Some(30)), view("c", None)];
-        let still = |holds: &mut Holds| holds.glide(50, &[("a".to_string(), 30), ("b".to_string(), 30)]);
+        let still = |holds: &mut Holds| holds.glide(50, &[("a".to_string(), 30), ("b".to_string(), 30)], |_, l| l);
         let mut every = Holds::default();
         hold_by_hand(&mut every, &views, None);
         assert!(still(&mut every).is_empty());
@@ -735,8 +773,8 @@ mod tests {
             Work::NightSet { on: Some(true), strength: None },
             Work::NightSet { on: Some(false), strength: None },
             Work::NightToggle { announce: false },
-            Work::Schedule { glide: true, level: 5, minute: 1 },
-            Work::Schedule { glide: true, level: 6, minute: 2 },
+            Work::Schedule { glide: true, level: 5, minute: 1, retry: false },
+            Work::Schedule { glide: true, level: 6, minute: 2, retry: false },
         ];
         assert_eq!(superseded(&jobs.iter().collect::<Vec<_>>()), [false; 5]);
     }

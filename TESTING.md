@@ -285,6 +285,25 @@ Needs an external screen that answers over DDC/CI, and ideally a laptop and a sc
 - [ ] **Controls without a name.** On **Other controls**, only controls with a name show. A screen that lists others has a last row **Show controls without a name**, off by default: switch it on and "Code 0x.." rows show, switch it off and they go. A code added with **Add code** shows either way. A setting with a list of values shows "Setting 1", "Setting 2" for values with no name, never hex.
 - [ ] **Old settings.** A `config.json` with no `screens` and no `brightness_step` loads as it was, and the step is 10.
 
+## Input switching
+
+Needs an external screen that lists two inputs over DDC/CI (for example DisplayPort and HDMI) with a source on each, ideally a second PC or a console on the other input. The switch moves the screen's input, so you can lose the picture: know how to switch back from the screen's own menu.
+
+- [ ] **Set a pair.** On **Monitor controls**, pick the screen. Under **Input** a row **Switch input with a shortcut** reads "Go between two inputs with one key". Switch it on: **First input** is the input shown now, **Second input** is the next one listed, and the row reads "DisplayPort 1 and HDMI 2, no shortcut yet". **Second input** doesn't list the first. Pick the first input again as the second's value: it moves on to another. A screen that lists one input has no such row.
+- [ ] **Set a shortcut.** Press **Record** on the **Shortcut** row ("Switch screen 1's input from anywhere in Windows") and press keys: the row reads "..., Ctrl + Alt + I". **Use suggested keys** on Shortcuts never fills it.
+- [ ] **Switch both ways.** Press the shortcut: the screen goes to the second input. Press it again (from the other PC, or on the screen's own menu go back): it goes to the first. From the first it goes to the second, and from any other input to the first. The log says `input: screen ... showed ... going to ...`.
+- [ ] **A failed read goes to the first.** With the screen on a third input, or when it doesn't answer a read, the switch goes to the first input of the pair.
+- [ ] **A failed write.** Switch off DDC/CI in the screen's menu (or **Block DDC/CI on this screen**) and press the shortcut: nothing changes and the log says why. `input.switch` answers the reason.
+- [ ] **Shortcuts page.** In the Displays group a row **Switch screen 1's input** has the same keys. Change them there: Monitor controls shows the new keys. Clear them there: Monitor controls reads "Not set". A screen without a pair has no row. Searching "input" finds the row.
+- [ ] **A clash.** Give the row keys another Seam shortcut already uses: the row says "Also used by ..." as any other. Give a second screen's pair the same keys: Windows keeps only the first, and the other row says another app already uses them.
+- [ ] **Only while connected.** Unplug or turn off the screen: its shortcut does nothing and registers again when it is back. Workspace shortcuts and the input shortcut both still work after a desk change.
+- [ ] **Turn it off.** Switch the row off: the pair and the shortcut are gone, in the panel, the Shortcuts page and `config.json`.
+- [ ] **Tray menu.** With a pair on a connected screen the tray menu has a submenu **Switch input** with "Screen 1, PG32UCDM". Clicking it switches as the shortcut does. With no pair on any connected screen there is no submenu.
+- [ ] **The API.** From another app (with "Let other apps control Seam" on) `input.switch` with `{"screen":1}` and with the screen's id answers `{ok, input, name}`. An unknown screen answers "That screen isn't connected", a screen with no pair "That screen has no pair of inputs". With "Let assistants use Seam (MCP)" on, `input.switch` is refused for an assistant.
+- [ ] **Stream Deck.** Add **Switch input** to a key, pick a screen in the inspector and press it: the screen switches. A key with no screen chosen shows an alert. Plugin 0.8.6.
+- [ ] **Syncing.** The pair and the shortcut are in `config.screens`, which syncs with a settings folder: on a second PC with the same screen the pair and shortcut are there too. An older `config.json` with no pair loads as it was.
+- [ ] **Note what Windows does.** When the screen shows the other input (its other PC), write down: does the screen drop out of Windows, does Seam see a new desk (workspaces for it go, `desk.changed`), does the log show the screen's identity with the switch, and does the shortcut bring the screen back (it is then in the list and the desk is the old one again). Seam doesn't hold or fake the desk.
+
 ## Color profiles
 
 Needs a calibrated `.icc` or `.icm` profile (DisplayCAL, a colorimeter's software or the screen maker's driver), and for the HDR check a screen with HDR. These checks change what Windows uses to show color, so note each screen's default first and put it back after.

@@ -338,7 +338,7 @@ fn scheduled(
     };
     let how = if glide { "glide" } else { "step" };
     let mut failed = false;
-    let set = if glide {
+    let (set, levels) = if glide {
         if !holds.moving(level) {
             return Ok(());
         }
@@ -354,7 +354,7 @@ fn scheduled(
                 }
             }
         }
-        set
+        (set, levels)
     } else {
         holds.follow();
         match engine.set(ids, screens, None, level) {
@@ -365,7 +365,8 @@ fn scheduled(
                 if failed {
                     log::info!("schedule: {} {how} to {level}%: not every screen took it", clock(minute));
                 }
-                set
+                let levels = views.iter().filter_map(|v| Some((v.id.clone(), v.level?))).collect();
+                (set, levels)
             }
             Err(why) => {
                 SCHEDULE_RETRY.store(!retry, Ordering::Relaxed);
@@ -377,7 +378,7 @@ fn scheduled(
     for id in &set {
         holds.sent(id, round(id, level));
     }
-    if !failed && !set.is_empty() {
+    if holds.plateau(ids, &levels, failed) {
         holds.reached(level);
     }
     if !glide {

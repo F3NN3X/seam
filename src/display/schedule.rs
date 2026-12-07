@@ -43,9 +43,14 @@ pub struct Schedule {
 }
 
 fn lenient_steps<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Step>, D::Error> {
-    let raw = Vec::<serde_json::Value>::deserialize(d)?;
+    // Null is no steps; anything else that isn't a list is too.
+    let raw = match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Array(list) => list,
+        _ => Vec::new(),
+    };
     let steps = raw.into_iter().filter_map(|v| serde_json::from_value::<Step>(v).ok());
-    Ok(steps.filter(|s| s.minute < DAY && s.level <= 100).collect())
+    // The level is clamped, as `checked` does; a minute out of the day is dropped.
+    Ok(steps.filter(|s| s.minute < DAY).map(|s| Step { level: s.level.min(100), ..s }).collect())
 }
 
 impl Schedule {
@@ -161,6 +166,14 @@ impl Holds {
     /// Every screen is at `target`: a glide to the same level has nothing to do.
     pub fn reached(&mut self, target: u32) {
         self.reached = Some(target);
+    }
+
+    /// Whether every screen is where the schedule wants it, judged from what was read: nothing failed and
+    /// every screen that isn't held returned a level (one already at the target counts as taken, a held
+    /// one as left alone on purpose). A screen that was asleep, or plugged in late, keeps it false.
+    pub fn plateau(&self, ids: &[String], levels: &[(String, u32)], failed: bool) -> bool {
+        let read = |id: &String| levels.iter().any(|(l, _)| l == id);
+        !failed && !ids.is_empty() && ids.iter().all(|id| self.held.contains(id) || read(id))
     }
 
     /// Whether a glide to `target` has anything to do.
@@ -374,7 +387,30 @@ mod tests {
         let json = r#"{"on":true,"steps":[{"minute":450},{"level":70},{"minute":-5,"level":10},{"minute":1500,"level":10},{"minute":600,"level":101},{"minute":480,"level":60},"x"]}"#;
         let s: Schedule = serde_json::from_str(json).unwrap();
         assert!(s.on);
-        assert_eq!(s.steps, steps(&[(480, 60)]));
+        assert_eq!(s.steps, steps(&[(600, 100), (480, 60)]));
+        let none: Schedule = serde_json::from_str(r#"{"on":true,"steps":null}"#).unwrap();
+        assert!(none.on && none.steps.is_empty());
+    }
+
+    #[test]
+    fn a_flat_stretch_is_reached_when_every_screen_not_held_was_read() {
+        let ids: Vec<String> = ["a", "b"].map(String::from).into();
+        let mut holds = Holds::default();
+        // Both read, one already at the target: reached.
+        assert!(holds.plateau(&ids, &levels(&[("a", 50), ("b", 40)]), false));
+        // One asleep (no level): not yet, so it is set when it wakes.
+        assert!(!holds.plateau(&ids, &levels(&[("a", 50)]), false));
+        // Nothing read at all, or a failed write: not reached.
+        assert!(!holds.plateau(&ids, &[], false));
+        assert!(!holds.plateau(&ids, &levels(&[("a", 50), ("b", 40)]), true));
+        // A held screen is left alone on purpose, even with no level.
+        holds.hold("b");
+        assert!(holds.plateau(&ids, &levels(&[("a", 50)]), false));
+        // The retry of a failed step: the second try reads both and reaches.
+        holds.follow();
+        assert!(!holds.plateau(&ids, &levels(&[("a", 50)]), true));
+        assert!(holds.plateau(&ids, &levels(&[("a", 50), ("b", 50)]), false));
+        assert!(!holds.plateau(&[], &[], false));
     }
 
     #[test]

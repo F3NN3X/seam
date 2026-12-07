@@ -285,6 +285,23 @@ Needs an external screen that answers over DDC/CI, and ideally a laptop and a sc
 - [ ] **Controls without a name.** On **Other controls**, only controls with a name show. A screen that lists others has a last row **Show controls without a name**, off by default: switch it on and "Code 0x.." rows show, switch it off and they go. A code added with **Add code** shows either way. A setting with a list of values shows "Setting 1", "Setting 2" for values with no name, never hex.
 - [ ] **Old settings.** A `config.json` with no `screens` and no `brightness_step` loads as it was, and the step is 10.
 
+## Color profiles
+
+Needs a calibrated `.icc` or `.icm` profile (DisplayCAL, a colorimeter's software or the screen maker's driver), and for the HDR check a screen with HDR. These checks change what Windows uses to show color, so note each screen's default first and put it back after.
+
+- [ ] **The list.** Open **Color profiles** and pick a screen. Its profiles are listed, the default first with "Default" at its right and the rest with **Make default**. Under each name: the file name and "for you" or "for everyone". Compare with Windows' Color Management (`colorcpl`) for the same screen.
+- [ ] **Add a calibrated profile.** Press **Add profile** and pick the file. It shows in the list and becomes the default when the screen had none. A profile that is in the folder already is added without a second copy. If Windows says it needs administrator rights, write down which account and the exact words.
+- [ ] **Make default.** On another profile press **Make default**: the colors on that screen change at once, without signing out, and a notice says "Made «name» the default for screen 1" with **Undo**. Press **Undo**: the old default and its colors are back.
+- [ ] **On Screens.** The **Color** card has a **Color profile** row: a Select of the same profiles, the default picked. Pick another and see the same notice. A screen with no profile shows "Windows default" instead of the Select.
+- [ ] **Remove from this screen.** In a profile's **…** menu press **Remove from this screen**: it leaves the list and the file stays in Windows. The item isn't there for a profile "for everyone".
+- [ ] **Remove from Windows.** In **…** press **Remove from Windows**. The dialog asks "Remove «name» from Windows?"; **Keep profile** closes it and changes nothing. **Remove profile** deletes the file. With the same profile on two screens it says "Another screen uses this profile". Removing one Windows ships (sRGB) is refused.
+- [ ] **Show in folder.** **Show in folder** opens the color folder with the file selected.
+- [ ] **Use my settings.** Switch **Use my settings for this screen** off: the profiles Windows picks for every account are the ones in use, and the default marked is the system one. Switch it on again. Making a profile the default turns it on.
+- [ ] **HDR profile.** On an HDR screen **HDR color profile** shows, with "Used while HDR is on". Pick a profile and switch HDR on: the colors follow it. On a screen without HDR the row isn't there.
+- [ ] **A bad file.** **Add profile** with a picture, a text file and a printer profile: each is refused with a notice that says why, and nothing is installed.
+- [ ] **No profile.** A screen with none shows the Note "Windows uses its own profile for this screen. Add one to change how colors look". A screen that's off shows "Turn it on to change its settings".
+- [ ] **The API.** `color.list` with a screen's `id` answers `{per_user, profiles, hdr_capable}`. `color.default`, `color.remove`, `color.add`, `color.uninstall` and `color.per_user` work from Seam's window and are refused to other apps. A `file` with a folder in it, or a `path` that isn't absolute, answers `-32602`.
+
 ## Inactive screens
 
 Use the 4-screen desk.

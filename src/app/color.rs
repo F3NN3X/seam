@@ -81,28 +81,41 @@ fn add(t: &Target, path: &str) -> Result<serde_json::Value, String> {
 }
 
 /// Take a profile out of Windows, if it is a screen profile that no more than one screen uses and
-/// that isn't set for every account. The screen that has it has it taken off first.
+/// that isn't set for every account. The screen that has it has it taken off first, and gets it back
+/// if the file can't be deleted.
 fn uninstall(targets: &[Target], file: &str) -> Result<(), String> {
     wcs::installed_name(file)?;
     const EVERYONE: &str = "That profile is set for every account, and only Windows can remove it";
+    let same = |f: &String| f.eq_ignore_ascii_case(file);
     let mut users = Vec::new();
     for t in targets {
         let raw = wcs::read(t)?;
-        let everyone = raw.system.iter().chain(raw.system_default.iter()).any(|f| f.eq_ignore_ascii_case(file));
-        if everyone {
+        if raw.system.iter().chain(raw.system_default.iter()).any(same) {
             return Err(EVERYONE.into());
         }
         if raw.uses(file) {
-            users.push(t);
+            users.push((t, raw.user_default.iter().any(same), raw.hdr.iter().any(same)));
         }
     }
-    if users.len() > 1 || wcs::used_elsewhere(targets, file) {
+    if users.len() > 1 {
         return Err("Another screen uses this profile".into());
     }
-    for t in users {
+    if wcs::used_elsewhere(targets, file).map_err(|why| format!("Seam couldn't check the other screens: {why}"))? {
+        return Err("A screen that isn't on uses this profile".into());
+    }
+    for (t, ..) in &users {
         wcs::untie(t, file, Which::Both)?;
     }
-    wcs::uninstall(file)
+    wcs::uninstall(file).inspect_err(|_| {
+        for (t, default, hdr) in &users {
+            let back = wcs::tie(t, file, false)
+                .and_then(|()| if *default { wcs::make_default(t, file, false) } else { Ok(()) })
+                .and_then(|()| if *hdr { wcs::tie(t, file, true) } else { Ok(()) });
+            if let Err(why) = back {
+                log::info!("color: couldn't give {file} back to {}: {why}", t.id);
+            }
+        }
+    })
 }
 
 /// Queue a request for the worker. `None` when it took it and will answer.

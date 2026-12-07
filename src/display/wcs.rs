@@ -12,13 +12,17 @@ use super::modes::gdi_name;
 use crate::log;
 use crate::monitors::{target_info, wstr};
 use std::io::Read;
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, HLOCAL, LUID, LocalFree};
+use windows::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_NOT_FOUND, ERROR_PATH_NOT_FOUND,
+    ERROR_SUCCESS, HANDLE, HLOCAL, LUID, LocalFree,
+};
 use windows::Win32::Graphics::Gdi::{DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICEW, EnumDisplayDevicesW};
-use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+use windows::Win32::Storage::FileSystem::{FILE_NAME_NORMALIZED, GetDriveTypeW, GetFinalPathNameByHandleW};
 use windows::Win32::System::Registry::{
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_MULTI_SZ, RegCloseKey, RegEnumKeyExW,
-    RegGetValueW, RegOpenKeyExW,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, REG_MULTI_SZ, REG_ROUTINE_FLAGS, REG_SZ,
+    RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ, RegCloseKey, RegEnumKeyExW, RegEnumValueW, RegGetValueW, RegOpenKeyExW,
 };
 use windows::Win32::UI::ColorSystem::*;
 use windows::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
@@ -43,6 +47,8 @@ pub struct Target {
     source: u32,
     /// The screen can be in advanced color (HDR), so it has an HDR profile.
     pub hdr_capable: bool,
+    /// The screen is in advanced color now.
+    advanced_on: bool,
 }
 
 impl Target {
@@ -63,27 +69,34 @@ pub fn targets() -> Vec<Target> {
             let (t, s) = (&p.targetInfo, &p.sourceInfo);
             let (id, _) = target_info(t.adapterId, t.id)?;
             let gdi = gdi_name(s.adapterId, s.id)?;
-            let device = (0..).map_while(|i| monitor(&gdi, i)).find(|(path, _)| path.eq_ignore_ascii_case(&id))?.1;
-            let hdr = ccd::hdr_info(t.adapterId, t.id).is_some();
-            Some(Target { id, device, adapter: s.adapterId, source: s.id, hdr_capable: hdr })
+            let device =
+                (0..).map_while(|i| monitor(&gdi, i)).flatten().find(|(path, _)| path.eq_ignore_ascii_case(&id))?.1;
+            let hdr = ccd::hdr_info(t.adapterId, t.id);
+            let (hdr_capable, advanced_on) = (hdr.is_some(), hdr == Some(true));
+            Some(Target { id, device, adapter: s.adapterId, source: s.id, hdr_capable, advanced_on })
         })
         .collect()
 }
 
 /// Monitor `i` of a GDI source: its interface path, which is Seam's id, and its device id, which the
-/// color system takes. The two come from the same call with and without the interface flag.
-fn monitor(gdi: &[u16], i: u32) -> Option<(String, Vec<u16>)> {
+/// color system takes. The two come from the same call with and without the interface flag. `None`
+/// when there is no monitor `i`, and `Some(None)` for one to skip: the two calls didn't see the same
+/// monitor, as when one was plugged in between them.
+fn monitor(gdi: &[u16], i: u32) -> Option<Option<(String, Vec<u16>)>> {
     let ask = |flags| {
         let mut d = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
         unsafe { EnumDisplayDevicesW(PCWSTR(gdi.as_ptr()), i, &mut d, flags) }.as_bool().then_some(d)
     };
     let path = ask(EDD_GET_DEVICE_INTERFACE_NAME)?;
-    let device = ask(0)?;
+    let Some(device) = ask(0) else { return Some(None) };
+    if path.DeviceString != device.DeviceString || path.StateFlags != device.StateFlags {
+        return Some(None);
+    }
     // Not active: still listed, and not the one asked for.
     let path = if path.StateFlags.contains(DISPLAY_DEVICE_ACTIVE) { wstr(&path.DeviceID) } else { String::new() };
     let mut id = wstr(&device.DeviceID).encode_utf16().collect::<Vec<u16>>();
     id.push(0);
-    Some((path, id))
+    Some(Some((path, id)))
 }
 
 /// Windows' color folder.
@@ -110,24 +123,41 @@ fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// Whether a path is on a drive in this PC, a fixed or a removable one: `C:\...`.
+fn on_local_drive(path: &str) -> bool {
+    let b = path.as_bytes();
+    if b.len() < 3 || !b[0].is_ascii_alphabetic() || b[1] != b':' || b[2] != b'\\' {
+        return false;
+    }
+    let kind = unsafe { GetDriveTypeW(&HSTRING::from(&path[..3])) };
+    kind == DRIVE_FIXED || kind == DRIVE_REMOVABLE
+}
+
 /// A profile file picked in the panel: on a local drive, a regular file, read once. A network path
-/// or a device could block the worker for good.
+/// or a device could block the worker for good, so what is opened is checked, not what was typed:
+/// a link to one is followed to where it really is.
 pub fn read_local(path: &Path) -> Result<Vec<u8>, String> {
-    let text = path.to_str().ok_or("Seam can't read that file")?;
-    let drive = text.as_bytes();
-    if drive.len() < 3 || !drive[0].is_ascii_alphabetic() || drive[1] != b':' || drive[2] != b'\\' {
-        return Err("Choose a file on a drive in this PC".into());
+    let elsewhere = || "Choose a file on a drive in this PC".to_string();
+    if !path.to_str().is_some_and(on_local_drive) {
+        return Err(elsewhere());
     }
-    let root = HSTRING::from(&text[..3]);
-    let kind = unsafe { GetDriveTypeW(&root) };
-    if kind != DRIVE_FIXED && kind != DRIVE_REMOVABLE {
-        return Err("Choose a file on a drive in this PC".into());
-    }
-    let size = std::fs::metadata(path).map_err(|_| "Seam couldn't read that file".to_string())?;
-    if !size.is_file() {
+    let mut file = std::fs::File::open(path).map_err(|_| "Seam couldn't read that file".to_string())?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
         return Err("That isn't a color profile file".into());
     }
-    read_capped(path).map_err(|_| "Seam couldn't read that file".to_string())
+    let mut buf = [0u16; 1024];
+    let len =
+        unsafe { GetFinalPathNameByHandleW(HANDLE(file.as_raw_handle()), &mut buf, FILE_NAME_NORMALIZED) } as usize;
+    let real = String::from_utf16_lossy(buf.get(..len).unwrap_or_default());
+    if !on_local_drive(real.strip_prefix(r"\\?\").unwrap_or(&real)) {
+        return Err(elsewhere());
+    }
+    let mut bytes = Vec::new();
+    (&mut file)
+        .take(icc::MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Seam couldn't read that file".to_string())?;
+    Ok(bytes)
 }
 
 /// The refusal for a failed call, which says so when Windows needs administrator rights.
@@ -141,7 +171,7 @@ fn failed(what: &str, e: &windows::core::Error) -> String {
 
 /// A call that found nothing, which isn't a failure: file not found, or element not found.
 fn nothing(e: &windows::core::Error) -> bool {
-    matches!(e.code().0 as u32 & 0xFFFF, 2 | 1168)
+    [ERROR_FILE_NOT_FOUND, ERROR_NOT_FOUND].iter().any(|code| e.code() == code.to_hresult())
 }
 
 /// The error of a failed read, logged.
@@ -204,26 +234,40 @@ fn taken(p: PWSTR) -> Option<String> {
     text.filter(|s| !s.is_empty())
 }
 
+/// The profiles the display API (`ColorProfile*`, by adapter and source) lists for the screen.
+fn display_list(scope: WCS_PROFILE_MANAGEMENT_SCOPE, t: &Target) -> windows::core::Result<Vec<String>> {
+    let (mut list, mut count) = (std::ptr::null_mut::<PWSTR>(), 0u32);
+    unsafe { ColorProfileGetDisplayList(scope, t.adapter, t.source, &mut list, &mut count) }?;
+    if list.is_null() {
+        return Ok(Vec::new());
+    }
+    let names = (0..count as usize).filter_map(|i| unsafe { (*list.add(i)).to_string().ok() }).collect();
+    // The names are inside what Windows allocated, which is the one block freed.
+    unsafe { LocalFree(Some(HLOCAL(list.cast()))) };
+    Ok(names)
+}
+
+/// The default the display API has for the screen, for a color mode.
+fn display_default(
+    scope: WCS_PROFILE_MANAGEMENT_SCOPE,
+    t: &Target,
+    mode: COLORPROFILESUBTYPE,
+) -> windows::core::Result<Option<String>> {
+    unsafe { ColorProfileGetDisplayDefault(scope, t.adapter, t.source, CPT_ICC, mode) }.map(taken)
+}
+
 /// The advanced color (HDR) profiles of the screen, and its default. A screen with none may answer
 /// with an error, so a failure here is logged and counts as none.
 fn advanced(t: &Target) -> (Vec<String>, Option<String>) {
-    let (mut list, mut count) = (std::ptr::null_mut::<PWSTR>(), 0u32);
-    let mut names = Vec::new();
-    match unsafe { ColorProfileGetDisplayList(USER, t.adapter, t.source, &mut list, &mut count) } {
-        Ok(()) if !list.is_null() => {
-            names = (0..count as usize).filter_map(|i| unsafe { (*list.add(i)).to_string().ok() }).collect();
-            // The names are inside what Windows allocated, which is the one block freed.
-            unsafe { LocalFree(Some(HLOCAL(list.cast()))) };
-        }
-        Ok(()) => {}
-        Err(e) => log::info!("color: no HDR profile list for {}: {}", t.id, e.message()),
-    }
-    let default =
-        unsafe { ColorProfileGetDisplayDefault(USER, t.adapter, t.source, CPT_ICC, CPST_EXTENDED_DISPLAY_COLOR_MODE) };
-    if let Err(e) = &default {
+    let names = display_list(USER, t).unwrap_or_else(|e| {
+        log::info!("color: no HDR profile list for {}: {}", t.id, e.message());
+        Vec::new()
+    });
+    let default = display_default(USER, t, CPST_EXTENDED_DISPLAY_COLOR_MODE).unwrap_or_else(|e| {
         log::info!("color: no HDR default for {}: {}", t.id, e.message());
-    }
-    (names, default.ok().and_then(taken))
+        None
+    });
+    (names, default)
 }
 
 /// Whether the screen uses the account's own profiles.
@@ -235,15 +279,59 @@ pub fn per_user(t: &Target) -> Result<bool, String> {
     Ok(on.as_bool())
 }
 
+/// The union of what several ways of asking say, the first first and no name twice. It fails only
+/// when every way does: Windows says different things through different calls for the same screen.
+fn union(sources: Vec<Result<Vec<String>, String>>) -> Result<Vec<String>, String> {
+    if sources.iter().all(Result::is_err) {
+        return sources.into_iter().next().unwrap_or(Ok(Vec::new()));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for name in sources.into_iter().flatten().flatten() {
+        if !out.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+            out.push(name);
+        }
+    }
+    Ok(out)
+}
+
+/// The profiles the screen has in a scope for the standard color mode. The registry holds the
+/// account's list, which on some screens neither the color system nor the display API lists. The
+/// display API's list follows the color mode, so it is left out while the screen is in advanced color.
+fn sdr_list(scope: WCS_PROFILE_MANAGEMENT_SCOPE, t: &Target) -> Result<Vec<String>, String> {
+    let (root, base) =
+        if scope == USER { (HKEY_CURRENT_USER, ASSOCIATIONS) } else { (HKEY_LOCAL_MACHINE, SYSTEM_ASSOCIATIONS) };
+    let shown = match display_list(scope, t) {
+        _ if t.advanced_on => Ok(Vec::new()),
+        Err(e) if nothing(&e) => Ok(Vec::new()),
+        other => other.map_err(|e| unread("list of profiles", &e)),
+    };
+    // While the screen doesn't use the account's profiles, the calls answer the system list for it.
+    if scope == USER && !per_user(t)? {
+        return registry_list(root, base, t);
+    }
+    union(vec![registry_list(root, base, t), shown, enumerate(scope, t)])
+}
+
+/// The screen's default in a scope for the standard color mode: the display API's, else the color system's.
+fn sdr_default(scope: WCS_PROFILE_MANAGEMENT_SCOPE, t: &Target) -> Result<Option<String>, String> {
+    match display_default(scope, t, CPST_STANDARD_DISPLAY_COLOR_MODE) {
+        Ok(Some(name)) => return Ok(Some(name)),
+        Ok(None) => {}
+        Err(e) if nothing(&e) => {}
+        Err(e) => log::info!("color: the display API has no default for {}: {}", t.id, e.message()),
+    }
+    default_of(scope, t)
+}
+
 /// What Windows has for the screen.
 pub fn read(t: &Target) -> Result<Raw, String> {
     let (hdr, hdr_default) = if t.hdr_capable { advanced(t) } else { (Vec::new(), None) };
     Ok(Raw {
         per_user: per_user(t)?,
-        user: enumerate(USER, t)?,
-        system: enumerate(SYSTEM, t)?,
-        user_default: default_of(USER, t)?,
-        system_default: default_of(SYSTEM, t)?,
+        user: sdr_list(USER, t)?,
+        system: sdr_list(SYSTEM, t)?,
+        user_default: sdr_default(USER, t)?,
+        system_default: sdr_default(SYSTEM, t)?,
         hdr,
         hdr_default,
     })
@@ -267,6 +355,21 @@ pub fn installed_name(file: &str) -> Result<String, String> {
     icc::name_of(&bytes, file).map_err(String::from)
 }
 
+/// Tie an installed profile to the screen for the account, through the display API, which is what
+/// Windows' Settings uses, and else the color system. `hdr` ties it for advanced color.
+pub fn tie(t: &Target, file: &str, hdr: bool) -> Result<(), String> {
+    let name = HSTRING::from(file);
+    let shown = unsafe { ColorProfileAddDisplayAssociation(USER, &name, t.adapter, t.source, false, hdr) };
+    let Err(e) = shown else { return Ok(()) };
+    if hdr {
+        return Err(failed("set a color profile", &e));
+    }
+    log::info!("color: the display API wouldn't tie {file} to {}: {}", t.id, e.message());
+    unsafe { WcsAssociateColorProfileWithDevice(USER, &name, PCWSTR(t.device.as_ptr())) }
+        .ok()
+        .map_err(|e| failed("set a color profile", &e))
+}
+
 /// Make an installed profile the screen's default. `hdr` sets the HDR profile.
 pub fn make_default(t: &Target, file: &str, hdr: bool) -> Result<(), String> {
     installed(file)?;
@@ -275,33 +378,33 @@ pub fn make_default(t: &Target, file: &str, hdr: bool) -> Result<(), String> {
         if !t.hdr_capable {
             return Err("That screen has no HDR color profile".into());
         }
-        return unsafe { ColorProfileAddDisplayAssociation(USER, &name, t.adapter, t.source, false, true) }
-            .and_then(|()| unsafe {
-                ColorProfileSetDisplayDefaultAssociation(
-                    USER,
-                    &name,
-                    CPT_ICC,
-                    CPST_EXTENDED_DISPLAY_COLOR_MODE,
-                    t.adapter,
-                    t.source,
-                )
-            })
-            .map_err(|e| failed("set a color profile", &e));
+        return tie(t, file, true).and_then(|()| {
+            let mode = CPST_EXTENDED_DISPLAY_COLOR_MODE;
+            unsafe { ColorProfileSetDisplayDefaultAssociation(USER, &name, CPT_ICC, mode, t.adapter, t.source) }
+                .map_err(|e| failed("set a color profile", &e))
+        });
     }
     // A default of the account's own only counts while the screen uses the account's profiles.
     let was = per_user(t)?;
     if !was {
         set_per_user(t, true)?;
     }
-    let device = PCWSTR(t.device.as_ptr());
-    let tie = unsafe { WcsAssociateColorProfileWithDevice(USER, &name, device) }.ok();
-    let set = tie.and_then(|()| unsafe { WcsSetDefaultColorProfile(USER, device, CPT_ICC, CPST_NONE, 0, &name) }.ok());
-    set.map_err(|e| {
+    let set = tie(t, file, false).and_then(|()| {
+        let mode = CPST_STANDARD_DISPLAY_COLOR_MODE;
+        let shown =
+            unsafe { ColorProfileSetDisplayDefaultAssociation(USER, &name, CPT_ICC, mode, t.adapter, t.source) };
+        let Err(e) = shown else { return Ok(()) };
+        log::info!("color: the display API wouldn't set {file} as the default of {}: {}", t.id, e.message());
+        let device = PCWSTR(t.device.as_ptr());
+        unsafe { WcsSetDefaultColorProfile(USER, device, CPT_ICC, CPST_NONE, 0, &name) }
+            .ok()
+            .map_err(|e| failed("set a color profile", &e))
+    });
+    set.inspect_err(|_| {
         // The switch goes back to what it was.
         if !was && let Err(back) = set_per_user(t, false) {
             log::info!("color: couldn't put the per-user switch back: {back}");
         }
-        failed("set a color profile", &e)
     })
 }
 
@@ -319,21 +422,26 @@ pub enum Which {
 /// Take a profile off the screen, as far as the account's own association goes. A profile that
 /// isn't the account's own is set for every account, and only Windows can take it off.
 pub fn untie(t: &Target, file: &str, which: Which) -> Result<(), String> {
-    let own = if which == Which::Hdr { Vec::new() } else { enumerate(USER, t)? };
+    let own = if which == Which::Hdr { Vec::new() } else { sdr_list(USER, t)? };
     let hdr = if which != Which::Sdr && t.hdr_capable { advanced(t).0 } else { Vec::new() };
     let listed = |list: &[String]| list.iter().any(|f| f.eq_ignore_ascii_case(file));
     if !listed(&own) && !listed(&hdr) {
         return Err("That profile is set for every account, and only Windows can take it off".into());
     }
     let name = HSTRING::from(file);
+    let what = "take a color profile off a screen";
     if listed(&own) {
-        unsafe { WcsDisassociateColorProfileFromDevice(USER, &name, PCWSTR(t.device.as_ptr())) }
-            .ok()
-            .map_err(|e| failed("take a color profile off a screen", &e))?;
+        let shown = unsafe { ColorProfileRemoveDisplayAssociation(USER, &name, t.adapter, t.source, false) };
+        if let Err(e) = shown {
+            log::info!("color: the display API wouldn't take {file} off {}: {}", t.id, e.message());
+            unsafe { WcsDisassociateColorProfileFromDevice(USER, &name, PCWSTR(t.device.as_ptr())) }
+                .ok()
+                .map_err(|e| failed(what, &e))?;
+        }
     }
     if listed(&hdr) {
         unsafe { ColorProfileRemoveDisplayAssociation(USER, &name, t.adapter, t.source, true) }
-            .map_err(|e| failed("take a color profile off a screen", &e))?;
+            .map_err(|e| failed(what, &e))?;
     }
     Ok(())
 }
@@ -352,22 +460,25 @@ pub fn add(t: &Target, bytes: &[u8], path: &Path) -> Result<String, String> {
             );
         }
         Ok(_) => {}
-        Err(_) => {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let from = HSTRING::from(path.as_os_str());
             unsafe { InstallColorProfileW(PCWSTR::null(), &from) }
                 .ok()
                 .map_err(|e| failed("add a color profile", &e))?;
-            if read_capped(&there).ok().as_deref() != Some(bytes) {
+            // A copy that can't be read at once may only be held by a scanner: look again before judging.
+            let copied = read_capped(&there).or_else(|_| {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                read_capped(&there)
+            });
+            if copied.ok().as_deref() != Some(bytes) {
+                // The file wasn't there before, so the copy is Seam's own.
                 let _ = unsafe { UninstallColorProfileW(PCWSTR::null(), &HSTRING::from(file), true) };
                 return Err("That file changed while it was added. Add it again".into());
             }
         }
+        Err(_) => return Err("Windows has a color profile with that name that Seam can't read".into()),
     }
-    let name = HSTRING::from(file);
-    unsafe { WcsAssociateColorProfileWithDevice(USER, &name, PCWSTR(t.device.as_ptr())) }.ok().map_err(|e| {
-        log::info!("color: {file} is installed but couldn't be tied to the screen: {}", e.message());
-        failed("add a color profile", &e)
-    })?;
+    tie(t, file, false).inspect_err(|why| log::info!("color: {file} is installed but not tied to {}: {why}", t.id))?;
     Ok(file.to_string())
 }
 
@@ -375,77 +486,162 @@ const ASSOCIATIONS: PCWSTR = w!(r"Software\Microsoft\Windows NT\CurrentVersion\I
 const SYSTEM_ASSOCIATIONS: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ICM\ProfileAssociations\Display");
 
 /// The names of a key's subkeys.
-fn subkeys(key: HKEY) -> Vec<String> {
+fn subkeys(key: HKEY) -> Result<Vec<String>, String> {
     let mut names = Vec::new();
     for i in 0.. {
         let mut buf = [0u16; 256];
         let mut len = buf.len() as u32;
         let r = unsafe { RegEnumKeyExW(key, i, Some(PWSTR(buf.as_mut_ptr())), &mut len, None, None, None, None) };
-        if r != ERROR_SUCCESS {
+        if r == ERROR_NO_MORE_ITEMS {
             break;
+        }
+        if r != ERROR_SUCCESS {
+            return Err("Windows didn't let Seam read where it keeps color profiles".into());
         }
         names.push(String::from_utf16_lossy(&buf[..len as usize]));
     }
-    names
+    Ok(names)
+}
+
+/// A registry value as text: a string or a multi-string. `Ok(None)` when it isn't there.
+fn registry_strings(
+    key: HKEY,
+    sub: &HSTRING,
+    name: PCWSTR,
+    kind: REG_ROUTINE_FLAGS,
+) -> Result<Option<Vec<String>>, String> {
+    let mut size = 0u32;
+    let probe = unsafe { RegGetValueW(key, sub, name, kind, None, None, Some(&mut size)) };
+    if probe == ERROR_FILE_NOT_FOUND || probe == ERROR_PATH_NOT_FOUND {
+        return Ok(None);
+    }
+    if probe != ERROR_SUCCESS || size > 1 << 20 {
+        return Err("Windows didn't let Seam read where it keeps color profiles".into());
+    }
+    let mut buf = vec![0u8; size as usize];
+    let read = unsafe { RegGetValueW(key, sub, name, kind, None, Some(buf.as_mut_ptr().cast()), Some(&mut size)) };
+    if read != ERROR_SUCCESS {
+        return Err("Windows didn't let Seam read where it keeps color profiles".into());
+    }
+    Ok(Some(strings(&buf[..size as usize])))
+}
+
+/// What Windows keeps in the registry for a screen's profiles, in a scope: its `ICMProfile` list, the
+/// default last. The display API leaves the standard list out while a screen is in advanced color.
+fn registry_list(root: HKEY, base: PCWSTR, t: &Target) -> Result<Vec<String>, String> {
+    let mut display = HKEY::default();
+    let opened = unsafe { RegOpenKeyExW(root, base, None, KEY_READ, &mut display) };
+    if opened == ERROR_FILE_NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    if opened != ERROR_SUCCESS {
+        return Err("Windows didn't let Seam read where it keeps color profiles".into());
+    }
+    let list = registry_strings(display, &HSTRING::from(t.registry_id()), w!("ICMProfile"), RRF_RT_REG_MULTI_SZ);
+    let _ = unsafe { RegCloseKey(display) };
+    list.map(Option::unwrap_or_default)
+}
+
+/// Whether any string value under a key, or under its subkeys, names `file`.
+fn names_file(key: HKEY, file: &str, depth: u32) -> Result<bool, String> {
+    let unreadable = || "Windows didn't let Seam read where it keeps color profiles".to_string();
+    for i in 0.. {
+        let mut name = [0u16; 256];
+        let (mut len, mut kind) = (name.len() as u32, 0u32);
+        let r = unsafe {
+            RegEnumValueW(key, i, Some(PWSTR(name.as_mut_ptr())), &mut len, None, Some(&mut kind), None, None)
+        };
+        if r == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if r != ERROR_SUCCESS {
+            return Err(unreadable());
+        }
+        let wanted = [REG_SZ.0, REG_MULTI_SZ.0].contains(&kind);
+        let flags = if kind == REG_SZ.0 { RRF_RT_REG_SZ } else { RRF_RT_REG_MULTI_SZ };
+        if wanted {
+            let value = HSTRING::from(String::from_utf16_lossy(&name[..len as usize]));
+            let found = registry_strings(key, &HSTRING::new(), PCWSTR(value.as_ptr()), flags)?;
+            if found.is_some_and(|list| list.iter().any(|f| f.eq_ignore_ascii_case(file))) {
+                return Ok(true);
+            }
+        }
+    }
+    if depth == 0 {
+        return Ok(false);
+    }
+    for sub in subkeys(key)? {
+        let mut inner = HKEY::default();
+        if unsafe { RegOpenKeyExW(key, &HSTRING::from(sub), None, KEY_READ, &mut inner) } != ERROR_SUCCESS {
+            return Err(unreadable());
+        }
+        let found = names_file(inner, file, depth - 1);
+        let _ = unsafe { RegCloseKey(inner) };
+        if found? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The monitors, by `{class}\0003`, that Windows has `file` tied to in the registry, for this account
-/// or for every account. It sees screens that are unplugged or off, which `targets` doesn't.
-pub fn tied_in_registry(file: &str) -> Vec<String> {
+/// or for every account, in any value, so the HDR ones too. It sees screens that
+/// are unplugged or off, which `targets` doesn't. A key it can't read is an error, not "not tied".
+pub fn tied_in_registry(file: &str) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
     for (root, base) in [(HKEY_CURRENT_USER, ASSOCIATIONS), (HKEY_LOCAL_MACHINE, SYSTEM_ASSOCIATIONS)] {
         let mut display = HKEY::default();
-        if unsafe { RegOpenKeyExW(root, base, None, KEY_READ, &mut display) } != ERROR_SUCCESS {
-            continue;
+        match unsafe { RegOpenKeyExW(root, base, None, KEY_READ, &mut display) } {
+            ERROR_FILE_NOT_FOUND => continue,
+            ERROR_SUCCESS => {}
+            _ => return Err("Windows didn't let Seam read where it keeps color profiles".into()),
         }
-        for class in subkeys(display) {
-            let mut class_key = HKEY::default();
-            let path = HSTRING::from(class.as_str());
-            if unsafe { RegOpenKeyExW(display, &path, None, KEY_READ, &mut class_key) } != ERROR_SUCCESS {
-                continue;
-            }
-            // Monitors are numbered `0000`, `0001`; other keys are not monitors.
-            for device in
-                subkeys(class_key).into_iter().filter(|d| d.len() == 4 && d.bytes().all(|b| b.is_ascii_digit()))
-            {
-                let sub = HSTRING::from(device.as_str());
-                let mut size = 0u32;
-                let probe = unsafe {
-                    RegGetValueW(class_key, &sub, w!("ICMProfile"), RRF_RT_REG_MULTI_SZ, None, None, Some(&mut size))
-                };
-                if probe != ERROR_SUCCESS || size == 0 || size > 1 << 20 {
-                    continue;
-                }
-                let mut buf = vec![0u8; size as usize];
-                let read = unsafe {
-                    RegGetValueW(
-                        class_key,
-                        &sub,
-                        w!("ICMProfile"),
-                        RRF_RT_REG_MULTI_SZ,
-                        None,
-                        Some(buf.as_mut_ptr().cast()),
-                        Some(&mut size),
-                    )
-                };
-                if read == ERROR_SUCCESS && strings(&buf[..size as usize]).iter().any(|f| f.eq_ignore_ascii_case(file))
+        let scanned = (|| -> Result<(), String> {
+            for class in subkeys(display)? {
+                let mut class_key = HKEY::default();
+                if unsafe { RegOpenKeyExW(display, &HSTRING::from(class.as_str()), None, KEY_READ, &mut class_key) }
+                    != ERROR_SUCCESS
                 {
-                    found.push(format!(r"{class}\{device}"));
+                    return Err("Windows didn't let Seam read where it keeps color profiles".into());
                 }
+                let devices = subkeys(class_key).and_then(|devices| {
+                    // Monitors are numbered `0000`, `0001`; other keys are not monitors.
+                    let monitors =
+                        devices.into_iter().filter(|d| d.len() == 4 && d.bytes().all(|b| b.is_ascii_digit()));
+                    let mut tied = Vec::new();
+                    for device in monitors {
+                        let mut key = HKEY::default();
+                        if unsafe {
+                            RegOpenKeyExW(class_key, &HSTRING::from(device.as_str()), None, KEY_READ, &mut key)
+                        } != ERROR_SUCCESS
+                        {
+                            return Err("Windows didn't let Seam read where it keeps color profiles".into());
+                        }
+                        let named = names_file(key, file, 2);
+                        let _ = unsafe { RegCloseKey(key) };
+                        if named? {
+                            tied.push(format!(r"{class}\{device}"));
+                        }
+                    }
+                    Ok(tied)
+                });
+                let _ = unsafe { RegCloseKey(class_key) };
+                found.extend(devices?);
             }
-            let _ = unsafe { RegCloseKey(class_key) };
-        }
+            Ok(())
+        })();
         let _ = unsafe { RegCloseKey(display) };
+        scanned?;
     }
     found.sort_by_key(|f| f.to_lowercase());
     found.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    found
+    Ok(found)
 }
 
 /// Whether a screen that isn't one of `targets` has the file tied to it.
-pub fn used_elsewhere(targets: &[Target], file: &str) -> bool {
+pub fn used_elsewhere(targets: &[Target], file: &str) -> Result<bool, String> {
     let known: Vec<String> = targets.iter().map(Target::registry_id).collect();
-    tied_in_registry(file).iter().any(|id| !known.iter().any(|k| k.eq_ignore_ascii_case(id)))
+    Ok(tied_in_registry(file)?.iter().any(|id| !known.iter().any(|k| k.eq_ignore_ascii_case(id))))
 }
 
 /// Take a profile out of Windows and delete its file.
@@ -454,4 +650,60 @@ pub fn uninstall(file: &str) -> Result<(), String> {
     unsafe { UninstallColorProfileW(PCWSTR::null(), &HSTRING::from(file), true) }
         .ok()
         .map_err(|e| failed("remove a color profile", &e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_several_calls_say_is_joined_and_fails_only_when_all_fail() {
+        let list = |names: &[&str]| Ok(names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
+        let joined = union(vec![list(&["a.icm", "B.icm"]), Err("x".into()), list(&["b.icm", "c.icm"])]);
+        assert_eq!(joined, list(&["a.icm", "B.icm", "c.icm"]));
+        assert_eq!(union(vec![Err("first".into()), Err("second".into())]), Err("first".into()));
+        assert_eq!(union(Vec::new()), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn only_a_drive_letter_path_is_local() {
+        assert!(on_local_drive(r"C:\Users\me\cal.icm"));
+        for path in [r"\host\share\cal.icm", r"\.\pipe\cal.icc", r"\?\C:\cal.icc", r"C:cal.icc", "cal.icc", ""] {
+            assert!(!on_local_drive(path), "{path}");
+        }
+    }
+
+    /// Reads, never writes: what each way of asking says every active screen has.
+    /// `cargo test -p seam -q live_color_list -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads this PC's screens and color settings"]
+    fn live_color_list() {
+        fn say<T: std::fmt::Debug, E: std::fmt::Display>(what: &str, r: Result<T, E>) {
+            match r {
+                Ok(v) => println!("  {what}: {v:?}"),
+                Err(e) => println!("  {what}: error {e}"),
+            }
+        }
+        let win = |e: windows::core::Error| format!("{:#x} {}", e.code().0, e.message());
+        for t in targets() {
+            println!("{} (hdr capable {}) device {}", t.id, t.hdr_capable, String::from_utf16_lossy(&t.device));
+            println!("  registry id {}", t.registry_id());
+            for (scope, name) in [(USER, "user"), (SYSTEM, "system")] {
+                say(&format!("WCS list {name}"), enumerate(scope, &t));
+                say(&format!("ColorProfile list {name}"), display_list(scope, &t).map_err(win));
+                for (mode, label) in [
+                    (CPST_NONE, "none"),
+                    (CPST_STANDARD_DISPLAY_COLOR_MODE, "standard"),
+                    (CPST_EXTENDED_DISPLAY_COLOR_MODE, "extended"),
+                ] {
+                    say(&format!("ColorProfile default {name} {label}"), display_default(scope, &t, mode).map_err(win));
+                }
+                say(&format!("WCS default {name}"), default_of(scope, &t));
+            }
+            println!("  per user {:?}, advanced color on {}", per_user(&t), t.advanced_on);
+            say("registry user", registry_list(HKEY_CURRENT_USER, ASSOCIATIONS, &t));
+            say("registry system", registry_list(HKEY_LOCAL_MACHINE, SYSTEM_ASSOCIATIONS, &t));
+            say("engine read", read(&t));
+        }
+    }
 }

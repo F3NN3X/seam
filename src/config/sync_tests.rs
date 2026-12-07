@@ -59,6 +59,7 @@ fn every_field_set() -> Value {
         workspaces_update_closed: Some(ClosedApps::Keep),
         workspaces_offer_restore: true,
         wallpapers_enabled: true,
+        brightness_schedule: Schedule { on: true, ..Schedule::default() },
         custom_layouts: vec![json!(1)],
         restore_apps_saved: Some(1),
         seen: vec!["x".into()],

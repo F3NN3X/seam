@@ -202,6 +202,12 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "color.remove" => color::remove(p)?,
         "color.uninstall" => color::uninstall(p)?,
         "color.per_user" => color::per_user(p)?,
+        "night.state" => Command::NightState,
+        "night.set" => night::set(p)?,
+        "night.toggle" => Command::NightToggle,
+        "night.schedule" => night::schedule(p)?,
+        "power.screen_off" => Command::ScreenOffGet,
+        "power.set_screen_off" => night::set_screen_off(p)?,
         "displays.off" => Command::DisplaysOff,
         "screen.prefs" => ddc::prefs(p)?,
         "autoapply.set" => Command::AutoApplySet(on_param(p)?),
@@ -730,6 +736,9 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::ColorRemove { .. }
         | Command::ColorUninstall { .. }
         | Command::ColorPerUser { .. }
+        | Command::NightSchedule { .. }
+        | Command::ScreenOffGet
+        | Command::ScreenOffSet { .. }
         | Command::ScreenPrefs { .. } => peer.panel || peer.own_image,
         _ => true,
     };

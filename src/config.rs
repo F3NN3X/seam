@@ -1,6 +1,6 @@
 //! Settings and saved layouts, stored as JSON in %APPDATA%\Seam\config.json.
 
-use crate::display::ScreenPrefs;
+use crate::display::{Schedule, ScreenPrefs};
 use crate::geom::{EdgeMap, Side};
 use crate::log;
 use crate::palette;
@@ -162,6 +162,9 @@ pub struct Hotkeys {
     /// "Turn displays off": every screen goes to sleep until a key or the mouse wakes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub displays_off: Option<String>,
+    /// "Turn Night light on or off": Windows' Night light, whichever way it is now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub night_light: Option<String>,
 }
 
 impl Default for Hotkeys {
@@ -232,6 +235,7 @@ impl Default for Hotkeys {
             brightness_up: None,
             brightness_down: None,
             displays_off: None,
+            night_light: None,
         }
     }
 }
@@ -849,6 +853,10 @@ pub struct Config {
     /// "Brightness step": how far the brightness shortcuts and `brightness.step` move every screen,
     /// in % from 1 to 100.
     pub brightness_step: u32,
+    /// "Brightness by time of day": one schedule for every screen. Left out while it is the default, and
+    /// kept on this PC.
+    #[serde(skip_serializing_if = "Schedule::is_default")]
+    pub brightness_schedule: Schedule,
     /// Screen key (EDID model and serial, see `display::identity`) -> what Seam keeps for that screen.
     /// Left out while empty, and an older Seam drops it, which gives every screen its defaults.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -921,6 +929,7 @@ impl Default for Config {
             api: ApiSettings::default(),
             pointer: PointerSettings::default(),
             brightness_step: DEFAULT_BRIGHTNESS_STEP,
+            brightness_schedule: Schedule::default(),
             screens: BTreeMap::new(),
             desks: BTreeMap::new(),
             seen: Vec::new(),
@@ -989,12 +998,14 @@ impl Desk {
 
 impl Config {
     /// What a hand edit can't leave among the screens: a step that isn't from 1 to 100 (0 is the
-    /// default one), and each screen's own repairs. A screen left with nothing set has no entry.
+    /// default one), a brightness schedule out of bounds, and each screen's own repairs. A screen
+    /// left with nothing set has no entry.
     pub fn repair_screens(&mut self) {
         self.brightness_step = match self.brightness_step {
             0 => DEFAULT_BRIGHTNESS_STEP,
             step => step.min(100),
         };
+        self.brightness_schedule = std::mem::take(&mut self.brightness_schedule).checked();
         self.screens.values_mut().for_each(ScreenPrefs::repair);
         self.screens.retain(|_, prefs| !prefs.is_default());
     }

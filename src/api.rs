@@ -381,6 +381,28 @@ pub enum Command {
     InputSwitch {
         screen: ScreenRef,
     },
+    /// `night.state`: Windows' Night light.
+    NightState,
+    /// `night.set`: Night light on or off, its strength, or both.
+    NightSet {
+        on: Option<bool>,
+        strength: Option<u32>,
+    },
+    /// `night.toggle`: Night light on if it is off, off if it is on.
+    NightToggle,
+    /// `night.schedule`: when Night light turns on by itself. For the settings window.
+    NightSchedule {
+        mode: crate::display::nightlight::Mode,
+        /// Start and end, in minutes since midnight. Windows keeps them in every mode.
+        hours: Option<(u32, u32)>,
+    },
+    /// `power.screen_off`: the screen timeout of the active power plan.
+    ScreenOffGet,
+    /// `power.set_screen_off`: the screen timeout, plugged in and on battery, in seconds, 0 for never.
+    ScreenOffSet {
+        plugged_in: Option<u32>,
+        on_battery: Option<u32>,
+    },
     /// `screen.prefs`: a screen's own settings, by its key.
     ScreenPrefs {
         key: String,
@@ -517,6 +539,7 @@ pub type Rejected = (Value, RpcError);
 mod client;
 mod color;
 mod ddc;
+mod night;
 mod parse;
 
 pub use client::{CallError, Client, Event, pipe_name};

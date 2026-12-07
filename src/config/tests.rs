@@ -757,3 +757,30 @@ fn a_hand_edited_screen_or_step_is_repaired_on_load() {
     let patched = c.patched(&json!({ "brightness_step": 400 })).unwrap();
     assert_eq!(patched.brightness_step, 100);
 }
+
+#[test]
+fn an_old_config_has_no_brightness_schedule_and_none_is_written_until_one_is_set() {
+    let c: Config = serde_json::from_str(r#"{"enabled": false}"#).unwrap();
+    assert!(c.brightness_schedule.is_default() && c.hotkeys.night_light.is_none());
+    let saved = serde_json::to_value(&c).unwrap();
+    assert!(saved.get("brightness_schedule").is_none() && saved["hotkeys"].get("night_light").is_none());
+}
+
+#[test]
+fn a_brightness_schedule_comes_through_a_patch_checked() {
+    let c = Config::default();
+    let patch = json!({ "brightness_schedule": {
+        "on": true, "smooth": true,
+        "steps": [{ "minute": 1350, "level": 25 }, { "minute": 450, "level": 70 }, { "minute": 450, "level": 5 }, { "minute": 2000, "level": 9 }],
+    } });
+    let patched = c.patched(&patch).unwrap();
+    let schedule = &patched.brightness_schedule;
+    assert!(schedule.on && schedule.smooth);
+    let steps: Vec<(u32, u32)> = schedule.steps.iter().map(|s| (s.minute, s.level)).collect();
+    assert_eq!(steps, [(450, 70), (1350, 25)]);
+    // It round-trips, and turning it off keeps the steps.
+    let back: Config = serde_json::from_value(serde_json::to_value(&patched).unwrap()).unwrap();
+    assert_eq!(back.brightness_schedule, patched.brightness_schedule);
+    let off = patched.patched(&json!({ "brightness_schedule": { "on": false } })).unwrap();
+    assert!(!off.brightness_schedule.on && off.brightness_schedule.steps.len() == 2);
+}

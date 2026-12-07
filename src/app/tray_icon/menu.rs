@@ -151,6 +151,15 @@ unsafe fn add_input_menu(menu: HMENU, screens: &[ddc::Paired]) {
     }
 }
 
+/// Night light, checked while it is on, with its shortcut. None while Windows has no Night light to turn.
+unsafe fn add_night_menu(menu: HMENU, night: Option<seam::display::nightlight::Night>, keys: &seam::config::Hotkeys) {
+    let Some(night) = night else { return };
+    let check = if night.on { MF_CHECKED } else { MF_UNCHECKED };
+    unsafe {
+        add_text(menu, MF_STRING | check, ID_NIGHT_LIGHT, &with_hint("Night light", hint(&keys.night_light)));
+    }
+}
+
 /// The two lines at the top, which do nothing: the state, and the desk or what it needs.
 unsafe fn add_status(app: &App, menu: HMENU) {
     let paused = standby::paused();
@@ -189,6 +198,7 @@ pub(in crate::app) fn show_menu(app: &mut App) {
         // The list the menu shows is the one a click is read against, if screens change meanwhile.
         let inputs = ddc::paired_screens(app);
         add_input_menu(menu, &inputs);
+        add_night_menu(menu, night::current(), &app.cfg.hotkeys);
         let _ = AppendMenuW(menu, MF_STRING, ID_RELEASE, w!("Release pinned windows"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let keys = &app.cfg.hotkeys;
@@ -241,6 +251,7 @@ pub(in crate::app) fn show_menu(app: &mut App) {
             id if (ID_TILE_SCREEN..ID_WORKSPACE).contains(&id) => {
                 start_tile(app, At::Screen(id - ID_TILE_SCREEN + 1), None);
             }
+            ID_NIGHT_LIGHT => ddc::night_from_key(app),
             id if ddc::is_input_menu(id) => {
                 if let Some(screen) = inputs.get(id - ID_INPUT) {
                     ddc::switch_from_key(app, &screen.key);

@@ -18,8 +18,15 @@ pub mod icc;
 pub mod identity;
 #[cfg(windows)]
 mod modes;
+pub mod nightlight;
+#[cfg(windows)]
+pub mod nightlight_reg;
+#[cfg(windows)]
+pub mod power;
 mod prefs;
 mod rules;
+pub mod schedule;
+pub mod screen_off;
 pub mod vcp;
 #[cfg(windows)]
 pub mod veil;
@@ -36,6 +43,7 @@ pub use ccd::screens;
 pub use modes::forget_modes;
 pub use prefs::{PrefsChange, ScreenPrefs, next_input};
 pub use rules::turned_size;
+pub use schedule::Schedule;
 pub use vcp::{
     BrightnessState, BrightnessView, CapsView, ControlView, Group, How, Range, ValuesView, code_name, known_name,
     known_value_name, value_name,

@@ -1,0 +1,76 @@
+//! Brightness by time of day, on the tray thread: the minute tick and the resume, which decide what is due.
+//! Every read and write of a screen is the DDC worker's.
+
+use super::*;
+use seam::display::schedule::Run;
+use std::sync::atomic::{AtomicU32, Ordering};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+
+/// How long after a resume (or the start) the screens get their level: they answer DDC/CI slowly at first.
+const APPLY_AFTER_MS: u32 = 8_000;
+
+/// A nudge past the minute, so the tick lands in the minute it is for.
+const PAST_THE_MINUTE_MS: u32 = 50;
+
+/// The last minute the tick looked at, as `day << 16 | minute`, or 0 before the first.
+static LAST: AtomicU32 = AtomicU32::new(0);
+
+/// (day of the month, minutes since midnight, milliseconds into the minute), local time.
+fn now() -> (u32, u32, u32) {
+    let t = unsafe { GetLocalTime() };
+    (
+        u32::from(t.wDay),
+        u32::from(t.wHour) * 60 + u32::from(t.wMinute),
+        u32::from(t.wSecond) * 1000 + u32::from(t.wMilliseconds),
+    )
+}
+
+/// The next tick, on the minute.
+fn arm_tick(app: &App) {
+    let into = now().2;
+    unsafe { SetTimer(Some(app.hwnd), TIMER_SCHEDULE, 60_000 - into + PAST_THE_MINUTE_MS, None) };
+}
+
+/// Start ticking, and put the screens at the level for now once they answer.
+pub(super) fn start(app: &App) {
+    arm_tick(app);
+    apply_later(app);
+}
+
+/// After a resume, or the start: wait for the screens, then apply.
+pub(super) fn apply_later(app: &App) {
+    unsafe { SetTimer(Some(app.hwnd), TIMER_SCHEDULE_APPLY, APPLY_AFTER_MS, None) };
+}
+
+fn ask(app: &App, glide: bool, level: u32, minute: u32) {
+    let (reply, _) = std::sync::mpsc::channel();
+    // A refusal before the worker took it is a worker that couldn't start, which it logs.
+    let _ = ddc::ask(app, ddc::Work::Schedule { glide, level, minute }, reply);
+}
+
+/// The minute tick: a step that begins sets every screen, and between two steps of a smooth schedule the
+/// screens glide.
+pub(super) fn tick(app: &mut App) {
+    arm_tick(app);
+    let (day, minute, _) = now();
+    let last = LAST.swap(day << 16 | minute, Ordering::Relaxed);
+    if last == day << 16 | minute {
+        return;
+    }
+    let prev = (last >> 16 == day && last != 0).then_some(last & 0xFFFF);
+    match app.cfg.brightness_schedule.run(prev, minute) {
+        Run::Idle => {}
+        Run::Follow(level) => ask(app, false, level, minute),
+        Run::Glide(level) => ask(app, true, level, minute),
+    }
+}
+
+/// Every screen goes to the level for now, whatever a hand changed: the schedule was turned on, or the PC
+/// woke. Steps missed in between aren't replayed.
+pub(super) fn apply_now(app: &App) {
+    let schedule = &app.cfg.brightness_schedule;
+    let (_, minute, _) = now();
+    if let Some(level) = schedule.target(minute).filter(|_| schedule.on) {
+        ask(app, false, level, minute);
+    }
+}

@@ -131,6 +131,7 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         (HOTKEY_BRIGHTNESS_UP, "brightness_up".to_string(), keys.brightness_up.clone()),
         (HOTKEY_BRIGHTNESS_DOWN, "brightness_down".to_string(), keys.brightness_down.clone()),
         (HOTKEY_DISPLAYS_OFF, "displays_off".to_string(), keys.displays_off.clone()),
+        (HOTKEY_NIGHT_LIGHT, "night_light".to_string(), keys.night_light.clone()),
     ];
     wanted.extend([
         (HOTKEY_WORKSPACE_NEXT, "workspace_next".to_string(), keys.workspace_next.clone()),

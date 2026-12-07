@@ -63,6 +63,7 @@ pub(super) fn patch_config(app: &mut App, patch: &Value) -> Reply {
     // What Windows' Restart apps was before Seam changed it is the tray's to keep.
     next.restore_apps_saved = app.cfg.restore_apps_saved;
     let remap_turned_on = next.enabled && !app.cfg.enabled;
+    let schedule_turned_on = next.brightness_schedule.on && !app.cfg.brightness_schedule.on;
     let wallpapers_were = app.cfg.wallpapers_enabled;
     app.cfg = next;
     forget_deleted(app);
@@ -77,6 +78,10 @@ pub(super) fn patch_config(app: &mut App, patch: &Value) -> Reply {
         warn_about_ease(app);
     }
     wallpaper_turned(app, wallpapers_were);
+    // Turned on, the schedule sets the level for now at once.
+    if schedule_turned_on {
+        schedule::apply_now(app);
+    }
     publish(app);
     arm_auto_install(app);
     Ok(json!({ "ok": true }))
@@ -186,6 +191,16 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
         Command::BrightnessStep { up } => {
             let step = app.cfg.brightness_step;
             return ask_screens(app, ddc::Work::Step { up, step }, reply);
+        }
+        Command::NightState => return ask_screens(app, ddc::Work::NightState, reply),
+        Command::NightSet { on, strength } => return ask_screens(app, ddc::Work::NightSet { on, strength }, reply),
+        Command::NightToggle => return ask_screens(app, ddc::Work::NightToggle { announce: false }, reply),
+        Command::NightSchedule { mode, hours } => {
+            return ask_screens(app, ddc::Work::NightSchedule { mode, hours }, reply);
+        }
+        Command::ScreenOffGet => return ask_screens(app, ddc::Work::ScreenOff, reply),
+        Command::ScreenOffSet { plugged_in, on_battery } => {
+            return ask_screens(app, ddc::Work::SetScreenOff { plugged_in, on_battery }, reply);
         }
         Command::DdcCaps { id, refresh } => return ask_screens(app, ddc::Work::Caps { id, refresh }, reply),
         Command::DdcValues { id, all } => return ask_screens(app, ddc::Work::Values { id, all }, reply),

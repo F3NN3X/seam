@@ -387,8 +387,23 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     with_app(cancel_restore_offer);
                     SetTimer(Some(hwnd), TIMER_REFRESH, 1500, None);
                     snap::display_changed();
+                    // The screens answer DDC/CI slowly at first, so the schedule waits a few seconds.
+                    with_app(|a| schedule::apply_later(a));
                 }
                 LRESULT(1)
+            }
+            WM_TIMER if wparam.0 == TIMER_SCHEDULE => {
+                // A menu that is open holds the tick back a second; the tick sets the next one itself.
+                if with_app(schedule::tick).is_none() {
+                    SetTimer(Some(hwnd), TIMER_SCHEDULE, 1000, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_SCHEDULE_APPLY => {
+                if with_app(|a| schedule::apply_now(a)).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_SCHEDULE_APPLY);
+                }
+                LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_REARM => {
                 hook::log_stats();
@@ -519,6 +534,9 @@ unsafe fn on_hotkey(id: i32) {
                 with_app(|a| ddc::step_from_key(a, id == HOTKEY_BRIGHTNESS_UP));
             }
             HOTKEY_DISPLAYS_OFF => ddc::displays_off(),
+            HOTKEY_NIGHT_LIGHT => {
+                with_app(ddc::night_from_key);
+            }
             id @ (HOTKEY_NEXT_ZONE | HOTKEY_PREV_ZONE) => {
                 if let Err(why) = snap::move_foreground(id == HOTKEY_NEXT_ZONE) {
                     log::info!("zone hotkey: {why}");

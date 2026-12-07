@@ -7,9 +7,12 @@
 
 use super::*;
 use seam::display::brightness::{Engine, Screens};
+use seam::display::nightlight::Mode;
+use seam::display::schedule::{Holds, clock};
 use seam::display::vcp::{self, SYSTEM_CODES, VCP_INPUT};
 use seam::display::{
-    BrightnessState, CapsView, ControlView, PrefsChange, ScreenPrefs, ValuesView, ddc, identity, next_input,
+    BrightnessState, BrightnessView, CapsView, ControlView, PrefsChange, ScreenPrefs, ValuesView, ddc, identity,
+    next_input,
 };
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -45,6 +48,31 @@ pub(super) enum Work {
         id: String,
         /// From a shortcut or the tray menu, which have no one to answer: a failure is shown in a balloon.
         announce: bool,
+    },
+    /// What brightness by time of day does at this minute: every screen goes to `level` (a step begins), or
+    /// the screens that no hand holds glide to it.
+    Schedule {
+        glide: bool,
+        level: u32,
+        minute: u32,
+    },
+    NightState,
+    NightSet {
+        on: Option<bool>,
+        strength: Option<u32>,
+    },
+    NightToggle {
+        /// From a shortcut or the tray menu: a failure is shown in a balloon.
+        announce: bool,
+    },
+    NightSchedule {
+        mode: Mode,
+        hours: Option<(u32, u32)>,
+    },
+    ScreenOff,
+    SetScreenOff {
+        plugged_in: Option<u32>,
+        on_battery: Option<u32>,
     },
 }
 
@@ -126,6 +154,7 @@ fn run(owner: isize, queue: Receiver<Job>) {
     let mut engine = Engine::default();
     // Screens that answered a request for their codes with none: not asked again until told to.
     let mut no_codes = BTreeSet::new();
+    let mut holds = Holds::default();
     while let Ok(first) = queue.recv() {
         let mut batch = vec![first];
         batch.extend(queue.try_iter());
@@ -146,7 +175,7 @@ fn run(owner: isize, queue: Receiver<Job>) {
                     announce: None,
                 }
             } else {
-                work(&mut engine, &mut no_codes, job)
+                work(&mut engine, &mut no_codes, &mut holds, job)
             };
             finished_queue().push(done);
             unsafe {
@@ -163,13 +192,27 @@ fn failed(reply: Sender<Reply>, why: impl Into<String>) -> Finished {
 }
 
 /// Do one request.
-fn work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Finished {
-    let what = matches!(job.work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. } | Work::SwitchInput { .. })
-        .then(|| format!("{:?}", job.work));
-    let announce = matches!(job.work, Work::SwitchInput { announce: true, .. });
-    let mut done = do_work(engine, no_codes, job);
-    if announce && done.result.is_err() {
-        done.announce = Some("Input not switched");
+fn work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, holds: &mut Holds, job: Job) -> Finished {
+    let what = matches!(
+        job.work,
+        Work::Set { .. }
+            | Work::Step { .. }
+            | Work::Code { .. }
+            | Work::SwitchInput { .. }
+            | Work::NightSet { .. }
+            | Work::NightToggle { .. }
+            | Work::NightSchedule { .. }
+            | Work::SetScreenOff { .. }
+    )
+    .then(|| format!("{:?}", job.work));
+    let announce = match job.work {
+        Work::SwitchInput { announce: true, .. } => Some("Input not switched"),
+        Work::NightToggle { announce: true } => Some("Night light not changed"),
+        _ => None,
+    };
+    let mut done = do_work(engine, no_codes, holds, job);
+    if done.result.is_err() {
+        done.announce = announce;
     }
     if let Some(what) = what {
         let how = match &done.result {
@@ -181,7 +224,7 @@ fn work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Finis
     done
 }
 
-fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Finished {
+fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, holds: &mut Holds, job: Job) -> Finished {
     let Job { work, ctx, reply } = job;
     let (screens, keys) = ctx.screens();
     let prefs = |id: &str| screens.get(id).cloned();
@@ -192,8 +235,29 @@ fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Fi
     let state = |views| Ok(json!(BrightnessState { screens: views }));
     match work {
         Work::Get => done(state(engine.read(&ctx.ids, &screens))),
-        Work::Set { id, level } => done(engine.set(&ctx.ids, &screens, id.as_deref(), level).and_then(state)),
-        Work::Step { up, step } => done(engine.step(&ctx.ids, &screens, up, step).and_then(state)),
+        Work::Set { id, level } => {
+            let set = engine.set(&ctx.ids, &screens, id.as_deref(), level);
+            if let Ok(views) = &set {
+                hold_by_hand(holds, views, id.as_deref());
+            }
+            done(set.and_then(state))
+        }
+        Work::Step { up, step } => {
+            let stepped = engine.step(&ctx.ids, &screens, up, step);
+            if let Ok(views) = &stepped {
+                hold_by_hand(holds, views, None);
+            }
+            done(stepped.and_then(state))
+        }
+        Work::Schedule { glide, level, minute } => {
+            done(scheduled(engine, holds, (&ctx.ids, &screens), glide, level, minute).map(|()| json!({ "ok": true })))
+        }
+        Work::NightState => done(night::state()),
+        Work::NightSet { on, strength } => done(night::set(on, strength)),
+        Work::NightToggle { .. } => done(night::toggle()),
+        Work::NightSchedule { mode, hours } => done(night::schedule(mode, hours)),
+        Work::ScreenOff => done(night::screen_off()),
+        Work::SetScreenOff { plugged_in, on_battery } => done(night::set_screen_off(plugged_in, on_battery)),
         Work::Caps { id, refresh } => {
             let Some(prefs) = prefs(&id) else { return failed(reply, NOT_CONNECTED) };
             // Reading takes seconds, so what was read is kept until it is asked for again.
@@ -240,6 +304,51 @@ fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Fi
             done(switch_input(&id, &keys[&id], &prefs))
         }
     }
+}
+
+/// Seam changed these screens' brightness outside the schedule, one screen or every one: the schedule leaves
+/// them alone until its next step.
+fn hold_by_hand(holds: &mut Holds, views: &[BrightnessView], only: Option<&str>) {
+    for view in views.iter().filter(|v| v.level.is_some() && only.is_none_or(|id| id == v.id)) {
+        holds.hold(&view.id);
+    }
+}
+
+/// Do what the schedule decided at `minute`. A step sets every screen and clears the holds. Between two
+/// steps the screens are read, one a hand changed on the monitor is held, and the rest that have moved are
+/// set. A screen without brightness isn't asked.
+fn scheduled(
+    engine: &mut Engine,
+    holds: &mut Holds,
+    (ids, screens): (&[String], &Screens),
+    glide: bool,
+    level: u32,
+    minute: u32,
+) -> Result<(), String> {
+    let set = if glide {
+        let read = engine.read(ids, screens);
+        let levels: Vec<(String, u32)> = read.iter().filter_map(|v| Some((v.id.clone(), v.level?))).collect();
+        let mut set = Vec::new();
+        for id in holds.glide(level, &levels) {
+            match engine.set(ids, screens, Some(&id), level) {
+                Ok(_) => set.push(id),
+                Err(why) => log::info!("schedule: {id}: {why}"),
+            }
+        }
+        set
+    } else {
+        holds.follow();
+        let views = engine.set(ids, screens, None, level)?;
+        views.into_iter().filter(|v| v.level == Some(level)).map(|v| v.id).collect()
+    };
+    for id in &set {
+        holds.sent(id, level);
+    }
+    if !set.is_empty() {
+        let how = if glide { "glide" } else { "step" };
+        log::info!("schedule: {} {how}, {level}% on {}", clock(minute), set.join(", "));
+    }
+    Ok(())
 }
 
 /// Read the input the screen shows and send the other one of its pair. A failed read goes to the
@@ -334,6 +443,16 @@ pub(super) fn switch_from_key(app: &mut App, key: &str) {
     // A refusal before the worker took it (busy, not connected) says why too.
     if let Some(Err(e)) = ask(app, Work::SwitchInput { id: screen.id, announce: true }, reply) {
         notify(app, "Input not switched", &e.message, BalloonAction::None);
+    }
+}
+
+/// "Turn Night light on or off", from a shortcut or the tray menu: asked for off the tray thread and not
+/// answered to anyone, so a failure is shown in a balloon.
+pub(super) fn night_from_key(app: &mut App) {
+    let (reply, _) = std::sync::mpsc::channel();
+    // A refusal before the worker took it says why too.
+    if let Some(Err(e)) = ask(app, Work::NightToggle { announce: true }, reply) {
+        notify(app, "Night light not changed", &e.message, BalloonAction::None);
     }
 }
 
@@ -591,6 +710,35 @@ mod tests {
         // The tray menu: the workspaces' ids stop where the inputs' start.
         assert!(is_input_menu(ID_INPUT) && !is_input_menu(ID_WORKSPACE) && !is_input_menu(ID_INPUT + INPUT_KEYS));
         assert!((ID_WORKSPACE..ID_INPUT + INPUT_KEYS).all(|id| is_workspace_menu(id) != is_input_menu(id)));
+    }
+
+    #[test]
+    fn a_change_made_in_seam_holds_the_screens_it_set_and_no_others() {
+        let view = |id: &str, level| BrightnessView { id: id.into(), level, how: seam::display::How::Ddc };
+        let views = [view("a", Some(30)), view("b", Some(30)), view("c", None)];
+        let still = |holds: &mut Holds| holds.glide(50, &[("a".to_string(), 30), ("b".to_string(), 30)]);
+        let mut every = Holds::default();
+        hold_by_hand(&mut every, &views, None);
+        assert!(still(&mut every).is_empty());
+        let mut one = Holds::default();
+        hold_by_hand(&mut one, &views, Some("a"));
+        assert_eq!(still(&mut one), ["b"]);
+        // A screen without brightness is never held.
+        let mut none = Holds::default();
+        hold_by_hand(&mut none, &views, Some("c"));
+        assert_eq!(still(&mut none), ["a", "b"]);
+    }
+
+    #[test]
+    fn night_light_and_the_screen_timeout_are_never_dropped_for_a_newer_request() {
+        let jobs = [
+            Work::NightSet { on: Some(true), strength: None },
+            Work::NightSet { on: Some(false), strength: None },
+            Work::NightToggle { announce: false },
+            Work::Schedule { glide: true, level: 5, minute: 1 },
+            Work::Schedule { glide: true, level: 6, minute: 2 },
+        ];
+        assert_eq!(superseded(&jobs.iter().collect::<Vec<_>>()), [false; 5]);
     }
 
     #[test]

@@ -22,6 +22,7 @@ pub const LOCAL_TOP: &[&str] = &[
     "layouts",
     "config_folder",
     "wallpapers_enabled",
+    "brightness_schedule",
 ];
 
 /// Fields of a desk the tray rewrites on every switch, sign-in or desk change, and the wallpapers,

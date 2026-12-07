@@ -6,11 +6,13 @@ mod ddc;
 mod displays;
 mod escape;
 mod messages;
+mod night;
 mod overview;
 mod pause;
 mod pointer;
 mod report;
 mod restore;
+mod schedule;
 mod session;
 mod share;
 mod signin;
@@ -125,6 +127,10 @@ const WM_APP_DISPLAYED: u32 = WM_APP + 49;
 /// The brightness worker finished a request.
 const WM_APP_DDC: u32 = WM_APP + 51;
 const TIMER_REFRESH: usize = 1;
+/// The minute tick of brightness by time of day.
+const TIMER_SCHEDULE: usize = 47;
+/// Applies the schedule's level once the screens answer, after a resume or the start.
+const TIMER_SCHEDULE_APPLY: usize = 48;
 /// Retries the quick layout overlay's picks the app was too busy for (menu open).
 const TIMER_QUICK: usize = 40;
 /// Retries taking smart tiling's events the app was too busy for (menu open).
@@ -223,6 +229,8 @@ const HOTKEY_DIVIDER_MENU: i32 = 60;
 const HOTKEY_BRIGHTNESS_UP: i32 = 26;
 const HOTKEY_BRIGHTNESS_DOWN: i32 = 27;
 const HOTKEY_DISPLAYS_OFF: i32 = 28;
+/// Turn Night light on or off.
+const HOTKEY_NIGHT_LIGHT: i32 = 29;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.
@@ -289,6 +297,8 @@ const ID_TILE_SCREEN: usize = 20;
 const ID_WORKSPACE: usize = 100;
 /// Menu ids of the screens in the Switch input submenu, from here up, `INPUT_KEYS` at most.
 const ID_INPUT: usize = 10_000;
+/// Turn Night light on or off, above the Switch input items.
+const ID_NIGHT_LIGHT: usize = 20_000;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]

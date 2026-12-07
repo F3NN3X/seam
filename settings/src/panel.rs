@@ -14,6 +14,7 @@ use gpui_kit::*;
 use seam::api::{CallError, Client};
 use seam::config::{Config, MAX_EDGE_RESISTANCE_PX, MAX_GLUE_PUSH_PX};
 use seam::desk::{self, Mon, Placed};
+use seam::display::ScreenView;
 use seam::layout::Link;
 use seam::package::{self, Startup};
 use seam::state::State;
@@ -44,6 +45,9 @@ const UNDO_FOR: Duration = Duration::from_secs(8);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Displays,
+    Screens,
+    MonitorControls,
+    ColorProfiles,
     Zones,
     Windows,
     Workspaces,
@@ -57,6 +61,9 @@ impl Page {
     pub fn title(self) -> &'static str {
         match self {
             Page::Displays => "Displays",
+            Page::Screens => "Screens",
+            Page::MonitorControls => "Monitor controls",
+            Page::ColorProfiles => "Color profiles",
             Page::Zones => "Zones",
             Page::Windows => "Windows",
             Page::Workspaces => "Workspaces",
@@ -67,8 +74,9 @@ impl Page {
         }
     }
 
-    fn icon(self) -> assets::IconName {
-        match self {
+    /// A sub-item has none.
+    fn icon(self) -> Option<assets::IconName> {
+        Some(match self {
             Page::Displays => assets::IconName::Monitor,
             Page::Zones => assets::IconName::LayoutGrid,
             Page::Windows => assets::IconName::AppWindow,
@@ -77,11 +85,12 @@ impl Page {
             Page::General => assets::IconName::SlidersHorizontal,
             Page::Help => assets::IconName::CircleQuestionMark,
             Page::About => assets::IconName::Info,
-        }
+            Page::Screens | Page::MonitorControls | Page::ColorProfiles => return None,
+        })
     }
 
     pub fn from_arg(arg: &str) -> Option<Page> {
-        Page::top_group().into_iter().chain(Page::app_group()).find(|p| p.title().eq_ignore_ascii_case(arg))
+        Page::nav_order().into_iter().find(|p| p.title().eq_ignore_ascii_case(arg))
     }
 
     fn top_group() -> Vec<Page> {
@@ -90,6 +99,20 @@ impl Page {
 
     fn app_group() -> Vec<Page> {
         vec![Page::Shortcuts, Page::General, Page::Help, Page::About]
+    }
+
+    /// The sub-items shown right after the page, always.
+    fn children(self) -> &'static [Page] {
+        match self {
+            Page::Displays => &[Page::Screens, Page::MonitorControls, Page::ColorProfiles],
+            _ => &[],
+        }
+    }
+
+    /// Every sidebar item in the order it is drawn, so Up and Down walk it.
+    fn nav_order() -> Vec<Page> {
+        let pages = Page::top_group().into_iter().chain(Page::app_group());
+        pages.flat_map(|page| std::iter::once(page).chain(page.children().iter().copied())).collect()
     }
 }
 
@@ -122,6 +145,10 @@ pub struct Panel {
     pub disclosed: HashSet<&'static str>,
     /// The screen whose zones the Zones page shows, as an index into `mons`.
     pub zone_screen: usize,
+    /// What the tray says Windows has set on each screen, for the Screens page.
+    pub display: Vec<ScreenView>,
+    /// The screen the Screens page shows, by id. `None` shows the main screen. Not saved.
+    pub display_screen: Option<String>,
     /// The Where apps open rule whose details are open, by the app's identity.
     pub rule_open: Option<String>,
     /// "Show all screens" under Your layouts: every custom layout, not only those for
@@ -295,8 +322,7 @@ impl Panel {
         subscriptions.extend(window_subscriptions(window, cx));
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let nav_focus =
-            Page::top_group().into_iter().chain(Page::app_group()).map(|p| (p, cx.focus_handle())).collect();
+        let nav_focus = Page::nav_order().into_iter().map(|p| (p, cx.focus_handle())).collect();
         // The editor's window is the panel's, so it goes with it.
         let release = cx.on_release(|panel, cx| pages::screen_editor::close_all(panel.screen_window.as_ref(), cx));
         let (editing, editing_subscriptions) = pages::workspace_editor::Editing::new(window, cx);
@@ -319,6 +345,8 @@ impl Panel {
             border_pick: None,
             disclosed: HashSet::new(),
             zone_screen: 0,
+            display: Vec::new(),
+            display_screen: None,
             rule_open: None,
             all_layouts: false,
             editor: None,

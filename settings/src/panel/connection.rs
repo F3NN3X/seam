@@ -82,6 +82,9 @@ impl Panel {
                     }
                     this.refresh_folder(cx);
                     pages::workspaces::refresh_wallpaper(this, cx);
+                    if this.page == Page::Screens {
+                        pages::screens::refresh(this, cx);
+                    }
                     if let Some(id) = this.close_ask.take() {
                         this.show(Page::Workspaces, None, window, cx);
                         pages::workspaces::ask_to_close(this, &id, window, cx);
@@ -116,6 +119,10 @@ impl Panel {
                             if let Some(id) = event.data["close"].as_str() {
                                 pages::workspaces::ask_to_close(this, id, window, cx);
                             }
+                        }
+                        // Refresh rate, scale and HDR aren't in the state, so look again on each one.
+                        if event.kind == "state.changed" && this.page == Page::Screens {
+                            pages::screens::refresh(this, cx);
                         }
                         match event.kind.as_str() {
                             "workspace.switching" => this.switching(&event.data, window, cx),

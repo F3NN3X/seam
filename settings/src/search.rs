@@ -76,6 +76,24 @@ const ENTRIES: &[Entry] = &[
         "Windows' setting Seam needs. Displays offers to turn it on while it's off",
         "ease cursor easing deadzone jump pointer stuck",
     ),
+    entry(
+        Page::Screens,
+        "Screens",
+        "What Windows sets on each screen",
+        "resolution refresh rate orientation rotation scale hdr display identify",
+    ),
+    entry(
+        Page::MonitorControls,
+        "Monitor controls",
+        "Settings the screen keeps itself, over DDC/CI",
+        "ddc brightness contrast",
+    ),
+    entry(
+        Page::ColorProfiles,
+        "Color profiles",
+        "Windows uses the default profile to show colors on a screen",
+        "colour icc profile",
+    ),
     entry(Page::Zones, "Zones on", "Hold a key while you drag a window to drop it into a zone", "snap enable"),
     entry(
         Page::Zones,

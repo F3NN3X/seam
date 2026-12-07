@@ -43,6 +43,8 @@ pub(super) enum Work {
     /// The screen goes to the other input of its pair.
     SwitchInput {
         id: String,
+        /// From a shortcut or the tray menu, which have no one to answer: a failure is shown in a balloon.
+        announce: bool,
     },
 }
 
@@ -75,6 +77,8 @@ struct Finished {
     reply: Sender<Reply>,
     result: Reply,
     caps: Option<(String, BTreeMap<u8, Vec<u8>>)>,
+    /// A failure the tray tells the user of, with this title.
+    announce: Option<&'static str>,
 }
 
 static WORKER: OnceLock<Sender<Job>> = OnceLock::new();
@@ -135,7 +139,12 @@ fn run(owner: isize, queue: Receiver<Job>) {
         for (job, stale) in batch.into_iter().zip(stale) {
             let done = if stale {
                 log::info!("ddc: {:?}: dropped, a newer one replaced it", job.work);
-                Finished { reply: job.reply, result: Ok(json!({ "ok": true, "superseded": true })), caps: None }
+                Finished {
+                    reply: job.reply,
+                    result: Ok(json!({ "ok": true, "superseded": true })),
+                    caps: None,
+                    announce: None,
+                }
             } else {
                 work(&mut engine, &mut no_codes, job)
             };
@@ -150,14 +159,18 @@ fn run(owner: isize, queue: Receiver<Job>) {
 fn failed(reply: Sender<Reply>, why: impl Into<String>) -> Finished {
     let why = why.into();
     log::info!("ddc: {why}");
-    Finished { reply, result: refused(why), caps: None }
+    Finished { reply, result: refused(why), caps: None, announce: None }
 }
 
 /// Do one request.
 fn work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Finished {
     let what = matches!(job.work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. } | Work::SwitchInput { .. })
         .then(|| format!("{:?}", job.work));
-    let done = do_work(engine, no_codes, job);
+    let announce = matches!(job.work, Work::SwitchInput { announce: true, .. });
+    let mut done = do_work(engine, no_codes, job);
+    if announce && done.result.is_err() {
+        done.announce = Some("Input not switched");
+    }
     if let Some(what) = what {
         let how = match &done.result {
             Ok(_) => "done".to_string(),
@@ -173,7 +186,7 @@ fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Fi
     let (screens, keys) = ctx.screens();
     let prefs = |id: &str| screens.get(id).cloned();
     let done = |result: Result<Value, String>| match result {
-        Ok(value) => Finished { reply: reply.clone(), result: Ok(value), caps: None },
+        Ok(value) => Finished { reply: reply.clone(), result: Ok(value), caps: None, announce: None },
         Err(why) => failed(reply.clone(), why),
     };
     let state = |views| Ok(json!(BrightnessState { screens: views }));
@@ -200,7 +213,7 @@ fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Fi
                 Err(ddc::DdcError::NoReply | ddc::DdcError::Refused) => (true, prefs.caps.clone(), None),
                 Err(_) => (false, prefs.caps.clone(), None),
             };
-            Finished { reply, result: Ok(json!(CapsView { id, answers, caps })), caps: kept }
+            Finished { reply, result: Ok(json!(CapsView { id, answers, caps })), caps: kept, announce: None }
         }
         Work::Values { id, all } => {
             let Some(prefs) = prefs(&id) else { return failed(reply, NOT_CONNECTED) };
@@ -222,7 +235,7 @@ fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Fi
             let Some(prefs) = prefs(&id) else { return failed(reply, NOT_CONNECTED) };
             done(set_code(&id, &prefs, code, value).map(|()| json!({ "ok": true })))
         }
-        Work::SwitchInput { id } => {
+        Work::SwitchInput { id, .. } => {
             let Some(prefs) = prefs(&id) else { return failed(reply, NOT_CONNECTED) };
             done(switch_input(&id, &keys[&id], &prefs))
         }
@@ -259,7 +272,10 @@ pub(super) struct Paired {
 impl Paired {
     /// "Screen 1, PG32UCDM", as the tray menu lists it.
     pub fn label(&self) -> String {
-        format!("Screen {}, {}", self.number, self.name)
+        match self.name.trim() {
+            "" => format!("Screen {}", self.number),
+            name => format!("Screen {}, {name}", self.number),
+        }
     }
 }
 
@@ -283,7 +299,9 @@ pub(super) fn paired_screens(app: &App) -> Vec<Paired> {
     if !app.cfg.screens.values().any(|p| p.inputs.is_some()) {
         return Vec::new();
     }
-    let keys = identity::keys_of(app.mons.iter().map(|m| m.id.as_str()));
+    // The same screens the worker keys by, so twins are numbered alike.
+    let ids = app.mons.iter().map(|m| m.id.as_str()).chain(app.inactive.iter().map(|s| s.id.as_str()));
+    let keys = identity::keys_of(ids);
     let screens: Vec<(&str, &str)> = app.mons.iter().map(|m| (m.id.as_str(), m.name.as_str())).collect();
     paired_of(&screens, &keys, &app.cfg.screens)
 }
@@ -291,6 +309,16 @@ pub(super) fn paired_screens(app: &App) -> Vec<Paired> {
 /// Whether a shortcut id is one of the screens' input keys, which sit above the workspaces'.
 pub(super) fn is_input_key(id: i32) -> bool {
     (HOTKEY_INPUT..HOTKEY_INPUT + INPUT_KEYS as i32).contains(&id)
+}
+
+/// Whether a shortcut id is one of the workspaces', which run up to the screens' input keys.
+pub(super) fn is_workspace_key(id: i32) -> bool {
+    (HOTKEY_WORKSPACE..HOTKEY_INPUT).contains(&id)
+}
+
+/// Whether a menu id is one of the workspaces', which run up to the Switch input items.
+pub(super) fn is_workspace_menu(id: usize) -> bool {
+    (ID_WORKSPACE..ID_INPUT).contains(&id)
 }
 
 /// Whether a menu id is one of the Switch input items.
@@ -303,7 +331,7 @@ pub(super) fn is_input_menu(id: usize) -> bool {
 pub(super) fn switch_from_key(app: &App, key: &str) {
     let Some(screen) = paired_screens(app).into_iter().find(|s| s.key == key) else { return };
     let (reply, _) = std::sync::mpsc::channel();
-    let _ = ask(app, Work::SwitchInput { id: screen.id }, reply);
+    let _ = ask(app, Work::SwitchInput { id: screen.id, announce: true }, reply);
 }
 
 const NOT_CONNECTED: &str = "That screen isn't connected";
@@ -384,7 +412,10 @@ impl Asker {
 /// A worker finished requests: keep the codes it read, and answer them.
 pub(super) fn finished(app: &mut App) {
     let done = std::mem::take(&mut *finished_queue());
-    for Finished { reply, result, caps } in done {
+    for Finished { reply, result, caps, announce } in done {
+        if let (Some(title), Err(e)) = (announce, &result) {
+            notify(app, title, &e.message, BalloonAction::None);
+        }
         if let Some((key, caps)) = caps
             && app.cfg.screens.get(&key).is_none_or(|p| p.caps != caps)
         {
@@ -532,6 +563,8 @@ mod tests {
         assert_eq!(got.iter().map(|s| (s.number, s.key.as_str())).collect::<Vec<_>>(), [(1, "A/1"), (3, "C/3")]);
         assert_eq!((got[0].label(), got[1].hotkey.as_deref()), ("Screen 1, PG32UCDM".to_string(), Some("Ctrl+Alt+I")));
         assert!(paired_of(&[], &keys, &kept).is_empty());
+        // A screen with no name still reads right.
+        assert_eq!(paired_of(&[("c", " ")], &keys, &kept)[0].label(), "Screen 1");
     }
 
     #[test]
@@ -545,8 +578,7 @@ mod tests {
 
     #[test]
     fn the_input_range_and_the_workspace_range_never_swallow_each_other() {
-        // The range of a workspace's shortcuts: from its base up to the inputs'.
-        let workspace = |id: i32| (HOTKEY_WORKSPACE..HOTKEY_INPUT).contains(&id);
+        let workspace = is_workspace_key;
         assert!(workspace(HOTKEY_WORKSPACE) && workspace(HOTKEY_INPUT - 1) && !workspace(HOTKEY_INPUT));
         assert!(is_input_key(HOTKEY_INPUT) && is_input_key(HOTKEY_INPUT + INPUT_KEYS as i32 - 1));
         assert!(!is_input_key(HOTKEY_INPUT + INPUT_KEYS as i32) && !is_input_key(HOTKEY_WORKSPACE));
@@ -555,6 +587,7 @@ mod tests {
         assert!((HOTKEY_INPUT..HOTKEY_INPUT + INPUT_KEYS as i32).all(|id| !workspace(id)));
         // The tray menu: the workspaces' ids stop where the inputs' start.
         assert!(is_input_menu(ID_INPUT) && !is_input_menu(ID_WORKSPACE) && !is_input_menu(ID_INPUT + INPUT_KEYS));
+        assert!((ID_WORKSPACE..ID_INPUT + INPUT_KEYS).all(|id| is_workspace_menu(id) != is_input_menu(id)));
     }
 
     #[test]

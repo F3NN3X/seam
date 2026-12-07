@@ -199,7 +199,7 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
                 let _ = reply.send(Err(RpcError::new(api::NOT_FOUND, "That screen isn't connected")));
                 return;
             };
-            return ask_screens(app, ddc::Work::SwitchInput { id }, reply);
+            return ask_screens(app, ddc::Work::SwitchInput { id, announce: false }, reply);
         }
         Command::ColorList { id } => return ask_color(color::Work::List { id }, reply),
         Command::ColorAdd { id, path } => return ask_color(color::Work::Add { id, path }, reply),

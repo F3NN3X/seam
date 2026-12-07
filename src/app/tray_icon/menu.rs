@@ -136,14 +136,13 @@ unsafe fn add_free_menu(app: &App, menu: HMENU, tiled: &[usize]) {
 
 /// Switch input, for the screens that keep a pair of inputs: one item each, "Screen 1, PG32UCDM". None
 /// while no connected screen has a pair. Ids run on from `ID_INPUT`, in the order the shortcuts count.
-unsafe fn add_input_menu(app: &App, menu: HMENU) {
-    let screens = ddc::paired_screens(app);
+unsafe fn add_input_menu(menu: HMENU, screens: &[ddc::Paired]) {
     if screens.is_empty() {
         return;
     }
     unsafe {
         let Ok(sub) = CreatePopupMenu() else { return };
-        for (id, screen) in (ID_INPUT..).zip(&screens) {
+        for (id, screen) in (ID_INPUT..).zip(screens) {
             add_text(sub, MF_STRING, id, &screen.label().replace('&', "&&"));
         }
         if AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Switch input")).is_err() {
@@ -187,7 +186,9 @@ pub(in crate::app) fn show_menu(app: &mut App) {
         add_tile_menu(app, menu);
         let tiled = tiling::tiled_screens(app);
         add_free_menu(app, menu, &tiled);
-        add_input_menu(app, menu);
+        // The list the menu shows is the one a click is read against, if screens change meanwhile.
+        let inputs = ddc::paired_screens(app);
+        add_input_menu(menu, &inputs);
         let _ = AppendMenuW(menu, MF_STRING, ID_RELEASE, w!("Release pinned windows"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let keys = &app.cfg.hotkeys;
@@ -241,12 +242,11 @@ pub(in crate::app) fn show_menu(app: &mut App) {
                 start_tile(app, At::Screen(id - ID_TILE_SCREEN + 1), None);
             }
             id if ddc::is_input_menu(id) => {
-                let key = ddc::paired_screens(app).into_iter().nth(id - ID_INPUT).map(|s| s.key);
-                if let Some(key) = key {
-                    ddc::switch_from_key(app, &key);
+                if let Some(screen) = inputs.get(id - ID_INPUT) {
+                    ddc::switch_from_key(app, &screen.key);
                 }
             }
-            id if (ID_WORKSPACE..ID_INPUT).contains(&id) => {
+            id if ddc::is_workspace_menu(id) => {
                 let chosen = workspaces.get(id - ID_WORKSPACE).map(|w| w.id.clone());
                 if let Some(Err(e)) = chosen.map(|id| start_switch(app, Some(&id), None, false, Via::local())) {
                     log::info!("workspace menu: {}", e.message);

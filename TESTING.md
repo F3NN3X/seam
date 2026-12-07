@@ -1150,6 +1150,23 @@ On 2 or more screens, with workspace X for all screens in use and workspace Y wi
 - [ ] **Tray.** Y's item says "Screen 2" before its shortcut. With X in use on screen 1 and Y on screen 2, both items are checked, not one radio item; with one in use, it is the radio item. Y with its screen unplugged is greyed and says "Screen not connected". The restore offer after a screens change says "Screens changed" and "Restore 2 workspaces? Click to restore".
 - [ ] **Stream Deck.** A workspace key for Y is lit while Y is in use on screen 2, dotted while Y has moved, and a key for X is lit while X is in use on screen 1.
 
+### Display settings in workspaces
+
+On 2 or more screens, one with HDR and a refresh rate above 60 Hz, with the debug log on and two workspaces, Gaming and Work. Note each screen's settings first and put them back after.
+
+- [ ] **Turn on and capture.** Open Gaming: **Display settings** is under "When you switch to Gaming", with **Set screens when switching** off and "Off leaves screens as they are". Turn it on: the checklist shows two columns with Screens on and off, Main screen, Resolution and refresh rate, HDR, Color profile and Brightness ticked and Orientation, Scale and Monitor controls not, and the row says "Saved for screens 1 and 2" and "Kept <today> at <now>". `config.json` has a `display` block on Gaming with `screens` under each screen's model and serial number, and nothing in the settings folder's file.
+- [ ] **The summary.** Under the card a line says what it sets, such as "Screen 1 at 144 Hz with HDR on, brightness 70%. Missing screens are skipped". Untick Brightness: the brightness leaves the line.
+- [ ] **Switch and see it change.** On Screens, set screen 1 to 60 Hz with HDR off, lower its brightness and pick another color profile. Switch to Gaming from its page: the rate, HDR, brightness and color profile come back, the windows go to their zones after the screens change, and the Keep dialog shows once for the rate and HDR together. The log has `display settings: … set, 2 waiting to be kept`.
+- [ ] **Keep.** Press **Keep changes**: the rate and HDR stay, also after signing out and in.
+- [ ] **Let it revert.** Do it again and let the 15 s run out: the rate and HDR go back together, the brightness and color profile stay, and the windows stay where the switch put them.
+- [ ] **A missing screen.** Unplug screen 2 and switch to Gaming: screen 1 is set and screen 2 is skipped. "Saved for screen 1" leaves screen 2 out. `workspace.switch` with Gaming's id answers with `display.skipped` naming screen 2's key with "That screen isn't connected".
+- [ ] **Update from screens.** Change screen 1's rate and press **Update from screens**: the date and time change, and the next switch puts the new rate back.
+- [ ] **A screen off.** Tick nothing but Screens on and off, turn screen 2 off in Windows and press **Update from screens**, then turn it on and switch to Work and to Gaming: screen 2 goes off, in the Keep dialog. A Gaming that would leave no screen on keeps the last one on.
+- [ ] **Desk connect.** Make Gaming the desk's default: **Also when these screens connect** shows, with "Sets these screens when this desk's screens are plugged in", and only on the default. Turn it on, unplug a screen and plug it back: Gaming's display settings go on the screens and no window moves. Turning a screen off from Screens, or a switch that turns one off, never sets them.
+- [ ] **Settings window closed.** Close the Seam window and switch to Gaming with its shortcut, after changing the rate: the Seam window opens on Screens with the Keep dialog counting down. Let it run out: the rate goes back.
+- [ ] **Not what it can't.** Edit `config.json` so Gaming saves a refresh rate screen 1 doesn't offer, and switch: it is skipped, a notification says "Some display settings weren't set" with the reason, and the rest is set.
+- [ ] **Another PC.** With the settings in a folder, the other PC's Gaming shows the switch off until **Update from screens** there.
+
 ### Wallpapers
 
 On two screens of different scaling (one at 100%, one at 150% or more), with workspaces X and Y for all screens and Z for screen 2. Note your own wallpaper first.

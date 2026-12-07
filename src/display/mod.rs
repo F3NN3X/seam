@@ -1,0 +1,219 @@
+//! What Windows has set on each screen: its mode, rotation, scale and HDR. Read only.
+//!
+//! The types are shared with the settings window. Reading them is Windows only.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[cfg(windows)]
+mod ccd;
+#[cfg(windows)]
+mod modes;
+
+#[cfg(windows)]
+pub use ccd::screens;
+#[cfg(windows)]
+pub use modes::forget_modes;
+
+/// The scales Windows offers, as percentages. A screen offers the first few.
+pub const DPI_STEPS: [u32; 12] = [100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500];
+
+/// A screen as `display.state` reports it, keyed by the screen's id in `monitors::enumerate`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScreenView {
+    pub id: String,
+    /// Line Up number, from 1. A screen that is off is numbered after those in use.
+    pub number: u32,
+    pub name: String,
+    pub primary: bool,
+    /// False: connected but not in use.
+    pub active: bool,
+    /// `None` when not active.
+    pub mode: Option<ModeNow>,
+    /// Biggest first.
+    pub resolutions: Vec<Resolution>,
+    pub recommended: Option<(u32, u32)>,
+    /// 0, 90, 180 or 270.
+    pub rotation: u32,
+    /// `None` when Windows won't say.
+    pub scale: Option<ScaleView>,
+    /// `None`: not supported.
+    pub hdr: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModeNow {
+    pub width: u32,
+    pub height: u32,
+    pub hz: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Resolution {
+    pub width: u32,
+    pub height: u32,
+    /// High to low.
+    pub rates: Vec<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScaleView {
+    pub current: u32,
+    pub recommended: u32,
+    pub offered: Vec<u32>,
+}
+
+/// The refresh rates a driver lists, by resolution.
+pub type RawModes = BTreeMap<(u32, u32), Vec<u32>>;
+
+/// Add one of the driver's modes: only 24 bits or more, and a real refresh rate.
+pub fn add_mode(map: &mut RawModes, (width, height): (u32, u32), bits: u32, hz: u32) {
+    if bits < 24 || hz <= 1 {
+        return;
+    }
+    let rates = map.entry((width, height)).or_default();
+    if !rates.contains(&hz) {
+        rates.push(hz);
+    }
+}
+
+/// The driver's modes grouped by resolution, biggest first, each with its rates high to low.
+/// Depending on the driver the list follows the native orientation, so it is turned to match
+/// `current` when only the turned size is in it.
+pub fn resolutions(map: RawModes, current: (u32, u32)) -> Vec<Resolution> {
+    let turned = !map.contains_key(&current) && map.contains_key(&(current.1, current.0));
+    let mut list: Vec<Resolution> = map
+        .into_iter()
+        .map(|((w, h), mut rates)| {
+            rates.sort_unstable_by(|a, b| b.cmp(a));
+            let (width, height) = if turned { (h, w) } else { (w, h) };
+            Resolution { width, height, rates }
+        })
+        .collect();
+    list.sort_by_key(|r| std::cmp::Reverse((u64::from(r.width) * u64::from(r.height), r.width)));
+    list
+}
+
+/// Degrees from the display config's rotation: identity, 90, 180 and 270 are 1 to 4.
+pub fn rotation_degrees(code: i32) -> u32 {
+    match code {
+        2 => 90,
+        3 => 180,
+        4 => 270,
+        _ => 0,
+    }
+}
+
+/// The scale Windows has, recommends and offers, from the three values it reports. They are
+/// steps relative to the recommended scale, and the minimum is always minus the recommended step.
+pub fn scale_view(min: i32, cur: i32, max: i32) -> Option<ScaleView> {
+    let recommended = -min;
+    let (current, max) = (recommended + cur, (recommended + max).min(DPI_STEPS.len() as i32 - 1));
+    if recommended < 0 || recommended > max || current < 0 || current > max {
+        return None;
+    }
+    Some(ScaleView {
+        current: DPI_STEPS[current as usize],
+        recommended: DPI_STEPS[recommended as usize],
+        offered: DPI_STEPS[..=max as usize].to_vec(),
+    })
+}
+
+/// The value to send Windows for `pct`, relative to the recommended scale (`-min`), if the screen
+/// offers it: never beyond `max`.
+pub fn scale_step(min: i32, max: i32, pct: u32) -> Option<i32> {
+    let rel = DPI_STEPS.iter().position(|&s| s == pct)? as i32 + min;
+    (rel <= max).then_some(rel)
+}
+
+/// HDR from the newer advanced color report: bit 4 is supported, bit 5 is on.
+pub fn hdr_from_color2(bits: u32) -> Option<bool> {
+    (bits & 1 << 4 != 0).then_some(bits & 1 << 5 != 0)
+}
+
+/// HDR from the older advanced color report, before Windows 11 24H2, where advanced color is
+/// HDR: bit 0 is supported, bit 1 is on, and bit 3 says the screen is only wide color.
+pub fn hdr_from_color(bits: u32) -> Option<bool> {
+    (bits & 1 != 0 && bits & 1 << 3 == 0).then_some(bits & 1 << 1 != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scales_stay_among_those_offered() {
+        // Recommended 150% (min = -2), at most 250% (max = 4).
+        assert_eq!(
+            (scale_step(-2, 4, 100), scale_step(-2, 4, 150), scale_step(-2, 4, 250)),
+            (Some(-2), Some(0), Some(4))
+        );
+        // 300%: saved on a 4K screen, refused on this one.
+        assert_eq!(scale_step(-2, 4, 300), None);
+        assert_eq!(scale_step(-2, 4, 110), None);
+    }
+
+    #[test]
+    fn scale_view_reads_steps_relative_to_the_recommended_scale() {
+        let view = scale_view(-2, 0, 4).unwrap();
+        assert_eq!((view.current, view.recommended), (150, 150));
+        assert_eq!(view.offered, vec![100, 125, 150, 175, 200, 225, 250]);
+        assert_eq!(scale_view(-2, 2, 4).unwrap().current, 200);
+        // Never more than the table has.
+        assert_eq!(scale_view(0, 0, 40).unwrap().offered.len(), DPI_STEPS.len());
+        // A current scale outside what is offered is not believed.
+        assert_eq!(scale_view(-2, 5, 4), None);
+        assert_eq!(scale_view(-2, -3, 4), None);
+        assert_eq!(scale_view(1, 0, 4), None);
+    }
+
+    #[test]
+    fn modes_group_by_resolution_biggest_first_with_rates_high_to_low() {
+        let mut map = RawModes::new();
+        for (size, bits, hz) in [
+            ((1920, 1080), 32, 60),
+            ((3840, 2160), 32, 60),
+            ((3840, 2160), 32, 240),
+            ((3840, 2160), 32, 240),
+            ((3840, 2160), 32, 144),
+            ((1280, 720), 16, 60),
+            ((1280, 720), 32, 1),
+        ] {
+            add_mode(&mut map, size, bits, hz);
+        }
+        let list = resolutions(map, (3840, 2160));
+        let sizes: Vec<_> = list.iter().map(|r| (r.width, r.height)).collect();
+        assert_eq!(sizes, vec![(3840, 2160), (1920, 1080)]);
+        assert_eq!(list[0].rates, vec![240, 144, 60]);
+    }
+
+    #[test]
+    fn a_list_in_the_native_orientation_is_turned_to_the_current_one() {
+        let mut map = RawModes::new();
+        add_mode(&mut map, (1920, 1080), 32, 60);
+        add_mode(&mut map, (1080, 1920), 32, 60);
+        let same = resolutions(map.clone(), (1080, 1920));
+        assert_eq!(same.len(), 2);
+        let mut landscape = RawModes::new();
+        add_mode(&mut landscape, (1920, 1080), 32, 60);
+        let turned = resolutions(landscape, (1080, 1920));
+        assert_eq!((turned[0].width, turned[0].height), (1080, 1920));
+    }
+
+    #[test]
+    fn rotation_codes_become_degrees() {
+        assert_eq!([1, 2, 3, 4, 0, 9].map(rotation_degrees), [0, 90, 180, 270, 0, 0]);
+    }
+
+    #[test]
+    fn hdr_reads_supported_and_on() {
+        assert_eq!(hdr_from_color2(0), None);
+        assert_eq!(hdr_from_color2(1 << 4), Some(false));
+        assert_eq!(hdr_from_color2(1 << 4 | 1 << 5), Some(true));
+        assert_eq!(hdr_from_color(0), None);
+        assert_eq!(hdr_from_color(1), Some(false));
+        assert_eq!(hdr_from_color(1 | 1 << 1), Some(true));
+        // Wide color only is not HDR.
+        assert_eq!(hdr_from_color(1 | 1 << 1 | 1 << 3), None);
+    }
+}

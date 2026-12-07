@@ -10,13 +10,13 @@ use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_RAW_DPI};
 use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
 use windows::core::BOOL;
 
-fn wstr(buf: &[u16]) -> String {
+pub(crate) fn wstr(buf: &[u16]) -> String {
     let n = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
     String::from_utf16_lossy(&buf[..n])
 }
 
 /// A display target's device path and friendly name.
-fn target_info(adapter: LUID, id: u32) -> Option<(String, String)> {
+pub(crate) fn target_info(adapter: LUID, id: u32) -> Option<(String, String)> {
     unsafe {
         let mut tgt = DISPLAYCONFIG_TARGET_DEVICE_NAME::default();
         tgt.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME;

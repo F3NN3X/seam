@@ -6,6 +6,7 @@ pub mod classify;
 pub mod config;
 pub mod desk;
 pub mod direction;
+pub mod display;
 pub mod geom;
 pub mod groups;
 pub mod hotkey;

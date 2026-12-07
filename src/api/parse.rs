@@ -183,6 +183,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "workspace.set_default" => Command::WorkspaceSetDefault(str_param(p, "id")?),
         "wallpaper.set" => wallpaper_set(p)?,
         "wallpaper.state" => Command::WallpaperState,
+        "display.state" => Command::DisplayState,
         "autoapply.set" => Command::AutoApplySet(on_param(p)?),
         "cursor_easing.set" => Command::CursorEasingSet(on_param(p)?),
         "remap.set" => Command::RemapSet(on_param(p)?),
@@ -644,7 +645,7 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::WorkspaceSetDefault(_)
         | Command::WorkspaceMinimizeUndo => peer.panel || peer.own_image,
         Command::UpdateReady => peer.own_image,
-        Command::ConfigFolder | Command::WallpaperState => peer.panel || peer.own_image,
+        Command::ConfigFolder | Command::WallpaperState | Command::DisplayState => peer.panel || peer.own_image,
         _ => true,
     };
     permitted.then_some(()).ok_or_else(|| RpcError::new(FORBIDDEN, "Only Seam can do that"))
@@ -738,6 +739,17 @@ mod tests {
         assert_eq!(parse_request(&state, own).map(|(_, c)| c), Ok(Command::WallpaperState));
         assert_eq!(parse_request(&state, panel).map(|(_, c)| c), Ok(Command::WallpaperState));
         assert_eq!(parse_request(&state, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+    }
+
+    #[test]
+    fn display_state_is_panel_or_seam() {
+        let panel = Peer { panel: true, api_enabled: true, ..Peer::default() };
+        let anyone = Peer { api_enabled: true, ..Peer::default() };
+        let own = Peer { own_image: true, ..Peer::default() };
+        let state = r#"{"jsonrpc":"2.0","id":1,"method":"display.state","params":{}}"#;
+        assert_eq!(parse_request(state, own).map(|(_, c)| c), Ok(Command::DisplayState));
+        assert_eq!(parse_request(state, panel).map(|(_, c)| c), Ok(Command::DisplayState));
+        assert_eq!(parse_request(state, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
     }
 
     #[test]

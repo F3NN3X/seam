@@ -391,6 +391,7 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
         Command::WallpaperSet { workspace, screen, path, fit } => wallpaper_set(app, workspace, screen, path, fit),
         Command::WallpaperAcross { workspace, path, fit } => wallpaper_across(app, workspace, path, fit),
         Command::WallpaperState => Ok(wallpaper_state(app)),
+        Command::DisplayState => Ok(json!(seam::display::screens(&app.mons, &app.inactive))),
         Command::CursorEasingSet(on) => set_cursor_easing(app, on),
         Command::AutoApplySet(on) => {
             app.cfg.auto_apply = on;

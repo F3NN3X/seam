@@ -292,6 +292,8 @@ pub enum Command {
     },
     /// `wallpaper.state`: what each screen shows and where it comes from, and what mine is.
     WallpaperState,
+    /// `display.state`: what Windows has set on each screen, read only.
+    DisplayState,
     /// "Put apps in place when they open".
     AutoApplySet(bool),
     /// Windows' "Ease cursor movement between displays". Only on is carried out.

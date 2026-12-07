@@ -611,6 +611,8 @@ unsafe fn on_display_change(hwnd: HWND, lparam: LPARAM) {
         }
         restore::CHANGE_PENDING.store(true, std::sync::atomic::Ordering::SeqCst);
         with_app(cancel_restore_offer);
+        // Another screen may be on a connector, so what was read of its modes is stale.
+        seam::display::forget_modes();
         SetTimer(Some(hwnd), TIMER_REFRESH, 800, None);
         snap::display_changed();
     }

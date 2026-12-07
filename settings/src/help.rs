@@ -206,12 +206,12 @@ pub const TOPICS: &[Topic] = &[
         about: "Change what Windows sets on each screen, and put it back if it goes wrong",
         blocks: &[
             Text(
-                "**Screens**, under Displays, has the settings Windows keeps for each screen. Pick a screen with the chips at the top, and **Identify screen** shows its number on it.",
+                "**Screens**, under Displays, has the settings Windows keeps for each screen. Pick a screen at the top, and **Identify screen** shows its number on it.",
             ),
             List(&[
                 "**Display** has **Resolution**, **Refresh rate**, **Orientation**, **Scale**, **Use this screen** and **Main screen**. A screen you turn off has only the switch to turn it on, and Seam won't turn off the last screen in use.",
                 "**Color** has **HDR** and the **Color profile**, and **Brightness** is below it for a screen that has one",
-                "A change that can leave a screen black (resolution, refresh rate, orientation, HDR, turning a screen off) applies at once but isn't saved by Windows yet. **Keep these display settings?** asks, and **Undo changes**, Esc or doing nothing for 15 s puts the previous settings back, even if the Seam window closes. **Keep changes** saves them.",
+                "A change that can leave a screen black (resolution, refresh rate, orientation, HDR, turning a screen off) applies at once but isn't saved by Windows yet. HDR is the exception: Windows saves it as soon as it is set, and Seam turns it back with the rest. **Keep these display settings?** asks, and **Undo changes**, Esc or doing nothing for 15 s puts the previous settings back, even if the Seam window closes. **Keep changes** saves them.",
                 "**Scale** and **Main screen** apply at once, and a notice offers Undo",
                 "Quitting Seam, signing out and an update put a waiting change back first",
             ]),
@@ -228,7 +228,7 @@ pub const TOPICS: &[Topic] = &[
         about: "Brightness and the settings a screen keeps itself, over DDC/CI",
         blocks: &[
             Text(
-                "Brightness goes through DDC/CI for an external screen and through Windows for a laptop's own. A screen that answers neither gets software dimming: a dark veil you can click through, never fully black. Seam asks the screens from one worker, never from the thread that runs the pointer, and sends only the latest value while a slider moves.",
+                "Brightness goes through DDC/CI for an external screen and through Windows for a laptop's own. A screen that answers neither gets software dimming: a dark veil you can click through, never fully black. Seam asks the screens one at a time, away from the pointer, and sends only the latest value while a slider moves.",
             ),
             Text(
                 "**Monitor controls**, under Displays, lists what the screen says it can do, grouped as **Picture**, **Sound**, **Other controls** and **Input**. Only the controls with a name show, and **Show controls without a name** adds the rest. **Read controls again** asks the screen once more.",

@@ -61,7 +61,7 @@ pub fn ensure(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
 pub fn load(panel: &mut Panel, again: bool, window: &mut Window, cx: &mut Context<Panel>) {
     let Some(screen) = chosen(panel).map(|at| panel.display[at].clone()) else { return };
     let blocked = panel.config.screens.get(&screen.key).is_some_and(|p| p.blocked);
-    panel.controls.read = None;
+    // What was read stays on screen while this runs, and is replaced when the new read lands.
     if !screen.active || blocked {
         // Nothing to read, and not read again by itself.
         panel.controls.reading = None;
@@ -240,7 +240,7 @@ fn control_row(
         };
         let slider = levels::slider(panel, &key, moved, window, cx);
         let shown = panel.levels.value(&key).unwrap_or(0);
-        ui::slider_with_value(&slider, shown.to_string(), true, "Value", p).into_any_element()
+        ui::slider_with_value(&slider, shown.to_string(), true, title.clone(), p).into_any_element()
     };
     row(title, None, control, p)
 }
@@ -348,13 +348,13 @@ fn add_code(key: String, listed: Vec<u8>, window: &mut Window, cx: &mut Context<
     });
 }
 
-/// A range slider moved: both ends are kept apart, shown as it moves and sent when let go.
+/// A range slider moved: both ends are kept apart, shown as it moves and saved as it goes, one call at a time
+/// with the newest range waiting behind it, so the keyboard saves too. The pair is filed under the low end's key.
 fn range_moved(
     panel: &mut Panel,
     (id, key): (&str, &str),
     low: bool,
     at: u32,
-    release: bool,
     window: &mut Window,
     cx: &mut Context<Panel>,
 ) {
@@ -365,19 +365,36 @@ fn range_moved(
     } else {
         hi = at.max(lo + 1).min(100);
     }
-    panel.levels.hold(if low { lo_key.clone() } else { hi_key.clone() });
+    panel.levels.hold(hi_key.clone());
     panel.levels.show(lo_key.clone(), lo);
-    panel.levels.show(hi_key.clone(), hi);
+    panel.levels.show(hi_key, hi);
     cx.notify();
-    if release {
-        let change = PrefsChange { range: Some(seam::display::Range(lo, hi)), ..PrefsChange::default() };
-        change_prefs(panel, key, change, window, cx, move |panel, window, cx| {
-            panel.levels.release(&lo_key);
-            panel.levels.release(&hi_key);
-            // The Brightness slider on Screens maps through the range.
-            super::screens::refresh_brightness(panel, window, cx);
-        });
+    if panel.levels.begin(&lo_key, lo << 8 | hi) {
+        send_range(panel, (id, key), lo << 8 | hi, window, cx);
     }
+}
+
+/// Save the range `packed` as `lo << 8 | hi`, then the one that waited behind it, if it differs.
+fn send_range(panel: &mut Panel, (id, key): (&str, &str), packed: u32, window: &mut Window, cx: &mut Context<Panel>) {
+    let (lo_key, hi_key): (Key, Key) = ((id.to_string(), RANGE_LOW), (id.to_string(), RANGE_HIGH));
+    // With no link to the tray the call says so and never answers, so the sliders are let go now.
+    if panel.client.is_none() {
+        panel.levels.finish(&lo_key, packed);
+        panel.levels.release(&hi_key);
+    }
+    let change =
+        PrefsChange { range: Some(seam::display::Range(packed >> 8, packed & 0xFF)), ..PrefsChange::default() };
+    let owner = (id.to_string(), key.to_string());
+    change_prefs(panel, key, change, window, cx, move |panel, window, cx| {
+        match panel.levels.finish(&lo_key, packed) {
+            Some(next) => send_range(panel, (&owner.0, &owner.1), next, window, cx),
+            None => {
+                panel.levels.release(&hi_key);
+                // The Brightness slider on Screens maps through the range.
+                super::screens::refresh_brightness(panel, window, cx);
+            }
+        }
+    });
 }
 
 fn advanced(
@@ -401,8 +418,8 @@ fn advanced(
             panel.levels.read(slider_key.clone(), saved);
             let moved = {
                 let (id, key) = (id.clone(), key.clone());
-                move |panel: &mut Panel, at, release, window: &mut Window, cx: &mut Context<Panel>| {
-                    range_moved(panel, (&id, &key), low, at, release, window, cx)
+                move |panel: &mut Panel, at, _, window: &mut Window, cx: &mut Context<Panel>| {
+                    range_moved(panel, (&id, &key), low, at, window, cx)
                 }
             };
             let state = levels::slider(panel, &slider_key, moved, window, cx);

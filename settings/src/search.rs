@@ -83,11 +83,73 @@ const ENTRIES: &[Entry] = &[
         "resolution refresh rate orientation rotation scale hdr display identify main screen use this screen turn off",
     ),
     entry(
+        Page::Screens,
+        "Use this screen",
+        "Turn a screen off or on without unplugging it",
+        "active enable disable off on",
+    ),
+    entry(Page::Screens, "Resolution", "The size of the picture on this screen", "pixels size"),
+    entry(Page::Screens, "Refresh rate", "How many times a second the screen redraws", "hz hertz"),
+    entry(Page::Screens, "Orientation", "Turn the picture on this screen", "rotate rotation portrait landscape"),
+    entry(Page::Screens, "Scale", "How large text and apps look on this screen", "dpi zoom"),
+    entry(Page::Screens, "Main screen", "Where the taskbar and new windows start", "primary"),
+    Entry {
+        page: Page::Screens,
+        title: "Make this my main screen",
+        about: "Where the taskbar and new windows start",
+        keywords: "primary",
+        within: Some("Main screen"),
+        topic: None,
+    },
+    entry(Page::Screens, "HDR", "Brighter highlights on a screen that can show them", "high dynamic range"),
+    entry(Page::Screens, "Color profile", "The profile Windows uses to show colors on this screen", "icc"),
+    entry(Page::Screens, "Brightness", "How bright this screen is", "dim ddc"),
+    entry(
         Page::MonitorControls,
         "Monitor controls",
         "Settings the screen keeps itself, over DDC/CI",
         "ddc brightness contrast",
     ),
+    Entry {
+        page: Page::MonitorControls,
+        title: "Read controls again",
+        about: "Ask the screen what it lists once more",
+        keywords: "refresh reload ddc",
+        within: Some("Monitor controls"),
+        topic: None,
+    },
+    entry(
+        Page::MonitorControls,
+        "Show controls without a name",
+        "Also list the controls Seam has no name for",
+        "ddc codes unnamed hidden",
+    ),
+    entry(Page::MonitorControls, "First input", "The input the shortcut switches from", "hdmi displayport source"),
+    entry(Page::MonitorControls, "Second input", "The input the shortcut switches to", "hdmi displayport source"),
+    entry(
+        Page::MonitorControls,
+        "Lowest brightness",
+        "Matches screens that light up differently",
+        "range minimum floor ddc",
+    ),
+    entry(Page::MonitorControls, "Highest brightness", "The top of the brightness range", "range maximum ceiling ddc"),
+    entry(Page::MonitorControls, "Brightness code", "Change it if the brightness slider does nothing", "ddc vcp"),
+    entry(
+        Page::MonitorControls,
+        "Block DDC/CI on this screen",
+        "For a screen that slows down when asked",
+        "ddc ci stop slow",
+    ),
+    entry(Page::MonitorControls, "Add a control by code", "For a control the screen doesn't list", "ddc vcp hex"),
+    Entry {
+        page: Page::MonitorControls,
+        title: "Add code",
+        about: "For a control the screen doesn't list",
+        keywords: "ddc vcp hex",
+        within: Some("Add a control by code"),
+        topic: None,
+    },
+    entry(Page::MonitorControls, "Show in the quick panel", "Pick the controls the quick panel shows", "tray"),
     entry(
         Page::MonitorControls,
         "Switch input with a shortcut",
@@ -100,6 +162,21 @@ const ENTRIES: &[Entry] = &[
         "Windows uses the default profile to show colors on a screen",
         "colour icc profile",
     ),
+    Entry {
+        page: Page::ColorProfiles,
+        title: "Add profile",
+        about: "Add an ICC profile to Windows for this screen",
+        keywords: "icc install",
+        within: Some("Color profiles"),
+        topic: None,
+    },
+    entry(
+        Page::ColorProfiles,
+        "Use my settings for this screen",
+        "Off uses the profiles Windows picks for every account",
+        "per user account",
+    ),
+    entry(Page::ColorProfiles, "HDR color profile", "Used while HDR is on", "icc"),
     entry(
         Page::NightAndTiming,
         "Brightness by time of day",
@@ -386,6 +463,20 @@ const ENTRIES: &[Entry] = &[
         "Set screens when switching",
         "Off leaves screens as they are",
         "display settings resolution refresh rate hdr brightness color profile monitor profile",
+    ),
+    Entry {
+        page: Page::Workspaces,
+        title: "Update from screens",
+        about: "Save the screens as they are now into this workspace",
+        keywords: "display capture resolution",
+        within: Some("Set screens when switching"),
+        topic: None,
+    },
+    entry(
+        Page::Workspaces,
+        "Also when these screens connect",
+        "Sets these screens when this desk's screens are plugged in",
+        "display plug dock",
     ),
     entry(
         Page::Workspaces,
@@ -810,5 +901,42 @@ mod tests {
                 assert!(help::position(title).is_some(), "{}: {title} isn't a topic", topic.title);
             }
         }
+    }
+
+    #[test]
+    fn every_row_of_the_screen_pages_is_found_by_its_title() {
+        let rows = [
+            (Page::Screens, "Use this screen"),
+            (Page::Screens, "Refresh rate"),
+            (Page::Screens, "Make this my main screen"),
+            (Page::MonitorControls, "Block DDC/CI on this screen"),
+            (Page::MonitorControls, "Brightness code"),
+            (Page::MonitorControls, "Lowest brightness"),
+            (Page::MonitorControls, "Highest brightness"),
+            (Page::MonitorControls, "Add a control by code"),
+            (Page::MonitorControls, "Read controls again"),
+            (Page::MonitorControls, "Show controls without a name"),
+            (Page::MonitorControls, "Show in the quick panel"),
+            (Page::MonitorControls, "First input"),
+            (Page::MonitorControls, "Second input"),
+            (Page::ColorProfiles, "Add profile"),
+            (Page::ColorProfiles, "Use my settings for this screen"),
+            (Page::ColorProfiles, "HDR color profile"),
+            (Page::Workspaces, "Update from screens"),
+            (Page::Workspaces, "Also when these screens connect"),
+            (Page::Shortcuts, "Brightness step"),
+        ];
+        for (page, title) in rows {
+            let found = find(title).iter().any(|e| e.page == page && e.title == title);
+            assert!(found, "{title} isn't found on {}", page.title());
+        }
+    }
+
+    #[test]
+    fn a_button_opens_the_row_it_sits_in() {
+        let entry = |title| ENTRIES.iter().find(|e| e.title == title).map(Entry::anchor);
+        assert_eq!(entry("Add code"), Some("Add a control by code"));
+        assert_eq!(entry("Make this my main screen"), Some("Main screen"));
+        assert_eq!(entry("Update from screens"), Some("Set screens when switching"));
     }
 }

@@ -75,7 +75,7 @@ pub fn row(panel: &Panel, p: Palette, window: &mut Window, cx: &mut Context<Pane
                     .items_center()
                     .gap(px(tokens::SPACE_12))
                     .child(text_style(div(), tokens::LABEL).w(px(48.)).child(*side))
-                    .child(ui::slider_with_value(slider, value, true, side, p)),
+                    .child(ui::slider_with_value(slider, value, true, *side, p)),
             );
         }
         column

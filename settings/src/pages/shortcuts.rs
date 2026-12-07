@@ -224,7 +224,14 @@ fn not_set_yet(panel: &mut Panel, items: &[Item], window: &mut Window, cx: &mut 
         if inside.is_empty() {
             continue;
         }
-        let titles: Vec<&str> = inside.iter().map(|i| i.title.as_str()).collect();
+        let mut titles: Vec<&str> = inside.iter().map(|i| i.title.as_str()).collect();
+        // Rows that sit with an item but aren't one, or are found under a title with no number in it.
+        if inside.iter().any(|i| i.action == "brightness_down") {
+            titles.push("Brightness step");
+        }
+        if inside.iter().any(|i| i.action.starts_with("input:")) {
+            titles.push("Switch screen's input");
+        }
         let open = panel.disclosure_open(group.title(), &titles);
         list.push(group_row(group, inside.len(), open, window, cx));
         if open {

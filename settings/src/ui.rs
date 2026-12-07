@@ -63,11 +63,18 @@ pub fn reveal_built() {
     });
 }
 
+/// Whether a result waiting for `wanted` is for the row `title`. "Switch screen's input" is every
+/// "Switch screen 2's input" row, which is titled by its screen's number.
+fn names(wanted: &str, title: &str) -> bool {
+    wanted == title
+        || (wanted == "Switch screen's input" && title.starts_with("Switch screen ") && title.ends_with("'s input"))
+}
+
 /// `element`, scrolled to once it's laid out if a search result is waiting for `title`.
 fn anchored(title: &SharedString, element: Div) -> AnyElement {
     let waiting = REVEAL.with(|r| {
         let mut r = r.borrow_mut();
-        let w = r.as_mut().filter(|w| w.title == *title)?;
+        let w = r.as_mut().filter(|w| names(&w.title, title))?;
         w.found = true;
         Some(w.scroll.clone())
     });
@@ -553,7 +560,7 @@ pub fn slider_with_value(
     state: &Entity<SliderState>,
     value: impl Into<SharedString>,
     enabled: bool,
-    label: &'static str,
+    label: impl Into<SharedString>,
     p: Palette,
 ) -> Div {
     div()

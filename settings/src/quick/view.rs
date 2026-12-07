@@ -10,7 +10,7 @@ use crate::ui::{self, Choice};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use seam::display::vcp::{VCP_INPUT, VCP_MUTE};
+use seam::display::vcp::VCP_MUTE;
 use seam::display::{ControlView, code_name, known_value_name};
 
 /// The width of a Select in a row.
@@ -76,7 +76,7 @@ impl Quick {
         &mut self,
         title: impl Into<SharedString>,
         key: Key,
-        label: &'static str,
+        label: impl Into<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -95,11 +95,12 @@ impl Quick {
                 let notches = this.wheel.turn(event.delta);
                 let now = this.levels.value(&key).unwrap_or(0);
                 let next = model::wheel_level(now, notches);
+                // Only a wheel that moved the slider is used up: else it scrolls the card.
                 if next != now {
                     this.levels.move_slider(&key, next, window, cx);
                     this.move_key(key.clone(), next, window, cx);
+                    cx.stop_propagation();
                 }
-                cx.stop_propagation();
             })
         };
         let name = text_style(div().flex_1().min_w_0().truncate(), tokens::BODY).child(title.into());
@@ -160,8 +161,7 @@ impl Quick {
             );
             return control_row(title, select);
         }
-        let label: &'static str = if code == VCP_INPUT { "Input" } else { "Value" };
-        self.level_row(title, (id.to_string(), u16::from(code)), label, window, cx)
+        self.level_row(title.clone(), (id.to_string(), u16::from(code)), title, window, cx)
     }
 
     /// One screen's rows: its brightness, its chosen controls, and Switch input.
@@ -169,7 +169,13 @@ impl Quick {
         let p = palette(cx);
         let mut rows = Vec::new();
         if row.brightness.is_some() {
-            rows.push(self.level_row(row.label(), (row.id.clone(), BRIGHTNESS), "Brightness", window, cx));
+            rows.push(self.level_row(
+                row.label(),
+                (row.id.clone(), BRIGHTNESS),
+                format!("Brightness, screen {}", row.number),
+                window,
+                cx,
+            ));
         } else {
             rows.push(screen_label(row.label(), p));
         }

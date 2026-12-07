@@ -15,6 +15,7 @@ use seam::display::nightlight::{Mode, NightView};
 use seam::display::schedule::{Schedule, Step, clock};
 use seam::display::screen_off::{self, ScreenOffView};
 use serde_json::{Value, json};
+use std::time::{Duration, Instant};
 
 mod steps;
 
@@ -34,6 +35,23 @@ pub struct Timing {
     /// The minute of each step row, in the order drawn. Kept while the page is open, so a row stays where
     /// it is after its time changes, and sorted again the next time the page opens.
     order: Vec<u32>,
+    /// When a Remove or Add a step was last used. The rows slide under the pointer after one, so a second click
+    /// that soon is a double-click, not another step.
+    step_click: Option<Instant>,
+}
+
+/// How long after a Remove or Add a step the next one is ignored.
+const STEP_CLICK_GAP: Duration = Duration::from_millis(500);
+
+impl Timing {
+    /// A click on Remove or Add a step at `now`: false when it comes too soon after the last one.
+    fn step_click(&mut self, now: Instant) -> bool {
+        if self.step_click.is_some_and(|last| now.saturating_duration_since(last) < STEP_CLICK_GAP) {
+            return false;
+        }
+        self.step_click = Some(now);
+        true
+    }
 }
 
 /// The Night light strength slider.
@@ -159,6 +177,9 @@ fn set_schedule_on(panel: &mut Panel, on: bool, window: &mut Window, cx: &mut Co
 }
 
 fn add_step(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    if !panel.timing.step_click(Instant::now()) {
+        return;
+    }
     let current = panel.config.brightness_schedule.steps.clone();
     let rows = steps::in_order(&panel.timing.order, &current);
     let Some(step) = steps::added(&current, rows.last().copied()) else { return };
@@ -168,6 +189,9 @@ fn add_step(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
 }
 
 fn remove_step(panel: &mut Panel, minute: u32, window: &mut Window, cx: &mut Context<Panel>) {
+    if !panel.timing.step_click(Instant::now()) {
+        return;
+    }
     let kept = steps::removed(&panel.config.brightness_schedule.steps, minute);
     panel.timing.order.retain(|m| *m != minute);
     save_steps(panel, &kept, window, cx);
@@ -220,7 +244,7 @@ fn times(current: u32, taken: &[u32]) -> Vec<Choice> {
 }
 
 fn step_row(
-    step: Step,
+    (number, step): (usize, Step),
     taken: &[u32],
     only: bool,
     panel: &mut Panel,
@@ -243,7 +267,7 @@ fn step_row(
     };
     let time = ui::select(
         ElementId::Name(format!("step-time-{minute}").into()),
-        "Time",
+        format!("Step {number} time"),
         times(minute, taken),
         &minute.to_string(),
         TIME_WIDTH,
@@ -255,7 +279,7 @@ fn step_row(
     };
     let slider = levels::slider(panel, &key, moved, window, cx);
     let level = panel.levels.value(&key).unwrap_or(step.level);
-    let level = ui::slider_with_value(&slider, format!("{level}%"), true, "Level", p);
+    let level = ui::slider_with_value(&slider, format!("{level}%"), true, format!("Step {number} level"), p);
     let remove = ui::secondary(("step-remove", minute as usize), "", cx)
         .ghost()
         .icon(Icon::new(assets::IconName::X))
@@ -323,8 +347,8 @@ fn schedule_section(panel: &mut Panel, window: &mut Window, cx: &mut Context<Pan
         rows.push(row("Smooth transition", Some("Glide from one step to the next".into()), switch, p));
         let shown = steps::in_order(&panel.timing.order, &kept);
         let used: Vec<u32> = shown.iter().map(|s| s.minute).collect();
-        for step in &shown {
-            rows.push(step_row(*step, &used, shown.len() <= 1, panel, window, cx));
+        for (at, step) in shown.iter().enumerate() {
+            rows.push(step_row((at + 1, *step), &used, shown.len() <= 1, panel, window, cx));
         }
         rows.push(step_footer(shown.len() >= Schedule::MAX_STEPS, cx));
         let hint = text_style(div(), tokens::CAPTION)
@@ -459,4 +483,21 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         body = body.child(timeout_section(power, cx));
     }
     body
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: it would bring in gpui's own `test` attribute.
+    use super::{STEP_CLICK_GAP, Timing};
+    use std::time::Instant;
+
+    #[test]
+    fn a_second_click_on_remove_or_add_within_half_a_second_is_ignored() {
+        let mut timing = Timing::default();
+        let start = Instant::now();
+        assert!(timing.step_click(start));
+        assert!(!timing.step_click(start + STEP_CLICK_GAP / 2));
+        // The ignored click doesn't push the gap out.
+        assert!(timing.step_click(start + STEP_CLICK_GAP));
+    }
 }

@@ -111,6 +111,7 @@ fn run(owner: isize, queue: Receiver<Job>) {
         let stale = stale.into_iter().zip(merged).map(|(a, b)| a || b);
         for (job, stale) in batch.into_iter().zip(stale) {
             let done = if stale {
+                log::info!("ddc: {:?}: dropped, a newer one replaced it", job.work);
                 Finished { reply: job.reply, result: Ok(json!({ "ok": true, "superseded": true })), caps: None }
             } else {
                 work(&mut engine, &mut no_codes, job)
@@ -131,6 +132,20 @@ fn failed(reply: Sender<Reply>, why: impl Into<String>) -> Finished {
 
 /// Do one request.
 fn work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Finished {
+    let what =
+        matches!(job.work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. }).then(|| format!("{:?}", job.work));
+    let done = do_work(engine, no_codes, job);
+    if let Some(what) = what {
+        let how = match &done.result {
+            Ok(_) => "done".to_string(),
+            Err(e) => format!("refused, {}", e.message),
+        };
+        log::info!("ddc: {what}: {how}");
+    }
+    done
+}
+
+fn do_work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Finished {
     let Job { work, ctx, reply } = job;
     let (screens, keys) = ctx.screens();
     let prefs = |id: &str| screens.get(id).cloned();
@@ -213,6 +228,9 @@ pub(super) fn ask(app: &App, work: Work, reply: Sender<Reply>) -> Option<Reply> 
         ids: app.mons.iter().map(|m| m.id.clone()).chain(app.inactive.iter().map(|s| s.id.clone())).collect(),
         by_key: app.cfg.screens.clone(),
     };
+    if matches!(work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. }) {
+        log::info!("ddc: asked {work:?}");
+    }
     let owner = app.hwnd.0 as isize;
     let queue = WORKER.get_or_init(|| {
         let (queue, jobs) = std::sync::mpsc::channel();

@@ -50,6 +50,29 @@ impl Levels {
         self.sending.remove(key);
     }
 
+    /// A value is to be sent for `key`. True: nothing is in flight, so send it now. False: a call is
+    /// on its way, and this value waits behind it in place of any that waited.
+    fn begin(&mut self, key: &Key, value: u32) -> bool {
+        match self.sending.get_mut(key) {
+            Some(waiting) => {
+                *waiting = Some(value);
+                false
+            }
+            None => {
+                self.sending.insert(key.clone(), None);
+                true
+            }
+        }
+    }
+
+    /// The call for `key` that sent `sent` was answered: the value to send next, if one waited and
+    /// differs. Otherwise the slider is free.
+    fn finish(&mut self, key: &Key, sent: u32) -> Option<u32> {
+        let next = self.sending.remove(key).flatten().filter(|next| *next != sent)?;
+        self.sending.insert(key.clone(), None);
+        Some(next)
+    }
+
     /// Show `value`, as a slider moved to it.
     pub fn show(&mut self, key: Key, value: u32) {
         self.shown.insert(key, value);
@@ -67,7 +90,9 @@ pub fn slider(
 ) -> Entity<SliderState> {
     let value = panel.levels.value(key).unwrap_or(100);
     if let Some(state) = panel.levels.sliders.get(key) {
-        if state.read(cx).value().end() as u32 != value {
+        // Not while it is being moved or its value is on its way: it shows what it was moved to.
+        let held = panel.levels.sending.contains_key(key);
+        if !held && state.read(cx).value().end() as u32 != value {
             state.update(cx, |state, cx| state.set_value(value as f32, window, cx));
         }
         return state.clone();
@@ -86,13 +111,9 @@ pub fn slider(
 pub fn send(panel: &mut Panel, key: &Key, value: u32, window: &mut Window, cx: &mut Context<Panel>) {
     panel.levels.show(key.clone(), value);
     cx.notify();
-    // A call is on its way: this value goes after it, in place of any that waited.
-    if let Some(waiting) = panel.levels.sending.get_mut(key) {
-        *waiting = Some(value);
-        return;
+    if panel.levels.begin(key, value) {
+        call(panel, key.clone(), value, window, cx);
     }
-    panel.levels.sending.insert(key.clone(), None);
-    call(panel, key.clone(), value, window, cx);
 }
 
 fn call(panel: &Panel, key: Key, value: u32, window: &mut Window, cx: &mut Context<Panel>) {
@@ -111,12 +132,53 @@ fn call(panel: &Panel, key: Key, value: u32, window: &mut Window, cx: &mut Conte
                 super::monitor_controls::load(panel, false, window, cx);
             }
         }
-        match panel.levels.sending.remove(&key).flatten() {
-            Some(next) if next != value => {
-                panel.levels.sending.insert(key.clone(), None);
-                call(panel, key, next, window, cx);
-            }
-            _ => {}
+        if let Some(next) = panel.levels.finish(&key, value) {
+            call(panel, key, next, window, cx);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: it would bring in gpui's own `test` attribute.
+    use super::{Key, Levels};
+
+    fn key() -> Key {
+        ("m".to_string(), 0x12)
+    }
+
+    #[test]
+    fn one_call_is_in_flight_and_only_the_newest_value_waits_behind_it() {
+        let mut levels = Levels::default();
+        assert!(levels.begin(&key(), 50));
+        assert!(!levels.begin(&key(), 60) && !levels.begin(&key(), 70));
+        // The first answer: the newest value goes next, and the slider stays held.
+        assert_eq!(levels.finish(&key(), 50), Some(70));
+        assert!(!levels.begin(&key(), 80));
+        assert_eq!(levels.finish(&key(), 70), Some(80));
+        // Nothing waited: the slider is free, and the next value is sent at once.
+        assert_eq!(levels.finish(&key(), 80), None);
+        assert!(levels.begin(&key(), 90));
+    }
+
+    #[test]
+    fn a_value_that_waited_and_matches_the_one_sent_is_not_sent_again() {
+        let mut levels = Levels::default();
+        assert!(levels.begin(&key(), 50));
+        assert!(!levels.begin(&key(), 60) && !levels.begin(&key(), 50));
+        assert_eq!(levels.finish(&key(), 50), None);
+        assert!(levels.begin(&key(), 50));
+    }
+
+    #[test]
+    fn what_the_screen_says_doesnt_move_a_slider_that_is_held() {
+        let mut levels = Levels::default();
+        levels.show(key(), 40);
+        assert!(levels.begin(&key(), 40));
+        levels.read(key(), 80);
+        assert_eq!(levels.value(&key()), Some(40));
+        levels.finish(&key(), 40);
+        levels.read(key(), 80);
+        assert_eq!(levels.value(&key()), Some(80));
+    }
 }

@@ -5,6 +5,7 @@ use super::ddc::{self, DdcError};
 use super::prefs::ScreenPrefs;
 use super::vcp::{BrightnessView, How};
 use super::{veil, wmi};
+use crate::log;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -114,11 +115,16 @@ impl Engine {
     fn apply(&mut self, id: &str, prefs: &ScreenPrefs, pct: u32) -> Result<(), String> {
         let known = self.known.get_mut(id).ok_or("That screen isn't in use")?;
         match known.how {
-            How::Software => veil::set(id, pct),
+            How::Software => {
+                log::info!("veil: {id} to {pct}%");
+                veil::set(id, pct)
+            }
             How::Builtin => {
                 let instance = known.wmi.clone().ok_or("That screen isn't in use")?;
                 let _bus = ddc::bus();
-                wmi::set_brightness(instance, prefs.range.to_hw(pct))?;
+                let result = wmi::set_brightness(instance, prefs.range.to_hw(pct));
+                log::info!("wmi write: {id} to {}% (slider {pct}%): {result:?}", prefs.range.to_hw(pct));
+                result?;
             }
             _ => match ddc::set_brightness(id, prefs, pct) {
                 Ok(()) => {}

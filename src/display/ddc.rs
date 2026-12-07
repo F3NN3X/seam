@@ -8,6 +8,7 @@ use super::modes::gdi_name;
 use super::prefs::ScreenPrefs;
 use super::vcp::{Vcp, parse_caps, percent, read_codes};
 use super::wmi;
+use crate::log;
 use crate::monitors::{target_info, wstr};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -232,7 +233,10 @@ pub fn read_brightness(targets: &[Target], prefs: &dyn Fn(&str) -> ScreenPrefs) 
 
 /// Set a screen's brightness, as the slider's value.
 pub fn set_brightness(id: &str, prefs: &ScreenPrefs, pct: u32) -> Ddc<()> {
-    on_screen(id, prefs, |max, h| set_level(max, id, h, prefs.brightness_code(), prefs.range.to_hw(pct)))?
+    let (code, to) = (prefs.brightness_code(), prefs.range.to_hw(pct));
+    let result = on_screen(id, prefs, |max, h| set_level(max, id, h, code, to)).and_then(|r| r);
+    log::info!("ddc write: {id} code {code:#04x} to {to}% (slider {pct}%): {result:?}");
+    result
 }
 
 /// The codes the screen lists in its MCCS capabilities string, with the values each setting with a
@@ -271,10 +275,15 @@ pub fn values(id: &str, prefs: &ScreenPrefs, codes: &[u8]) -> Ddc<Vec<(u8, Optio
 
 /// Send a raw value, for a setting with a list of values.
 pub fn set_value(id: &str, prefs: &ScreenPrefs, code: u8, value: u32) -> Ddc<()> {
-    on_screen(id, prefs, |_, h| unsafe { SetVCPFeature(h, code, value) } != 0)?.then_some(()).ok_or(DdcError::Refused)
+    let result = on_screen(id, prefs, |_, h| unsafe { SetVCPFeature(h, code, value) } != 0)
+        .and_then(|sent| sent.then_some(()).ok_or(DdcError::Refused));
+    log::info!("ddc write: {id} code {code:#04x} value {value}: {result:?}");
+    result
 }
 
 /// Set a continuous code to `pct` % of its range.
 pub fn set_percent(id: &str, prefs: &ScreenPrefs, code: u8, pct: u32) -> Ddc<()> {
-    on_screen(id, prefs, |max, h| set_level(max, id, h, code, pct))?
+    let result = on_screen(id, prefs, |max, h| set_level(max, id, h, code, pct)).and_then(|r| r);
+    log::info!("ddc write: {id} code {code:#04x} to {pct}%: {result:?}");
+    result
 }

@@ -29,18 +29,26 @@ pub struct Colors {
 /// Ask the tray for a screen's profiles.
 fn load(panel: &mut Panel, id: String, window: &mut Window, cx: &mut Context<Panel>) {
     panel.colors.asked.insert(id.clone());
-    panel.call("color.list", json!({ "id": id }), window, cx, move |panel, result, _, cx| {
+    panel.call("color.list", json!({ "id": id }), window, cx, move |panel, result, window, cx| {
         panel.colors.asked.remove(&id);
-        if let Some(list) = result.ok().and_then(|v| serde_json::from_value::<ColorList>(v).ok()) {
-            panel.colors.lists.insert(id, list);
-            cx.notify();
+        match result {
+            Ok(v) => {
+                if let Ok(list) = serde_json::from_value::<ColorList>(v) {
+                    panel.colors.lists.insert(id, list);
+                    cx.notify();
+                }
+            }
+            Err(e) => window.push_notification(refusal("Color profiles not read", &error_text(&e)), cx),
         }
     });
 }
 
 /// Ask for the profiles of the screen the page shows, unless they are known or on their way.
 pub fn ensure(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
-    let Some(id) = chosen(panel).map(|at| panel.display[at].id.clone()) else { return };
+    // A screen that is off has no profiles to read.
+    let Some(id) = chosen(panel).map(|at| &panel.display[at]).filter(|s| s.active).map(|s| s.id.clone()) else {
+        return;
+    };
     if !panel.colors.lists.contains_key(&id) && !panel.colors.asked.contains(&id) {
         load(panel, id, window, cx);
     }
@@ -74,6 +82,7 @@ fn send(
 pub fn make_default(panel: &mut Panel, id: &str, file: &str, hdr: bool, window: &mut Window, cx: &mut Context<Panel>) {
     let list = panel.colors.lists.get(id).cloned().unwrap_or_default();
     let before = list.profiles.iter().find(|p| p.default && p.hdr == hdr).map(|p| p.file.clone());
+    let was_per_user = list.per_user;
     let name = list.profiles.iter().find(|p| p.file == file).map_or(file, |p| p.name.as_str()).to_string();
     let number = panel.display.iter().find(|s| s.id == id).map_or(0, |s| s.number);
     let (screen, file) = (id.to_string(), file.to_string());
@@ -81,13 +90,27 @@ pub fn make_default(panel: &mut Panel, id: &str, file: &str, hdr: bool, window: 
     send(panel, screen.clone(), "color.default", params, window, cx, move |panel, window, cx| {
         let what = if hdr { "the HDR profile" } else { "the default" };
         let said = format!("Made «{name}» {what} for screen {number}");
-        let Some(before) = before.filter(|b| *b != file) else {
+        let Some(before) = before.filter(|b| !b.eq_ignore_ascii_case(&file)) else {
             window.push_notification(Notification::new().message(said), cx);
             return;
         };
         let back = move |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| {
             let params = json!({ "id": screen, "file": before, "hdr": hdr });
-            send(panel, screen.clone(), "color.default", params, window, cx, |_, _, _| {});
+            // Making a default turns "use my settings" on, so going back turns it off if it was.
+            let (id, off) = (screen.clone(), !hdr && !was_per_user);
+            send(panel, screen.clone(), "color.default", params, window, cx, move |panel, window, cx| {
+                if off {
+                    send(
+                        panel,
+                        id.clone(),
+                        "color.per_user",
+                        json!({ "id": id, "on": false }),
+                        window,
+                        cx,
+                        |_, _, _| {},
+                    );
+                }
+            });
         };
         panel.offer_undo(said, back, window, cx);
     });
@@ -131,7 +154,7 @@ fn ask_to_uninstall(id: String, file: String, name: String, window: &mut Window,
             .child(
                 text_style(div(), tokens::BODY)
                     .text_color(p.text_secondary)
-                    .child("Windows deletes the file. Screens that use it go back to their default"),
+                    .child("Windows deletes the file for every account, and Seam can't bring it back"),
             )
             .footer(
                 DialogFooter::new()

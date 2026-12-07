@@ -5,6 +5,9 @@
 pub const MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 const HEADER: usize = 128;
+/// The most of a description Seam reads, in bytes, and of a name it keeps, in characters.
+const MAX_TEXT: usize = 512;
+const MAX_NAME: usize = 100;
 
 /// A profile file name: bare, no folder, ending in `.icc` or `.icm`.
 pub fn is_profile_name(file: &str) -> bool {
@@ -25,7 +28,10 @@ pub fn name_of(bytes: &[u8], file: &str) -> Result<String, &'static str> {
     if bytes.len() as u64 > MAX_BYTES {
         return Err("That file is too big to be a color profile");
     }
-    if bytes.len() < HEADER + 4 || be32(bytes, 0) != Some(bytes.len()) || bytes[36..40] != *b"acsp" {
+    if bytes.len() < HEADER + 4
+        || !be32(bytes, 0).is_some_and(|size| (HEADER + 4..=bytes.len()).contains(&size))
+        || bytes[36..40] != *b"acsp"
+    {
         return Err("That file isn't a color profile");
     }
     // A monitor profile, or a color space profile such as sRGB.
@@ -33,7 +39,11 @@ pub fn name_of(bytes: &[u8], file: &str) -> Result<String, &'static str> {
         return Err("That color profile isn't for a screen");
     }
     let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-    Ok(description(bytes).filter(|d| !d.is_empty()).unwrap_or_else(|| stem.to_string()))
+    let clean = |text: String| -> String {
+        let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).take(MAX_NAME).collect();
+        text.trim().to_string()
+    };
+    Ok(description(bytes).map(clean).filter(|d| !d.is_empty()).unwrap_or_else(|| stem.to_string()))
 }
 
 /// The `desc` tag's text: an ICC v2 `desc` or a v4 `mluc`.
@@ -49,7 +59,7 @@ fn description(b: &[u8]) -> Option<String> {
     let data = b.get(tag.0..tag.0.checked_add(tag.1)?)?;
     match data.get(..4)? {
         b"desc" => {
-            let len = be32(data, 8)?;
+            let len = be32(data, 8)?.min(MAX_TEXT);
             let text = data.get(12..12usize.checked_add(len)?)?;
             Some(String::from_utf8_lossy(text).trim_end_matches('\0').trim().to_string())
         }
@@ -59,7 +69,7 @@ fn description(b: &[u8]) -> Option<String> {
             let record = |i: usize| -> Option<(bool, String)> {
                 let at = 16usize.checked_add(i.checked_mul(size)?)?;
                 let rec = data.get(at..at.checked_add(12)?)?;
-                let (len, from) = (be32(rec, 4)?, be32(rec, 8)?);
+                let (len, from) = (be32(rec, 4)?.min(MAX_TEXT), be32(rec, 8)?);
                 let utf16: Vec<u16> = data
                     .get(from..from.checked_add(len)?)?
                     .as_chunks::<2>()
@@ -163,14 +173,27 @@ mod tests {
         assert!(name_of(&good, "a.icc").is_ok());
         assert!(name_of(&profile(b"spac", &v2("x")), "a.icc").is_ok());
         assert!(name_of(&profile(b"prtr", &v2("x")), "a.icc").is_err(), "a printer profile");
-        let mut size = good.clone();
-        size.push(0);
-        assert!(name_of(&size, "a.icc").is_err(), "the size field disagrees");
+        let mut padded = good.clone();
+        padded.push(0);
+        assert!(name_of(&padded, "a.icc").is_ok(), "trailing bytes after the size the header gives");
+        assert!(name_of(&good[..good.len() - 1], "a.icc").is_err(), "cut short of the size the header gives");
         assert!(name_of(&good[..100], "a.icc").is_err(), "cut off in the header");
         let mut sig = good.clone();
         sig[36..40].copy_from_slice(b"nope");
         assert!(name_of(&sig, "a.icc").is_err());
         assert!(name_of(&[], "a.icc").is_err());
+    }
+
+    #[test]
+    fn a_long_description_is_cut_and_its_control_characters_go() {
+        let long = profile(b"mntr", &v2(&"x".repeat(400)));
+        assert_eq!(name_of(&long, "a.icc").unwrap().len(), 100);
+        let lines = profile(
+            b"mntr",
+            &v2("one
+two"),
+        );
+        assert_eq!(name_of(&lines, "a.icc").as_deref(), Ok("one two"));
     }
 
     #[test]

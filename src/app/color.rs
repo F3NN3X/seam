@@ -4,7 +4,7 @@
 use super::*;
 use seam::display::color::ColorList;
 use seam::display::icc;
-use seam::display::wcs::{self, Target};
+use seam::display::wcs::{self, Target, Which};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::mpsc::Receiver;
@@ -31,7 +31,8 @@ fn run(queue: Receiver<Job>) {
     while let Ok(Job { work, reply }) = queue.recv() {
         let writes = !matches!(work, Work::List { .. });
         let done = do_work(&work);
-        if writes {
+        // A read is logged only when it fails.
+        if writes || done.is_err() {
             let how = match &done {
                 Ok(_) => "done".to_string(),
                 Err(e) => format!("refused, {}", e.message),
@@ -48,40 +49,30 @@ fn do_work(work: &Work) -> Reply {
     let targets = wcs::targets();
     let find = |id: &str| targets.iter().find(|t| t.id.eq_ignore_ascii_case(id)).ok_or_else(|| NOT_ON.to_string());
     let done = |result: Result<serde_json::Value, String>| result.or_else(refused);
+    let ok = |()| json!({ "ok": true });
     match work {
-        Work::List { id } => done(Ok(match find(id) {
-            Ok(t) => json!(list(t)),
-            // A screen that is off has nothing tied to it.
-            Err(_) => json!(ColorList::default()),
-        })),
+        Work::List { id } => done(find(id).and_then(list).map(|list| json!(list))),
         Work::Add { id, path } => done(find(id).and_then(|t| add(t, path))),
-        Work::Default { id, file, hdr } => {
-            done(find(id).and_then(|t| wcs::make_default(t, file, *hdr)).map(|()| json!({ "ok": true })))
-        }
-        Work::Remove { id, file } => done(find(id).and_then(|t| wcs::untie(t, file)).map(|()| json!({ "ok": true }))),
-        Work::Uninstall { file } => done(uninstall(&targets, file).map(|()| json!({ "ok": true }))),
-        Work::PerUser { id, on } => {
-            done(find(id).and_then(|t| wcs::set_per_user(t, *on)).map(|()| json!({ "ok": true })))
-        }
+        Work::Default { id, file, hdr } => done(find(id).and_then(|t| wcs::make_default(t, file, *hdr)).map(ok)),
+        Work::Remove { id, file } => done(find(id).and_then(|t| wcs::untie(t, file, Which::Sdr)).map(ok)),
+        Work::Uninstall { file } => done(uninstall(&targets, file).map(ok)),
+        Work::PerUser { id, on } => done(find(id).and_then(|t| wcs::set_per_user(t, *on)).map(ok)),
     }
 }
 
-fn list(t: &Target) -> ColorList {
-    let raw = wcs::read(t);
-    ColorList { per_user: raw.per_user, profiles: raw.view(wcs::name_of), hdr_capable: t.hdr_capable }
+fn list(t: &Target) -> Result<ColorList, String> {
+    let raw = wcs::read(t)?;
+    Ok(ColorList { per_user: raw.per_user, profiles: raw.view(wcs::name_of), hdr_capable: t.hdr_capable })
 }
 
 /// Check a profile file, then add it to the screen, as its default if the screen had none.
 fn add(t: &Target, path: &str) -> Result<serde_json::Value, String> {
     let path = PathBuf::from(path);
     let file = path.file_name().and_then(|f| f.to_str()).ok_or("That isn't a color profile file")?;
-    let size = std::fs::metadata(&path).map_err(|_| "Seam couldn't read that file".to_string())?.len();
-    if size > icc::MAX_BYTES {
-        return Err("That file is too big to be a color profile".into());
-    }
-    let bytes = std::fs::read(&path).map_err(|_| "Seam couldn't read that file".to_string())?;
+    let bytes = wcs::read_local(&path)?;
     icc::name_of(&bytes, file)?;
-    let had_default = wcs::read(t).default_file().is_some();
+    // A default that couldn't be read is not a screen with none.
+    let had_default = wcs::read(t)?.default_file().is_some();
     let file = wcs::add(t, &bytes, &path)?;
     if !had_default {
         wcs::make_default(t, &file, false)?;
@@ -89,16 +80,27 @@ fn add(t: &Target, path: &str) -> Result<serde_json::Value, String> {
     Ok(json!({ "ok": true, "file": file }))
 }
 
-/// Take a profile out of Windows, unless more than one screen uses it. The one that does has it
-/// taken off first.
+/// Take a profile out of Windows, if it is a screen profile that no more than one screen uses and
+/// that isn't set for every account. The screen that has it has it taken off first.
 fn uninstall(targets: &[Target], file: &str) -> Result<(), String> {
-    let users: Vec<&Target> = targets.iter().filter(|t| wcs::read(t).uses(file)).collect();
-    if users.len() > 1 {
+    wcs::installed_name(file)?;
+    const EVERYONE: &str = "That profile is set for every account, and only Windows can remove it";
+    let mut users = Vec::new();
+    for t in targets {
+        let raw = wcs::read(t)?;
+        let everyone = raw.system.iter().chain(raw.system_default.iter()).any(|f| f.eq_ignore_ascii_case(file));
+        if everyone {
+            return Err(EVERYONE.into());
+        }
+        if raw.uses(file) {
+            users.push(t);
+        }
+    }
+    if users.len() > 1 || wcs::used_elsewhere(targets, file) {
         return Err("Another screen uses this profile".into());
     }
     for t in users {
-        // One for every account stays tied, and removing the file will say if that is a problem.
-        let _ = wcs::untie(t, file);
+        wcs::untie(t, file, Which::Both)?;
     }
     wcs::uninstall(file)
 }

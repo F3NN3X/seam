@@ -57,7 +57,7 @@ impl Levels {
 
     /// A value is to be sent for `key`. True: nothing is in flight, so send it now. False: a call is
     /// on its way, and this value waits behind it in place of any that waited.
-    fn begin(&mut self, key: &Key, value: u32) -> bool {
+    pub(super) fn begin(&mut self, key: &Key, value: u32) -> bool {
         match self.sending.get_mut(key) {
             Some(waiting) => {
                 *waiting = Some(value);
@@ -72,7 +72,7 @@ impl Levels {
 
     /// The call for `key` that sent `sent` was answered: the value to send next, if one waited and
     /// differs. Otherwise the slider is free.
-    fn finish(&mut self, key: &Key, sent: u32) -> Option<u32> {
+    pub(super) fn finish(&mut self, key: &Key, sent: u32) -> Option<u32> {
         let next = self.sending.remove(key).flatten().filter(|next| *next != sent)?;
         self.sending.insert(key.clone(), None);
         Some(next)

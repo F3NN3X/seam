@@ -106,7 +106,7 @@ pub fn select(
                 let item = item.checked(choice.key == selected).disabled(choice.disabled);
                 menu = menu.item(item.on_click(move |_, window, cx| pick(&key, window, cx)));
             }
-            if options.len() > SCROLLS_PAST {
+            if options.iter().filter(|c| !c.unlisted).count() > SCROLLS_PAST {
                 menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
             }
             menu

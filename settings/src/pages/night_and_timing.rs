@@ -10,6 +10,7 @@ use crate::ui::{self, Choice, Row, card, row, section};
 use gpui_kit::component::button::ButtonVariants;
 use gpui_kit::component::{Disableable, Icon, WindowExt};
 use gpui_kit::*;
+use seam::api::CallError;
 use seam::display::nightlight::{Mode, NightView};
 use seam::display::schedule::{Schedule, Step, clock};
 use seam::display::screen_off::{self, ScreenOffView};
@@ -28,6 +29,8 @@ const NIGHT_LIGHT_SETTINGS: &str = "ms-settings:nightlight";
 pub struct Timing {
     night: Option<NightView>,
     power: Option<ScreenOffView>,
+    /// Why Night light couldn't be read, shown in its card.
+    night_error: Option<String>,
     /// The minute of each step row, in the order drawn. Kept while the page is open, so a row stays where
     /// it is after its time changes, and sorted again the next time the page opens.
     order: Vec<u32>,
@@ -50,18 +53,27 @@ pub fn open(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
     for step in &steps {
         panel.levels.show(step_key(step.minute), step.level);
     }
-    load(panel, window, cx);
+    load(panel, true, window, cx);
 }
 
-/// Ask the tray for Night light and the screen timeout.
-fn load(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
-    panel.call("night.state", json!({}), window, cx, |panel, result, window, cx| match result {
+/// Ask the tray for Night light and the screen timeout. `loud` says why when it can't, as opening the page
+/// does; after a refused change the notice for it is the only one.
+fn load(panel: &Panel, loud: bool, window: &mut Window, cx: &mut Context<Panel>) {
+    panel.call("night.state", json!({}), window, cx, move |panel, result, window, cx| match result {
         Ok(v) => learn_night(panel, v, cx),
-        Err(e) => window.push_notification(refusal("Night light not read", &error_text(&e)), cx),
+        Err(e) => {
+            if loud {
+                window.push_notification(refusal("Night light not read", &error_text(&e)), cx);
+            }
+            panel.timing.night = None;
+            panel.timing.night_error = Some(error_text(&e));
+            cx.notify();
+        }
     });
-    panel.call("power.screen_off", json!({}), window, cx, |panel, result, window, cx| match result {
+    panel.call("power.screen_off", json!({}), window, cx, move |panel, result, window, cx| match result {
         Ok(v) => learn_power(panel, v, cx),
-        Err(e) => window.push_notification(refusal("Screen timeout not read", &error_text(&e)), cx),
+        Err(e) if loud => window.push_notification(refusal("Screen timeout not read", &error_text(&e)), cx),
+        Err(_) => {}
     });
 }
 
@@ -69,6 +81,7 @@ fn learn_night(panel: &mut Panel, value: Value, cx: &mut Context<Panel>) {
     let Ok(view) = serde_json::from_value::<NightView>(value) else { return };
     panel.levels.read(strength_key(), view.strength);
     panel.timing.night = Some(view);
+    panel.timing.night_error = None;
     cx.notify();
 }
 
@@ -79,26 +92,42 @@ fn learn_power(panel: &mut Panel, value: Value, cx: &mut Context<Panel>) {
     }
 }
 
-/// Ask the tray for one change to Night light. A refusal says why, and the controls go back to what
+/// What a change to Night light answered: the new state, or why not, and the controls go back to what
 /// Windows reports.
-fn night_call(
-    panel: &Panel,
-    method: &'static str,
-    params: Value,
-    held: Option<Key>,
-    window: &mut Window,
-    cx: &mut Context<Panel>,
-) {
-    panel.call(method, params, window, cx, move |panel, result, window, cx| {
-        if let Some(key) = &held {
-            panel.levels.release(key);
+fn night_answer(panel: &mut Panel, result: Result<Value, CallError>, window: &mut Window, cx: &mut Context<Panel>) {
+    match result {
+        Ok(v) => learn_night(panel, v, cx),
+        Err(e) => {
+            window.push_notification(refusal("Night light not changed", &error_text(&e)), cx);
+            load(panel, false, window, cx);
         }
-        match result {
-            Ok(v) => learn_night(panel, v, cx),
-            Err(e) => {
-                window.push_notification(refusal("Night light not changed", &error_text(&e)), cx);
-                load(panel, window, cx);
-            }
+    }
+}
+
+/// Ask the tray for one change to Night light.
+fn night_call(panel: &Panel, method: &'static str, params: Value, window: &mut Window, cx: &mut Context<Panel>) {
+    panel.call(method, params, window, cx, night_answer);
+}
+
+/// The Strength slider moved to `value`: one call at a time, and the newest value waits behind it.
+fn move_strength(panel: &mut Panel, value: u32, window: &mut Window, cx: &mut Context<Panel>) {
+    panel.levels.show(strength_key(), value);
+    cx.notify();
+    if panel.levels.begin(&strength_key(), value) {
+        send_strength(panel, value, window, cx);
+    }
+}
+
+fn send_strength(panel: &mut Panel, value: u32, window: &mut Window, cx: &mut Context<Panel>) {
+    // With no link to the tray the call says so and never answers, so the slider is let go now.
+    if panel.client.is_none() {
+        panel.levels.finish(&strength_key(), value);
+    }
+    panel.call("night.set", json!({ "strength": value }), window, cx, move |panel, result, window, cx| {
+        let next = panel.levels.finish(&strength_key(), value);
+        night_answer(panel, result, window, cx);
+        if let Some(next) = next {
+            send_strength(panel, next, window, cx);
         }
     });
 }
@@ -108,7 +137,7 @@ fn power_call(panel: &Panel, params: Value, window: &mut Window, cx: &mut Contex
         Ok(v) => learn_power(panel, v, cx),
         Err(e) => {
             window.push_notification(refusal("Screen timeout not changed", &error_text(&e)), cx);
-            load(panel, window, cx);
+            load(panel, false, window, cx);
         }
     });
 }
@@ -153,21 +182,27 @@ fn retime_step(panel: &mut Panel, minute: u32, to: u32, window: &mut Window, cx:
     save_steps(panel, &next, window, cx);
 }
 
-/// A step's slider moved. The level shows as it moves and is saved when it is let go.
-fn move_level(
-    panel: &mut Panel,
-    minute: u32,
-    level: u32,
-    released: bool,
-    window: &mut Window,
-    cx: &mut Context<Panel>,
-) {
+/// A step's slider moved. The level shows as it moves and is saved as it goes, one call at a time, with the
+/// newest level waiting behind it, so the keyboard saves too and a drag doesn't flood.
+fn move_level(panel: &mut Panel, minute: u32, level: u32, window: &mut Window, cx: &mut Context<Panel>) {
     panel.levels.show(step_key(minute), level);
     cx.notify();
-    if released {
-        let next = steps::releveled(&panel.config.brightness_schedule.steps, minute, level);
-        save_steps(panel, &next, window, cx);
+    if panel.levels.begin(&step_key(minute), level) {
+        send_level(panel, minute, level, window, cx);
     }
+}
+
+fn send_level(panel: &mut Panel, minute: u32, level: u32, window: &mut Window, cx: &mut Context<Panel>) {
+    let key = step_key(minute);
+    if panel.client.is_none() {
+        panel.levels.finish(&key, level);
+    }
+    let next = steps::releveled(&panel.config.brightness_schedule.steps, minute, level);
+    panel.patch_then(steps::patch(&next), window, cx, move |panel, window, cx| {
+        if let Some(waiting) = panel.levels.finish(&key, level) {
+            send_level(panel, minute, waiting, window, cx);
+        }
+    });
 }
 
 /// A time Select's options: the grid, and the time itself when it isn't on it. `taken` are greyed out.
@@ -215,8 +250,8 @@ fn step_row(
         cx,
         pick,
     );
-    let moved = move |panel: &mut Panel, value, released, window: &mut Window, cx: &mut Context<Panel>| {
-        move_level(panel, minute, value, released, window, cx)
+    let moved = move |panel: &mut Panel, value, _, window: &mut Window, cx: &mut Context<Panel>| {
+        move_level(panel, minute, value, window, cx)
     };
     let slider = levels::slider(panel, &key, moved, window, cx);
     let level = panel.levels.value(&key).unwrap_or(step.level);
@@ -265,7 +300,11 @@ fn schedule_section(panel: &mut Panel, window: &mut Window, cx: &mut Context<Pan
     let p = palette(cx);
     let view = cx.entity();
     let Schedule { on, smooth, steps: kept } = panel.config.brightness_schedule.clone();
-    let about = if on { steps::summary(&kept) } else { "Change brightness on every screen through the day".into() };
+    let about = if on && !kept.is_empty() {
+        steps::summary(&kept)
+    } else {
+        "Change brightness on every screen through the day".into()
+    };
     let toggle = {
         let view = view.clone();
         move |on: bool, window: &mut Window, cx: &mut App| {
@@ -318,21 +357,13 @@ fn night_section(night: NightView, window: &mut Window, cx: &mut Context<Panel>,
     let toggle = {
         let view = view.clone();
         move |on: bool, window: &mut Window, cx: &mut App| {
-            view.update(cx, |panel, cx| night_call(panel, "night.set", json!({ "on": on }), None, window, cx));
+            view.update(cx, |panel, cx| night_call(panel, "night.set", json!({ "on": on }), window, cx));
         }
     };
     let switch = ui::switch("night-on", "Night light", night.on, window, cx, toggle);
     let key = strength_key();
-    let moved = {
-        let key = key.clone();
-        move |panel: &mut Panel, value, released, window: &mut Window, cx: &mut Context<Panel>| {
-            panel.levels.show(key.clone(), value);
-            cx.notify();
-            if released {
-                panel.levels.hold(key.clone());
-                night_call(panel, "night.set", json!({ "strength": value }), Some(key.clone()), window, cx);
-            }
-        }
+    let moved = |panel: &mut Panel, value, _, window: &mut Window, cx: &mut Context<Panel>| {
+        move_strength(panel, value, window, cx)
     };
     let slider = levels::slider(panel, &key, moved, window, cx);
     let strength = panel.levels.value(&key).unwrap_or(night.strength);
@@ -348,7 +379,7 @@ fn night_section(night: NightView, window: &mut Window, cx: &mut Context<Panel>,
                 params["start"] = json!(hours.start);
                 params["end"] = json!(hours.end);
             }
-            view.update(cx, |panel, cx| night_call(panel, "night.schedule", params, None, window, cx));
+            view.update(cx, |panel, cx| night_call(panel, "night.schedule", params, window, cx));
         }
     };
     let schedule = ui::select("night-schedule", "Schedule", options, mode_key(hours.mode), SELECT_WIDTH, cx, pick);
@@ -366,7 +397,7 @@ fn night_section(night: NightView, window: &mut Window, cx: &mut Context<Panel>,
                 let Ok(to) = to.parse::<u32>() else { return };
                 let (start, end) = if is_start { (to, hours.end) } else { (hours.start, to) };
                 let params = json!({ "mode": "set_hours", "start": start, "end": end });
-                view.update(cx, |panel, cx| night_call(panel, "night.schedule", params, None, window, cx));
+                view.update(cx, |panel, cx| night_call(panel, "night.schedule", params, window, cx));
             };
             let select = ui::select(id, title, times(at, &[]), &at.to_string(), TIME_WIDTH, cx, pick);
             rows.push(row(title, None, select, p));
@@ -389,11 +420,12 @@ fn timeout_row(
         .into_iter()
         .map(|c| {
             let choice = Choice::new(c.seconds.to_string(), c.label);
-            if c.listed { choice } else { choice.muted().unlisted() }
+            if c.listed { choice } else { choice.muted() }
         })
         .collect();
     let pick = move |to: &str, window: &mut Window, cx: &mut App| {
-        let Ok(to) = to.parse::<u32>() else { return };
+        // The value already set, which may be off the list, is not written again.
+        let Some(to) = to.parse::<u32>().ok().filter(|t| *t != seconds) else { return };
         view.update(cx, |panel, cx| power_call(panel, json!({ field: to }), window, cx));
     };
     let select = ui::select(id, title, options, &seconds.to_string(), SELECT_WIDTH, cx, pick);
@@ -412,11 +444,16 @@ fn timeout_section(power: ScreenOffView, cx: &mut Context<Panel>) -> AnyElement 
 }
 
 pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -> impl IntoElement + use<> {
-    let header = ui::page_header_with("Night and timing", None, div(), cx);
+    let p = palette(cx);
+    let subtitle = "Brightness through the day, Night light and when screens turn off";
+    let header = ui::page_header("Night and timing", subtitle, None, p, cx);
     let mut body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
     body = body.child(schedule_section(panel, window, cx));
     if let Some(night) = panel.timing.night {
         body = body.child(night_section(night, window, cx, panel));
+    } else if let Some(why) = panel.timing.night_error.clone() {
+        let p = palette(cx);
+        body = body.child(section("Night light", ui::note(why, None, p), p));
     }
     if let Some(power) = panel.timing.power {
         body = body.child(timeout_section(power, cx));

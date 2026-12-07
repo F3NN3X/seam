@@ -18,9 +18,15 @@ pub fn grid() -> impl Iterator<Item = u32> {
 
 /// The steps in the order the rows show them: the order kept so far, then any step it doesn't know, as the config has them (sorted).
 pub fn in_order(order: &[u32], steps: &[Step]) -> Vec<Step> {
-    let known = order.iter().filter_map(|m| steps.iter().find(|s| s.minute == *m).copied());
+    let mut seen = Vec::new();
+    let known = order.iter().filter(move |m| {
+        let first = !seen.contains(*m);
+        seen.push(**m);
+        first
+    });
+    let known: Vec<Step> = known.filter_map(|m| steps.iter().find(|s| s.minute == *m).copied()).collect();
     let rest = steps.iter().filter(|s| !order.contains(&s.minute)).copied();
-    known.chain(rest).collect()
+    known.into_iter().chain(rest).collect()
 }
 
 /// The step "Add a step" makes: an hour after the last row, at its level, or the next free time of the grid
@@ -114,6 +120,12 @@ mod tests {
         let steps = [step(30, 4), step(60, 1), step(120, 2), step(600, 3)];
         let got: Vec<u32> = in_order(&[600, 60], &steps).iter().map(|s| s.minute).collect();
         assert_eq!(got, [600, 60, 30, 120]);
+    }
+
+    #[test]
+    fn a_minute_twice_in_the_order_is_drawn_once() {
+        let got: Vec<u32> = in_order(&[60, 60], &[step(60, 1)]).iter().map(|s| s.minute).collect();
+        assert_eq!(got, [60]);
     }
 
     #[test]

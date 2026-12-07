@@ -328,10 +328,13 @@ pub(super) fn is_input_menu(id: usize) -> bool {
 
 /// "Switch input", from a shortcut or the tray menu: the screen with this key goes to the other
 /// input of its pair, asked for off the tray thread and not answered to anyone.
-pub(super) fn switch_from_key(app: &App, key: &str) {
+pub(super) fn switch_from_key(app: &mut App, key: &str) {
     let Some(screen) = paired_screens(app).into_iter().find(|s| s.key == key) else { return };
     let (reply, _) = std::sync::mpsc::channel();
-    let _ = ask(app, Work::SwitchInput { id: screen.id, announce: true }, reply);
+    // A refusal before the worker took it (busy, not connected) says why too.
+    if let Some(Err(e)) = ask(app, Work::SwitchInput { id: screen.id, announce: true }, reply) {
+        notify(app, "Input not switched", &e.message, BalloonAction::None);
+    }
 }
 
 const NOT_CONNECTED: &str = "That screen isn't connected";

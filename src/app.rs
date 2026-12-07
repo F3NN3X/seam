@@ -1,5 +1,6 @@
 //! Tray app: owns config, tracks monitor changes, runs the hook and the overlay.
 
+mod color;
 mod commands;
 mod ddc;
 mod displays;

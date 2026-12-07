@@ -334,6 +334,35 @@ pub enum Command {
         code: u8,
         value: u32,
     },
+    /// `color.list`: the color profiles tied to a screen.
+    ColorList {
+        id: String,
+    },
+    /// `color.add`: a profile file, tied to a screen and installed if Windows doesn't have it.
+    ColorAdd {
+        id: String,
+        path: String,
+    },
+    /// `color.default`: a profile becomes the screen's default, or with `hdr` its HDR one.
+    ColorDefault {
+        id: String,
+        file: String,
+        hdr: bool,
+    },
+    /// `color.remove`: take a profile off a screen.
+    ColorRemove {
+        id: String,
+        file: String,
+    },
+    /// `color.uninstall`: take a profile out of Windows, if no other screen uses it.
+    ColorUninstall {
+        file: String,
+    },
+    /// `color.per_user`: a screen uses the account's own profiles, or the ones for every account.
+    ColorPerUser {
+        id: String,
+        on: bool,
+    },
     /// `displays.off`: every screen goes to sleep.
     DisplaysOff,
     /// `screen.prefs`: a screen's own settings, by its key.
@@ -470,6 +499,7 @@ pub const MCP_OFF: &str = "Assistant access is off in Seam, General";
 pub type Rejected = (Value, RpcError);
 
 mod client;
+mod color;
 mod ddc;
 mod parse;
 

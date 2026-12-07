@@ -132,6 +132,13 @@ fn ask_screens(app: &App, work: ddc::Work, reply: Sender<Reply>) {
     }
 }
 
+/// Hand a request about color profiles to their worker, which answers it.
+fn ask_color(work: color::Work, reply: Sender<Reply>) {
+    if let Some(refusal) = color::ask(work, reply.clone()) {
+        let _ = reply.send(refusal);
+    }
+}
+
 /// Run one command and answer it, unless a worker will answer it later.
 pub(super) fn run_command(app: &mut App, queued: Queued) {
     let Queued { command, reply, panel, client, assistant } = queued;
@@ -183,6 +190,12 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
         Command::DdcCaps { id, refresh } => return ask_screens(app, ddc::Work::Caps { id, refresh }, reply),
         Command::DdcValues { id, all } => return ask_screens(app, ddc::Work::Values { id, all }, reply),
         Command::DdcSet { id, code, value } => return ask_screens(app, ddc::Work::Code { id, code, value }, reply),
+        Command::ColorList { id } => return ask_color(color::Work::List { id }, reply),
+        Command::ColorAdd { id, path } => return ask_color(color::Work::Add { id, path }, reply),
+        Command::ColorDefault { id, file, hdr } => return ask_color(color::Work::Default { id, file, hdr }, reply),
+        Command::ColorRemove { id, file } => return ask_color(color::Work::Remove { id, file }, reply),
+        Command::ColorUninstall { file } => return ask_color(color::Work::Uninstall { file }, reply),
+        Command::ColorPerUser { id, on } => return ask_color(color::Work::PerUser { id, on }, reply),
         Command::DisplaysOff => {
             ddc::displays_off();
             Ok(json!({ "ok": true }))

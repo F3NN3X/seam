@@ -194,6 +194,12 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "ddc.caps" => ddc::caps(p)?,
         "ddc.values" => ddc::values(p)?,
         "ddc.set" => ddc::set(p)?,
+        "color.list" => color::list(p)?,
+        "color.add" => color::add(p)?,
+        "color.default" => color::default(p)?,
+        "color.remove" => color::remove(p)?,
+        "color.uninstall" => color::uninstall(p)?,
+        "color.per_user" => color::per_user(p)?,
         "displays.off" => Command::DisplaysOff,
         "screen.prefs" => ddc::prefs(p)?,
         "autoapply.set" => Command::AutoApplySet(on_param(p)?),
@@ -715,6 +721,12 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::DdcCaps { .. }
         | Command::DdcValues { .. }
         | Command::DdcSet { .. }
+        | Command::ColorList { .. }
+        | Command::ColorAdd { .. }
+        | Command::ColorDefault { .. }
+        | Command::ColorRemove { .. }
+        | Command::ColorUninstall { .. }
+        | Command::ColorPerUser { .. }
         | Command::ScreenPrefs { .. } => peer.panel || peer.own_image,
         _ => true,
     };

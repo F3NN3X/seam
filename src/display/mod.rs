@@ -11,8 +11,10 @@ use std::time::Duration;
 pub mod brightness;
 #[cfg(windows)]
 mod ccd;
+pub mod color;
 #[cfg(windows)]
 pub mod ddc;
+pub mod icc;
 pub mod identity;
 #[cfg(windows)]
 mod modes;
@@ -21,6 +23,8 @@ mod rules;
 pub mod vcp;
 #[cfg(windows)]
 pub mod veil;
+#[cfg(windows)]
+pub mod wcs;
 #[cfg(windows)]
 mod wmi;
 #[cfg(windows)]

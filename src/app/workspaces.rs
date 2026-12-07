@@ -7,6 +7,7 @@ mod assist;
 mod capture;
 mod close;
 mod copy;
+mod display;
 mod in_use;
 mod join;
 mod moved;
@@ -21,6 +22,7 @@ pub(super) use assist::{create_workspace, edit_workspace};
 pub(super) use capture::{captured, quick_save, start_capture, undo_quick_save, update_from_panel, update_workspace};
 pub(super) use close::{Ask, Closing, Minimized, closed, start_close, start_close_here, undo_minimize};
 pub(super) use copy::copy_from_desk;
+pub(in crate::app) use display::{DisplayJob, WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled};
 pub(in crate::app) use in_use::InUse;
 pub(super) use in_use::{
     OnScreen, choose_in_use, detected_in_use, drift_checked, drift_due, forget_deleted, in_use_ids, live_of, meant,
@@ -227,6 +229,21 @@ pub(super) fn start_switch_job(
         log::info!("workspace {}: its screen isn't connected, so it isn't switched", workspace.name);
         return refused(workspace::SCOPE_GONE);
     }
+    // The screens' own settings go on first, and the windows once they are.
+    if let Some(reply) = display::defer_switch(app, &workspace, arrange_for, alongside, via) {
+        return reply;
+    }
+    switch_windows(app, workspace, arrange_for, alongside, via)
+}
+
+/// The windows of a switch: hand them to the switch worker, on the screens as they are now.
+fn switch_windows(
+    app: &mut App,
+    workspace: Workspace,
+    arrange_for: Option<Duration>,
+    alongside: bool,
+    via: Via,
+) -> Reply {
     // What a minimize took belongs to the layout this switch changes. A step and a queue of
     // Snap backs set their own after.
     app.minimized = None;

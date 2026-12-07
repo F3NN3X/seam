@@ -26,6 +26,7 @@ pub(super) enum Work {
 
 /// The screens when a request was made: every id (those in use first), and what Seam keeps for
 /// each screen by key.
+#[derive(Clone)]
 struct Ctx {
     ids: Vec<String>,
     by_key: BTreeMap<String, ScreenPrefs>,
@@ -224,20 +225,52 @@ fn set_code(id: &str, prefs: &ScreenPrefs, code: u8, value: u32) -> Result<(), S
 
 /// Queue a request for the worker. `None` when it took it and will answer.
 pub(super) fn ask(app: &App, work: Work, reply: Sender<Reply>) -> Option<Reply> {
-    let ctx = Ctx {
-        ids: app.mons.iter().map(|m| m.id.clone()).chain(app.inactive.iter().map(|s| s.id.clone())).collect(),
-        by_key: app.cfg.screens.clone(),
-    };
-    if matches!(work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. }) {
-        log::info!("ddc: asked {work:?}");
+    Asker::of(app).send(work, reply)
+}
+
+/// How long a thread off the tray's waits for the worker's answer.
+const ANSWER_WAITS: Duration = Duration::from_secs(20);
+
+/// What asking the worker needs of the tray, taken when it is made, so a thread off the tray's
+/// can ask too: the screens then, and the window the worker tells it is done.
+#[derive(Clone)]
+pub(super) struct Asker {
+    ctx: Ctx,
+    owner: isize,
+}
+
+impl Asker {
+    pub(super) fn of(app: &App) -> Asker {
+        let ctx = Ctx {
+            ids: app.mons.iter().map(|m| m.id.clone()).chain(app.inactive.iter().map(|s| s.id.clone())).collect(),
+            by_key: app.cfg.screens.clone(),
+        };
+        Asker { ctx, owner: app.hwnd.0 as isize }
     }
-    let owner = app.hwnd.0 as isize;
-    let queue = WORKER.get_or_init(|| {
-        let (queue, jobs) = std::sync::mpsc::channel();
-        let _ = std::thread::Builder::new().name("seam-ddc".into()).spawn(move || run(owner, jobs));
-        queue
-    });
-    queue.send(Job { work, ctx, reply }).is_err().then(|| busy("Couldn't start asking the screens"))
+
+    /// Queue a request. `None` when the worker took it and will answer.
+    fn send(&self, work: Work, reply: Sender<Reply>) -> Option<Reply> {
+        if matches!(work, Work::Set { .. } | Work::Step { .. } | Work::Code { .. }) {
+            log::info!("ddc: asked {work:?}");
+        }
+        let owner = self.owner;
+        let queue = WORKER.get_or_init(|| {
+            let (queue, jobs) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new().name("seam-ddc".into()).spawn(move || run(owner, jobs));
+            queue
+        });
+        let job = Job { work, ctx: self.ctx.clone(), reply };
+        queue.send(job).is_err().then(|| busy("Couldn't start asking the screens"))
+    }
+
+    /// Ask and wait for the answer, which the tray thread hands over. Never on the tray thread.
+    pub(super) fn ask(&self, work: Work) -> Reply {
+        let (reply, answer) = std::sync::mpsc::channel();
+        if let Some(refusal) = self.send(work, reply) {
+            return refusal;
+        }
+        answer.recv_timeout(ANSWER_WAITS).unwrap_or_else(|_| busy("The screens didn't answer in time"))
+    }
 }
 
 /// A worker finished requests: keep the codes it read, and answer them.

@@ -348,6 +348,21 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             sync::set_folder(app, path, take, reply.clone());
             return;
         }
+        Command::WorkspaceSwitch { id, name, alongside } => {
+            // A switch that sets the screens first takes the reply, and answers once they are set.
+            app.switch_reply = Some(reply.clone());
+            let result = start_switch(app, id.as_deref(), name.as_deref(), alongside, Via::api(panel));
+            if app.switch_reply.take().is_none() {
+                return;
+            }
+            result
+        }
+        Command::WorkspaceCaptureDisplay { id } => {
+            if let Some(refusal) = capture_display(app, &id, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
         other => command_result(app, other, panel),
     };
     let _ = reply.send(result);
@@ -440,9 +455,6 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
             Some(session) => restore_session(app, session.workspace()),
             None => Err(RpcError::new(api::NOT_FOUND, "No last session is saved for this desk")),
         },
-        Command::WorkspaceSwitch { id, name, alongside } => {
-            start_switch(app, id.as_deref(), name.as_deref(), alongside, Via::api(panel))
-        }
         Command::WorkspaceMove { id, to } => move_workspace(app, &id, to),
         Command::WorkspaceCopyFromDesk { from } => copy_from_desk(app, &from),
         Command::WorkspaceUpdate { id, workspace } => update_from_panel(app, &id, workspace),

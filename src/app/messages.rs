@@ -219,6 +219,22 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 if with_app(send_state_event).is_none() {
                     SetTimer(Some(hwnd), TIMER_STATE, 100, None);
                 }
+                // A workspace's display settings may be on the screens now.
+                if with_app(|a| display_settled(a, false)).is_none() {
+                    SetTimer(Some(hwnd), TIMER_DISPLAY_SET, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_APP_DISPLAY_SET => {
+                if with_app(|a| display_settled(a, false)).is_none() {
+                    SetTimer(Some(hwnd), TIMER_DISPLAY_SET, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_DISPLAY_SET => {
+                if with_app(|a| display_settled(a, false)).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_DISPLAY_SET);
+                }
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_DISPLAY => {
@@ -387,6 +403,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                     settle_restore_offer(a);
                     refresh(a);
                     displays::forget_stale(&a.mons);
+                    // A change Seam made itself is behind the refresh now, and a switch's windows
+                    // that waited for its display settings go on the new layout.
+                    displays::refreshed();
+                    display_settled(a, true);
                 });
                 if refreshed.is_some() {
                     let _ = KillTimer(Some(hwnd), TIMER_REFRESH);

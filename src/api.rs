@@ -185,6 +185,11 @@ pub enum Command {
     WorkspaceCapturePreview {
         into: Option<String>,
     },
+    /// `workspace.capture_display`: read what the workspace keeps of the screens' own settings
+    /// off them and save it ("Update from screens").
+    WorkspaceCaptureDisplay {
+        id: String,
+    },
     /// `workspace.add_window`: the window in front, or `hwnd`, joins the workspace with this
     /// id, or the one with this number in the desk's list. Panel or any client, never an assistant.
     WorkspaceAddWindow {

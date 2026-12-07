@@ -58,6 +58,24 @@ impl Snapshot {
         self.scales.iter().find(|(key, _)| key.eq_ignore_ascii_case(id)).map(|(_, pct)| *pct)
     }
 
+    /// The same, with a change that isn't put back taken in, so a revert of the changes made with
+    /// it leaves this one as it is: a scale, or which screen is main if it was in use.
+    pub fn keep(&mut self, id: &str, change: Change) {
+        match change {
+            Change::Scale(pct) => match self.scales.iter_mut().find(|(key, _)| key.eq_ignore_ascii_case(id)) {
+                Some(slot) => slot.1 = pct,
+                None => self.scales.push((id.to_string(), pct)),
+            },
+            Change::Primary => {
+                let at = self.cfg.paths.iter().find(|p| is_screen(id, p)).and_then(|p| source_mode(&self.cfg, p));
+                if let Some(at) = at.map(|m| m.position) {
+                    move_origin(&mut self.cfg, (at.x, at.y));
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The screen that was main: the one whose source sits at 0,0.
     pub fn main_id(&self) -> Option<String> {
         let at_origin = |p: &&DISPLAYCONFIG_PATH_INFO| {
@@ -407,10 +425,15 @@ pub struct Applied {
 /// Make one change to the screen `id`. A change that can blank a screen is not saved by Windows,
 /// so a crash or a restart leaves what was saved; `persist` saves it once it is kept.
 pub fn apply(id: &str, change: Change) -> Result<Applied, String> {
+    apply_as(id, change, !change.risky())
+}
+
+/// `apply`, saved by Windows only with `save`: a change made with risky ones isn't saved until
+/// they are kept, or saving it would save them too. A scale and HDR are saved by Windows either way.
+pub fn apply_as(id: &str, change: Change, save: bool) -> Result<Applied, String> {
     let _w = lock(&WRITE);
     let before = snapshot_now()?;
     forget_modes();
-    let save = !change.risky();
     let changed = match change {
         Change::Mode { width, height, hz } => set_mode(id, (width, height, hz), save),
         Change::Rotation(degrees) => set_rotation(id, degrees, save),

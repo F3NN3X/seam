@@ -144,6 +144,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "workspace.switch" => workspace_switch(p)?,
         "workspace.capture" => workspace_capture(p)?,
         "workspace.capture_preview" => Command::WorkspaceCapturePreview { into: str_param(p, "into")? },
+        "workspace.capture_display" => Command::WorkspaceCaptureDisplay { id: id_param(p)? },
         "workspace.update" => workspace_update(p)?,
         "workspace.add_window" => workspace_add_window(p)?,
         "workspace.create" => Command::WorkspaceCreate { name: name_param(p)? },
@@ -706,6 +707,7 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         Command::AppQuit
         | Command::WorkspaceCapture { .. }
         | Command::WorkspaceCapturePreview { .. }
+        | Command::WorkspaceCaptureDisplay { .. }
         | Command::SessionRestore
         | Command::WorkspaceSetDefault(_)
         | Command::WorkspaceMinimizeUndo => peer.panel || peer.own_image,
@@ -1143,6 +1145,16 @@ mod tests {
                 Command::WorkspaceCapturePreview { into: Some("ws_1".into()) },
             ),
             (request("workspace.capture_preview", "{}"), own, Command::WorkspaceCapturePreview { into: None }),
+            (
+                request("workspace.capture_display", r#"{"id":"ws_1"}"#),
+                panel,
+                Command::WorkspaceCaptureDisplay { id: "ws_1".into() },
+            ),
+            (
+                request("workspace.capture_display", r#"{"id":"ws_1"}"#),
+                own,
+                Command::WorkspaceCaptureDisplay { id: "ws_1".into() },
+            ),
             (request("cursor_easing.set", r#"{"on":true}"#), panel, Command::CursorEasingSet(true)),
             (request("layout.show", r#"{"view":"windows"}"#), panel, Command::LayoutShow(LayoutView::Windows)),
             (request("app.quit", "{}"), panel, Command::AppQuit),
@@ -1216,6 +1228,8 @@ mod tests {
             (request("workspace.capture", r#"{"token":"t","take":[0],"closed":{"1":"hide"}}"#), panel, INVALID_PARAMS),
             (request("workspace.capture_preview", "{}"), anyone, FORBIDDEN),
             (request("workspace.capture_preview", r#"{"into":3}"#), panel, INVALID_PARAMS),
+            (request("workspace.capture_display", r#"{"id":"ws_1"}"#), anyone, FORBIDDEN),
+            (request("workspace.capture_display", "{}"), panel, INVALID_PARAMS),
             (request("app.quit", "{}"), anyone, FORBIDDEN),
             (request("cursor_easing.set", r#"{"on":true}"#), anyone, FORBIDDEN),
             (request("cursor_easing.set", r#"{"on":true}"#), own, FORBIDDEN),
@@ -1309,6 +1323,7 @@ mod tests {
             ("workspace.update", r#"{"id":"ws_1","workspace":{}}"#),
             ("workspace.capture", r#"{"into":"ws_1"}"#),
             ("workspace.capture_preview", r#"{"into":"ws_1"}"#),
+            ("workspace.capture_display", r#"{"id":"ws_1"}"#),
             ("workspace.set_default", r#"{"id":"ws_1"}"#),
             ("window.fit", "{}"),
             ("window.stack_cycle", r#"{"dir":"next"}"#),

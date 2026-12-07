@@ -189,6 +189,15 @@ fn uninstall(targets: &[Target], file: &str) -> Result<(), String> {
     wcs::uninstall(file).inspect_err(|_| give_back(&had))
 }
 
+/// Ask the worker and wait for its answer. Never on the tray thread.
+pub(super) fn ask_and_wait(work: Work) -> Reply {
+    let (reply, answer) = std::sync::mpsc::channel();
+    if let Some(refusal) = ask(work, reply) {
+        return refusal;
+    }
+    answer.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|_| busy("Windows didn't answer in time"))
+}
+
 /// Queue a request for the worker. `None` when it took it and will answer.
 pub(super) fn ask(work: Work, reply: Sender<Reply>) -> Option<Reply> {
     if !matches!(work, Work::List { .. }) {

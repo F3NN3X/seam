@@ -35,12 +35,13 @@ pub use ccd::screens;
 #[cfg(windows)]
 pub use modes::forget_modes;
 pub use prefs::{PrefsChange, ScreenPrefs};
+pub use rules::turned_size;
 pub use vcp::{
     BrightnessState, BrightnessView, CapsView, ControlView, Group, How, Range, ValuesView, code_name, known_name,
     known_value_name, value_name,
 };
 #[cfg(windows)]
-pub use write::{Applied, Snapshot, apply, persist, restore, snapshot};
+pub use write::{Applied, Snapshot, apply, apply_as, persist, restore, snapshot};
 
 /// How long a risky change waits to be kept before the tray puts the screens back.
 pub const REVERT_AFTER: Duration = Duration::from_secs(15);

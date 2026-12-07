@@ -103,6 +103,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 use workspaces::{Ask, Closing, Minimized, closed, start_close, start_close_here, undo_minimize};
 use workspaces::{OnScreen, Via, copy_from_desk, move_workspace, step, step_add};
+use workspaces::{WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled};
 use workspaces::{Which, create_workspace, edit_workspace, start_add_window, start_group, window_planned};
 use workspaces::{
     apply_hotkeys, aside, capture_job, captured, choose_in_use, desk_workspaces, detected_in_use, drift_checked,
@@ -136,6 +137,8 @@ const TIMER_OVERVIEW: usize = 43;
 const TIMER_WALLPAPER: usize = 44;
 /// Retries taking the brightness worker's answers, and the veils, the app was too busy for (menu open).
 const TIMER_DDC: usize = 45;
+/// Retries what a workspace's display settings did that the app was too busy for (menu open).
+const TIMER_DISPLAY_SET: usize = 46;
 /// Windows silently removes low-level hooks that ever time out, so re-arm periodically.
 const TIMER_REARM: usize = 2;
 /// Retries API commands the app was too busy for (menu open).
@@ -557,6 +560,11 @@ struct App {
     spotlight_resume: bool,
     /// The pictures each screen shows, and the worker that shows them (brief K).
     wallpaper: Wallpapers,
+    /// A workspace's display settings going on the screens, and the switch waiting for them.
+    display_job: Option<workspaces::DisplayJob>,
+    /// The `workspace.switch` being run now, for a switch that answers once its display settings
+    /// are on the screens to take.
+    switch_reply: Option<Sender<Reply>>,
 }
 
 thread_local! {

@@ -186,6 +186,8 @@ unsafe fn new_app(hwnd: HWND, cfg: Config) -> App {
             restart_apps: false,
             spotlight_resume: false,
             wallpaper,
+            display_job: None,
+            switch_reply: None,
         }
     }
 }

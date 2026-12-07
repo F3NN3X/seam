@@ -1,6 +1,7 @@
 //! `display.set` and its revert timer. A change that can blank a screen waits to be kept for
 //! 15 s and goes back on its own. The tray owns the timer, so a settings window that closed or
-//! crashed doesn't leave a black screen.
+//! crashed doesn't leave a black screen. A workspace's display settings are a set of such changes,
+//! kept or put back together.
 //!
 //! Windows can take a second or more to change a screen, and the tray thread runs the mouse hook,
 //! so every write and read is on a worker, as `arrangement.align` is, and the command is answered
@@ -8,27 +9,61 @@
 //! runs while `App` is borrowed, as it is while the tray menu is open.
 
 use super::*;
-use seam::display::{self, Applied, Change, DisplayState, PendingView, REVERT_AFTER, Snapshot};
+use seam::display::{self, Applied, Change, DisplayState, PendingView, REVERT_AFTER, Saved, Snapshot};
+use seam::workspace::display::{Item, Report};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// A risky change that is applied and not yet kept.
+/// Risky changes that are applied and not yet kept: one, or a workspace's set.
 struct Pending {
     before: Snapshot,
     until: Instant,
-    /// The screen and the change, to save it the way it was made once it is kept.
-    id: String,
-    change: Change,
+    /// Each screen and how its change is saved, the way it was made, once they are kept.
+    saves: Vec<(String, Saved)>,
+    /// A change that doesn't wait was made with them, unsaved: putting the screens back saves
+    /// what it puts back, so that change stays saved.
+    save_back: bool,
     /// Times putting the screens back has failed.
     failed: u8,
 }
 
 /// What a worker is doing.
 enum What {
-    Apply { id: String, change: Change },
+    Apply {
+        id: String,
+        change: Change,
+    },
+    /// A workspace's display settings.
+    Set,
     Keep,
     Revert,
     TimedOut,
     Undo,
+}
+
+/// What a worker wrote.
+enum Wrote {
+    Nothing,
+    One(Applied),
+    Set(Box<SetDone>),
+}
+
+/// What a workspace's display settings did on the screens.
+pub(super) struct SetDone {
+    /// The screens as they were before the first change, with the changes that don't wait taken in.
+    pub before: Option<Snapshot>,
+    /// The changes made that wait to be kept, by screen.
+    pub risky: Vec<(String, Change)>,
+    /// A change that doesn't wait was made unsaved, with risky ones.
+    pub unsaved: bool,
+    /// Something of the screens' configuration changed, so a display refresh follows.
+    pub changed: bool,
+    pub report: Report,
+}
+
+/// What the tray thread is told of a set once its worker is done.
+pub(super) struct SetOutcome {
+    pub report: Report,
+    pub changed: bool,
 }
 
 /// A write running on a worker.
@@ -36,7 +71,7 @@ struct Writing {
     reply: Option<Sender<Reply>>,
     what: What,
     /// `None` until the worker is done, and after it if it stopped without an answer.
-    result: Option<Result<Option<Applied>, String>>,
+    result: Option<Result<Wrote, String>>,
 }
 
 struct Shared {
@@ -49,6 +84,13 @@ struct Shared {
 }
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared { pending: None, undo: None, busy: false, writing: None });
+
+/// The last set's outcome, until the tray thread takes it.
+static SET_DONE: Mutex<Option<SetOutcome>> = Mutex::new(None);
+
+/// Seam is changing the screens itself: set before a write and cleared after the display refresh
+/// it causes, so the screens it turns on or off never read as a desk being plugged in.
+static OWN_CHANGE: AtomicBool = AtomicBool::new(false);
 
 /// How long before the next try at putting the screens back, when it failed.
 const RETRY_AFTER: Duration = Duration::from_secs(5);
@@ -96,13 +138,14 @@ fn start(
     hwnd: HWND,
     what: What,
     reply: Option<Sender<Reply>>,
-    work: impl FnOnce() -> Result<Option<Applied>, String> + Send + 'static,
+    work: impl FnOnce() -> Result<Wrote, String> + Send + 'static,
 ) -> Option<Reply> {
     let mut sh = shared();
     if sh.busy {
-        return Some(busy("Another change to the screens is still being made"));
+        return Some(busy(BUSY));
     }
     sh.busy = true;
+    OWN_CHANGE.store(true, Ordering::SeqCst);
     sh.writing = Some(Writing { reply, what, result: None });
     let owner = hwnd.0 as isize;
     let spawned = std::thread::Builder::new().name("seam-display".into()).spawn(move || {
@@ -115,9 +158,61 @@ fn start(
     if spawned.is_err() {
         sh.busy = false;
         sh.writing = None;
+        OWN_CHANGE.store(false, Ordering::SeqCst);
         return Some(busy("Couldn't start the change to the screens"));
     }
     None
+}
+
+const BUSY: &str = "Another change to the screens is still being made";
+
+/// Seam is changing the screens, or just did and the display refresh that follows hasn't run yet.
+pub(super) fn own_change() -> bool {
+    OWN_CHANGE.load(Ordering::SeqCst)
+}
+
+/// The display refresh ran: a change Seam finished making is behind it.
+pub(super) fn refreshed() {
+    if !shared().busy {
+        OWN_CHANGE.store(false, Ordering::SeqCst);
+    }
+}
+
+/// How each change of a set is saved once it is kept: each screen whose mode changed through GDI,
+/// then the display configuration once, for screens turned on or off and for a change made unsaved
+/// with them.
+fn saves_of(risky: &[(String, Change)], unsaved: bool) -> Vec<(String, Saved)> {
+    let mut saves: Vec<(String, Saved)> = Vec::new();
+    for (id, change) in risky {
+        let how = change.saved_by();
+        if how == Saved::Gdi && !saves.iter().any(|(s, h)| s.eq_ignore_ascii_case(id) && *h == how) {
+            saves.push((id.clone(), how));
+        }
+    }
+    let ccd = unsaved || risky.iter().any(|(_, c)| c.saved_by() == Saved::Ccd);
+    if let Some((id, _)) = risky.first().filter(|_| ccd) {
+        saves.push((id.clone(), Saved::Ccd));
+    }
+    saves
+}
+
+/// Put a workspace's display settings on the screens with `work`, on a worker, as one set. `None`
+/// when it started; its outcome is for `take_set` once the worker is done.
+pub(super) fn apply_set(app: &App, work: impl FnOnce() -> SetDone + Send + 'static) -> Option<Reply> {
+    if let Some(refusal) = quitting() {
+        return Some(refusal);
+    }
+    if shared().pending.is_some() {
+        return Some(refused(KEEP_FIRST));
+    }
+    start(app.hwnd, What::Set, None, move || Ok(Wrote::Set(Box::new(work()))))
+}
+
+const KEEP_FIRST: &str = "Keep or undo the last change first";
+
+/// The outcome of the set whose worker is done, once.
+pub(super) fn take_set() -> Option<SetOutcome> {
+    SET_DONE.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 
 /// `display.state`, read on a worker. `None` when it started.
@@ -153,11 +248,11 @@ pub(super) fn set(app: &App, id: String, change: Change, reply: Sender<Reply>) -
     }
     // Saving anything now would save the change that waits, which isn't kept yet.
     if shared().pending.is_some() {
-        return Some(refused("Keep or undo the last change first"));
+        return Some(refused(KEEP_FIRST));
     }
     log::info!("display: set {id}: {change:?}");
     let (screen, what) = (id.clone(), What::Apply { id: id.clone(), change });
-    start(app.hwnd, what, Some(reply), move || display::apply(&screen, change).map(Some))
+    start(app.hwnd, what, Some(reply), move || display::apply(&screen, change).map(Wrote::One))
 }
 
 /// A worker finished.
@@ -166,17 +261,47 @@ pub(super) fn written(hwnd: HWND) {
     let Some(job) = sh.writing.take() else { return };
     sh.busy = false;
     let mut event = None;
+    // Unless the worker changed nothing, a display refresh follows, which ends Seam's own change.
+    let mut changed = true;
     let reply = match (job.what, job.result) {
-        (What::Apply { id, change }, Some(Ok(Some(done)))) => {
+        (What::Apply { id, change }, Some(Ok(Wrote::One(done)))) => {
+            changed = done.changed;
             if done.changed && change.risky() {
                 // What an undo would put back is from before this change, so it is stale.
                 sh.undo = None;
                 let until = Instant::now() + REVERT_AFTER;
-                sh.pending = Some(Pending { before: done.before, until, id, change, failed: 0 });
+                let saves = saves_of(&[(id, change)], false);
+                sh.pending = Some(Pending { before: done.before, until, saves, save_back: false, failed: 0 });
                 arm(hwnd, REVERT_AFTER);
             } else if done.changed {
                 sh.undo = inverse(&id, change, &done.before);
             }
+            Ok(json!({ "ok": true }))
+        }
+        (What::Set, result) => {
+            let outcome = match result {
+                Some(Ok(Wrote::Set(done))) => {
+                    let SetDone { before, risky, unsaved, changed: made, report } = *done;
+                    changed = made;
+                    if made {
+                        sh.undo = None;
+                    }
+                    if let Some(before) = before.filter(|_| !risky.is_empty()) {
+                        let until = Instant::now() + REVERT_AFTER;
+                        let saves = saves_of(&risky, unsaved);
+                        sh.pending = Some(Pending { before, until, saves, save_back: unsaved, failed: 0 });
+                        arm(hwnd, REVERT_AFTER);
+                        log::info!("display: {} changes wait to be kept", risky.len());
+                    }
+                    SetOutcome { report, changed: made }
+                }
+                _ => {
+                    let why = "The change to the screens stopped".to_string();
+                    let item = Item { screen: None, key: String::new(), what: "screens".into(), why: Some(why) };
+                    SetOutcome { report: Report { skipped: vec![item], ..Report::default() }, changed: true }
+                }
+            };
+            *SET_DONE.lock().unwrap_or_else(|e| e.into_inner()) = Some(outcome);
             Ok(json!({ "ok": true }))
         }
         (What::Keep, Some(Ok(_))) => {
@@ -235,6 +360,12 @@ pub(super) fn written(hwnd: HWND) {
         (_, _) => refused("The change to the screens stopped"),
     };
     drop(sh);
+    if changed {
+        // As a display change does: the refresh after it clears the mark of Seam's own change.
+        unsafe { SetTimer(Some(hwnd), TIMER_REFRESH, 800, None) };
+    } else {
+        OWN_CHANGE.store(false, Ordering::SeqCst);
+    }
     if let Some(sender) = job.reply {
         let _ = sender.send(reply);
     }
@@ -248,17 +379,20 @@ pub(super) fn keep(app: &App, reply: Sender<Reply>) -> Option<Reply> {
     if let Some(refusal) = quitting() {
         return Some(refusal);
     }
-    let kept = shared().pending.as_ref().map(|p| (p.id.clone(), p.change.saved_by()));
-    let Some((id, how)) = kept else { return Some(refused("There is no change to keep")) };
-    start(app.hwnd, What::Keep, Some(reply), move || display::persist(&id, how).map(|()| None))
+    let kept = shared().pending.as_ref().map(|p| p.saves.clone());
+    let Some(saves) = kept else { return Some(refused("There is no change to keep")) };
+    start(app.hwnd, What::Keep, Some(reply), move || {
+        saves.iter().try_for_each(|(id, how)| display::persist(id, *how)).map(|()| Wrote::Nothing)
+    })
 }
 
 /// Put the screens back from what the change that waits has kept. `None` when a worker took it.
 fn put_back(hwnd: HWND, what: What, reply: Option<Sender<Reply>>) -> Option<Reply> {
-    let before = shared().pending.as_ref().map(|p| p.before.clone());
-    let Some(before) = before else { return Some(refused("There is no change to undo")) };
+    let back = shared().pending.as_ref().map(|p| (p.before.clone(), p.save_back));
+    let Some((before, save)) = back else { return Some(refused("There is no change to undo")) };
     // Not saved: the change wasn't either, so what Windows saved is what the screens go back to.
-    start(hwnd, what, reply, move || display::restore(&before, false).map(|()| None))
+    // Unless a change that stays was made with it: then what they go back to is saved.
+    start(hwnd, what, reply, move || display::restore(&before, save).map(|()| Wrote::Nothing))
 }
 
 /// `display.revert`. `None` when a worker took it and will answer.
@@ -278,14 +412,14 @@ pub(super) fn undo(app: &App, reply: Sender<Reply>) -> Option<Reply> {
     }
     let sh = shared();
     if sh.pending.is_some() {
-        return Some(refused("Keep or undo the last change first"));
+        return Some(refused(KEEP_FIRST));
     }
     let Some((id, change)) = sh.undo.clone() else {
         return Some(refused("There is no change to undo"));
     };
     drop(sh);
     log::info!("display: undo {id}: {change:?}");
-    start(app.hwnd, What::Undo, Some(reply), move || display::apply(&id, change).map(Some))
+    start(app.hwnd, What::Undo, Some(reply), move || display::apply(&id, change).map(Wrote::One))
 }
 
 /// The 15 s are up: put the screens back. `false` while a write is running, so it is tried again.
@@ -360,5 +494,24 @@ pub(super) fn settle_before_exit(waits: Duration) {
     match result {
         Some(Ok(())) => {}
         other => log::info!("display: the screens were not put back before quitting: {other:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_is_saved_once_per_screen_mode_and_once_for_the_configuration() {
+        let mode = Change::Mode { width: 1920, height: 1080, hz: 60 };
+        let risky =
+            [("a".to_string(), mode), ("a".to_string(), Change::Rotation(90)), ("b".to_string(), Change::Hdr(true))];
+        assert_eq!(saves_of(&risky, false), vec![("a".to_string(), Saved::Gdi)]);
+        let with_off = [("b".to_string(), Change::Hdr(true)), ("c".to_string(), Change::Active(false))];
+        assert_eq!(saves_of(&with_off, false), vec![("b".to_string(), Saved::Ccd)]);
+        // A main screen made unsaved with them is saved with the configuration.
+        assert_eq!(saves_of(&risky, true), vec![("a".to_string(), Saved::Gdi), ("a".to_string(), Saved::Ccd)]);
+        // HDR saves itself.
+        assert!(saves_of(&[("b".to_string(), Change::Hdr(false))], false).is_empty());
     }
 }

@@ -368,6 +368,31 @@ fn with_row(row: Value) -> Value {
 }
 
 #[test]
+fn display_settings_never_reach_the_shared_file_and_stay_local() {
+    let display = json!({ "on": true, "keeps": ["hdr"], "screens": { "GBT3214/1": { "hdr": true } }, "saved_at": 5 });
+    let ws = |id: &str, display: Option<&Value>| {
+        let mut ws = json!({ "id": id, "name": id, "windows": [] });
+        if let Some(d) = display {
+            ws["display"] = d.clone();
+        }
+        ws
+    };
+    let whole = json!({ "version": 2, "desks": { "sig": { "name": "d", "workspaces": [ws("w1", Some(&display))] } } });
+    // One going out carries none.
+    let (shared, _) = split(&whole);
+    assert!(shared["desks"]["sig"]["workspaces"][0].get("display").is_none());
+    // One synced in keeps this PC's, whatever the folder's file says, and one new here has none.
+    let other = json!({ "on": false });
+    let mut theirs = json!({ "version": 2, "desks": { "sig": { "name": "d",
+        "workspaces": [ws("w1", Some(&other)), ws("w2", Some(&display))] } } });
+    guard(&mut theirs, &BTreeSet::new());
+    let joined = join(&theirs, &whole);
+    let list = &joined["desks"]["sig"]["workspaces"];
+    assert_eq!(list[0]["display"], display);
+    assert!(list[1].get("display").is_none());
+}
+
+#[test]
 fn startup_commands_never_reach_the_shared_file_and_stay_local() {
     let whole = with_row(terminal_row(Some("c2VhbGVk")));
     let (shared, local) = split(&whole);

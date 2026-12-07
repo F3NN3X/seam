@@ -13,7 +13,7 @@ use windows::Win32::System::Wmi::*;
 use windows::core::{BSTR, PCWSTR, w};
 
 /// What is asked of the WMI thread. It answers false when the connection seems lost.
-type Job = Box<dyn FnOnce(&IWbemServices) -> bool + Send>;
+type Job = Box<dyn FnOnce(Option<&IWbemServices>) -> bool + Send>;
 
 static THREAD: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
 /// The longest wait for an answer from WMI, in seconds. The caller holds the DDC/CI bus, so a wait
@@ -61,7 +61,9 @@ fn spawn() -> mpsc::Sender<Job> {
                 svc = connect();
             }
             // A failure: the connection is opened again at the next call.
-            if !svc.as_ref().is_some_and(job) {
+            // A job always answers, with nothing when there is no connection, so a thread that
+            // ends without answering is one that died.
+            if !job(svc.as_ref()) {
                 svc = None;
             }
             FINISHED.fetch_add(1, Ordering::SeqCst);
@@ -107,7 +109,7 @@ fn connect() -> Option<IWbemServices> {
 fn ask<T: Send + 'static>(f: impl FnOnce(&IWbemServices) -> Option<T> + Send + 'static) -> Option<T> {
     let (reply, answered) = mpsc::channel();
     let job: Job = Box::new(move |svc| {
-        let r = f(svc);
+        let r = svc.and_then(f);
         let ok = r.is_some();
         let _ = reply.send(r);
         ok

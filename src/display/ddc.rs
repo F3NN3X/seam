@@ -214,10 +214,16 @@ fn set_level(max: &mut BTreeMap<String, u32>, id: &str, h: HANDLE, code: u8, pct
     }
 }
 
-/// The brightness of every screen that answers over DDC/CI, as the slider's value, by id.
-pub fn read_brightness(targets: &[Target], prefs: &dyn Fn(&str) -> ScreenPrefs) -> BTreeMap<String, u32> {
+/// The brightness of the screens in `wanted` that answer over DDC/CI, as the slider's value, by id.
+/// `targets` is every screen in use: screens that share a monitor are paired with its handles by
+/// their place among them, so the ones not wanted are left out by a filter, never by the list.
+pub fn read_brightness(
+    targets: &[Target],
+    wanted: &dyn Fn(&str) -> bool,
+    prefs: &dyn Fn(&str) -> ScreenPrefs,
+) -> BTreeMap<String, u32> {
     let mut out = BTreeMap::new();
-    with_ddc(targets, &|id| prefs(id).blocked, |max, id, h| {
+    with_ddc(targets, &|id| prefs(id).blocked || !wanted(id), |max, id, h| {
         let prefs = prefs(id);
         let code = prefs.brightness_code();
         let r = read(h, code).filter(|x| x.1 > 0);

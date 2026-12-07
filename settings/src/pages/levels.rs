@@ -50,6 +50,11 @@ impl Levels {
         self.sending.remove(key);
     }
 
+    /// Forget every call in flight: the link to the tray changed, so none will be answered.
+    pub fn clear_sending(&mut self) {
+        self.sending.clear();
+    }
+
     /// A value is to be sent for `key`. True: nothing is in flight, so send it now. False: a call is
     /// on its way, and this value waits behind it in place of any that waited.
     fn begin(&mut self, key: &Key, value: u32) -> bool {
@@ -116,7 +121,11 @@ pub fn send(panel: &mut Panel, key: &Key, value: u32, window: &mut Window, cx: &
     }
 }
 
-fn call(panel: &Panel, key: Key, value: u32, window: &mut Window, cx: &mut Context<Panel>) {
+fn call(panel: &mut Panel, key: Key, value: u32, window: &mut Window, cx: &mut Context<Panel>) {
+    // With no link to the tray the call says so and never answers, so the slider is let go now.
+    if panel.client.is_none() {
+        panel.levels.finish(&key, value);
+    }
     let (id, code) = (key.0.clone(), key.1);
     let (method, params, title) = match code {
         BRIGHTNESS => ("brightness.set", json!({ "id": id, "level": value }), "Brightness not changed"),
@@ -168,6 +177,18 @@ mod tests {
         assert!(!levels.begin(&key(), 60) && !levels.begin(&key(), 50));
         assert_eq!(levels.finish(&key(), 50), None);
         assert!(levels.begin(&key(), 50));
+    }
+
+    #[test]
+    fn a_slider_is_held_only_while_a_call_is_pending() {
+        let mut levels = Levels::default();
+        assert!(levels.begin(&key(), 10));
+        // The link changed: nothing will answer, and the slider is free.
+        levels.clear_sending();
+        assert!(levels.begin(&key(), 20));
+        // No link: the value is let go at once.
+        assert_eq!(levels.finish(&key(), 20), None);
+        assert!(levels.begin(&key(), 30));
     }
 
     #[test]

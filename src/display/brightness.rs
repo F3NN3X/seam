@@ -55,9 +55,9 @@ impl Engine {
         let mut found: BTreeMap<String, (How, u32)> = BTreeMap::new();
         // A screen that misses once (waking up, or busy with another program) is asked again before
         // it is given a veil.
-        let mut asking = targets.clone();
+        let mut asking: Vec<String> = targets.iter().map(|t| t.id.clone()).collect();
         for attempt in 0..2 {
-            for t in &asking {
+            for t in targets.iter().filter(|t| asking.contains(&t.id)) {
                 if let Some(instance) = &t.wmi {
                     let _bus = ddc::bus();
                     if let Some(v) = wmi::brightness(instance.clone()) {
@@ -65,11 +65,11 @@ impl Engine {
                     }
                 }
             }
-            for (id, level) in ddc::read_brightness(&asking, &prefs) {
+            for (id, level) in ddc::read_brightness(&targets, &|id| asking.contains(&id.to_string()), &prefs) {
                 found.insert(id, (How::Ddc, level));
             }
             // Only a screen not seen before is asked again: one already settled as veil-only isn't.
-            asking.retain(|t| !found.contains_key(&t.id) && !prefs(&t.id).blocked && !self.known.contains_key(&t.id));
+            asking.retain(|id| !found.contains_key(id) && !prefs(id).blocked && !self.known.contains_key(id));
             if asking.is_empty() || attempt == 1 {
                 break;
             }

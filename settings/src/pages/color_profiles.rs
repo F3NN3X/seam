@@ -290,9 +290,14 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
             }
         }),
     );
-    let header =
-        ui::page_header("Color profiles", "Windows uses the default profile to show colors on a screen", None, p, cx)
-            .child(div().flex_none().child(add));
+    let header = ui::page_header(
+        "Color profiles",
+        "Windows uses the default profile to show colors on a screen",
+        Some("Color profiles"),
+        p,
+        cx,
+    )
+    .child(div().flex_none().child(add));
     let body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
     let (Some(at), Some(screen)) = (at, screen) else {
         return body.child(ui::description("Start Seam to see the screens", p));

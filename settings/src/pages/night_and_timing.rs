@@ -446,7 +446,7 @@ fn timeout_section(power: ScreenOffView, cx: &mut Context<Panel>) -> AnyElement 
 pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -> impl IntoElement + use<> {
     let p = palette(cx);
     let subtitle = "Brightness through the day, Night light and when screens turn off";
-    let header = ui::page_header("Night and timing", subtitle, None, p, cx);
+    let header = ui::page_header("Night and timing", subtitle, Some("Night and timing"), p, cx);
     let mut body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
     body = body.child(schedule_section(panel, window, cx));
     if let Some(night) = panel.timing.night {

@@ -480,8 +480,14 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     let again = ui::secondary("ddc-read-again", "Read controls again", cx)
         .disabled(at.is_none() || reading)
         .on_click(cx.listener(|panel, _, window, cx| load(panel, true, window, cx)));
-    let header = ui::page_header("Monitor controls", "Settings the screen keeps itself, over DDC/CI", None, p, cx)
-        .child(div().flex_none().child(again));
+    let header = ui::page_header(
+        "Monitor controls",
+        "Settings the screen keeps itself, over DDC/CI",
+        Some("Monitor controls"),
+        p,
+        cx,
+    )
+    .child(div().flex_none().child(again));
     let body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
     let Some(at) = at else {
         return body.child(ui::description("Start Seam to see the screens", p));

@@ -29,7 +29,21 @@ pub struct Topic {
 
 /// Help's cards: a page's name, and the titles of the topics under it.
 pub const CARDS: &[(&str, &[&str])] = &[
-    ("Displays", &["Pointer and borders", "Line Up aids", "Glue and Not on my desk", "Layout views"]),
+    (
+        "Displays",
+        &[
+            "Pointer and borders",
+            "Line Up aids",
+            "Glue and Not on my desk",
+            "Layout views",
+            "Screens",
+            "Monitor controls",
+            "Color profiles",
+            "Input switching",
+            "Night and timing",
+            "Quick panel",
+        ],
+    ),
     ("Zones and workspaces", &["Zones", "Workspaces", "Where apps open", "When you sign in"]),
     (
         "Windows",
@@ -186,6 +200,151 @@ pub const TOPICS: &[Topic] = &[
         ],
         related: &["Pointer and borders", "Line Up aids"],
         opens: Some(Page::Displays),
+    },
+    Topic {
+        title: "Screens",
+        about: "Change what Windows sets on each screen, and put it back if it goes wrong",
+        blocks: &[
+            Text(
+                "**Screens**, under Displays, has the settings Windows keeps for each screen. Pick a screen with the chips at the top, and **Identify screen** shows its number on it.",
+            ),
+            List(&[
+                "**Display** has **Resolution**, **Refresh rate**, **Orientation**, **Scale**, **Use this screen** and **Main screen**. A screen you turn off has only the switch to turn it on, and Seam won't turn off the last screen in use.",
+                "**Color** has **HDR** and the **Color profile**, and **Brightness** is below it for a screen that has one",
+                "A change that can leave a screen black (resolution, refresh rate, orientation, HDR, turning a screen off) applies at once but isn't saved by Windows yet. **Keep these display settings?** asks, and **Undo changes**, Esc or doing nothing for 15 s puts the previous settings back, even if the Seam window closes. **Keep changes** saves them.",
+                "**Scale** and **Main screen** apply at once, and a notice offers Undo",
+                "Quitting Seam, signing out and an update put a waiting change back first",
+            ]),
+            Text(
+                "Windows has no documented way to set the scale, so Seam uses one it doesn't publish. If a Windows update changes it, Scale may refuse a change and say so.",
+            ),
+        ],
+        settings: &[Setting { title: "Screens", page: Page::Screens, section: "Display" }],
+        related: &["Monitor controls", "Color profiles", "Workspaces"],
+        opens: Some(Page::Screens),
+    },
+    Topic {
+        title: "Monitor controls",
+        about: "Brightness and the settings a screen keeps itself, over DDC/CI",
+        blocks: &[
+            Text(
+                "Brightness goes through DDC/CI for an external screen and through Windows for a laptop's own. A screen that answers neither gets software dimming: a dark veil you can click through, never fully black. Seam asks the screens from one worker, never from the thread that runs the pointer, and sends only the latest value while a slider moves.",
+            ),
+            Text(
+                "**Monitor controls**, under Displays, lists what the screen says it can do, grouped as **Picture**, **Sound**, **Other controls** and **Input**. Only the controls with a name show, and **Show controls without a name** adds the rest. **Read controls again** asks the screen once more.",
+            ),
+            List(&[
+                "**Advanced** sets the **Lowest brightness** and **Highest brightness** for a screen that lights up differently, the **Brightness code**, **Block DDC/CI on this screen** for one that slows down when asked, and **Add a control by code**",
+                "**Raise brightness**, **Lower brightness** and **Turn displays off** are on Shortcuts, with no keys until you set them. **Brightness step**, there, is how far each key moves it: 5%, 10% or 20%.",
+                "**Show in the quick panel** picks the controls the quick panel shows for this screen. Brightness is always there.",
+            ]),
+            Text(
+                "Some monitors answer slowly or wrongly. If another brightness app such as Twinkle Tray, Monitorian or a vendor tool is running, it may fight Seam over DDC/CI: close it, or block DDC/CI on this screen.",
+            ),
+        ],
+        settings: &[
+            Setting { title: "Monitor controls", page: Page::MonitorControls, section: "Picture" },
+            Setting { title: "Raise brightness", page: Page::Shortcuts, section: "Displays" },
+            Setting { title: "Lower brightness", page: Page::Shortcuts, section: "Displays" },
+            Setting { title: "Brightness step", page: Page::Shortcuts, section: "Displays" },
+            Setting { title: "Turn displays off", page: Page::Shortcuts, section: "Displays" },
+        ],
+        related: &["Screens", "Input switching", "Quick panel"],
+        opens: Some(Page::MonitorControls),
+    },
+    Topic {
+        title: "Color profiles",
+        about: "Which color profile each screen uses",
+        blocks: &[
+            Text(
+                "**Color profiles**, under Displays, lists the .icc and .icm profiles tied to the screen you pick, in file name order, with the default marked and where each comes from (for you or for everyone). Windows uses the default to show colors on that screen.",
+            ),
+            List(&[
+                "**Add profile** takes a file and installs it in Windows. Files that aren't screen profiles are refused.",
+                "**Make default** switches the screen's colors at once, with Undo. The **Color profile** on Screens does the same.",
+                "A profile's menu has **Show in folder**, **Remove from this screen** and **Remove from Windows**. The last one deletes the file, also for other accounts on this PC that use it, and asks first.",
+                "**Use my settings for this screen** picks between your profiles and the ones Windows sets for every account",
+                "A screen with HDR also has an **HDR color profile**, used while HDR is on",
+            ]),
+        ],
+        settings: &[Setting { title: "Color profiles", page: Page::ColorProfiles, section: "Options" }],
+        related: &["Screens", "Workspaces"],
+        opens: Some(Page::ColorProfiles),
+    },
+    Topic {
+        title: "Input switching",
+        about: "Send a screen to its other input with one shortcut",
+        blocks: &[
+            Text(
+                "A screen that lists two or more inputs can keep a pair of them. On **Monitor controls**, under **Input**, turn on **Switch input with a shortcut**, pick the **First input** and the **Second input**, and record a **Shortcut**. The key sends the screen to the other input of the pair, or to the first when Seam can't read the one it shows.",
+            ),
+            List(&[
+                "Shortcuts has a **Switch screen 1's input** row for each screen with a pair. It has no suggested keys.",
+                "The tray menu has a **Switch input** submenu with one item for each such screen, and Stream Deck has a Switch input key",
+                "When a key or the menu can't switch, an \"Input not switched\" notice says why",
+            ]),
+            Text(
+                "A screen may drop out of Windows while it shows its other input, as it does when you unplug it. Seam then sees a new desk until the screen is back. Some screens go back to their first input by themselves.",
+            ),
+        ],
+        settings: &[
+            Setting { title: "Switch input with a shortcut", page: Page::MonitorControls, section: "Input" },
+            Setting { title: "Switch screen's input", page: Page::Shortcuts, section: "Displays" },
+        ],
+        related: &["Monitor controls", "Stream Deck", "Shortcuts"],
+        opens: Some(Page::MonitorControls),
+    },
+    Topic {
+        title: "Night and timing",
+        about: "Brightness through the day, Night light and when screens turn off",
+        blocks: &[
+            Text("**Night and timing**, under Displays, has nothing per screen. It has three cards."),
+            List(&[
+                "**Brightness by time of day** changes the brightness of every screen that takes it, in up to 12 steps, each a time on a 15-minute grid and a level. **Smooth transition** glides from one step to the next. A screen you change by hand keeps that level until the next step. The schedule applies again 8 seconds after the PC wakes or Seam starts, and stays on this PC.",
+                "**Night light** turns Windows' Night light on or off and sets its **Strength** and **Schedule**: Off, Sunset to sunrise or Set hours, with **Turn on at** and **Turn off at**. Seam reads every change back from Windows, and when Windows didn't take one it puts it back and says why. Night light has to be opened once in Windows Settings first, and the card says so until then.",
+                "**Screen timeout** sets how long Windows waits before it turns the screens off, plugged in and on battery, from 1 minute to 5 hours or Never. It changes the active power plan, the same value as Windows Settings.",
+            ]),
+            Text(
+                "**Turn Night light on or off** is a shortcut with no key until you set one, **Night light** is in the tray menu, and Stream Deck has a Night light key. Windows keeps Night light in storage it doesn't document, so a Windows update may stop Seam from changing it.",
+            ),
+        ],
+        settings: &[
+            Setting {
+                title: "Brightness by time of day",
+                page: Page::NightAndTiming,
+                section: "Brightness by time of day",
+            },
+            Setting { title: "Smooth transition", page: Page::NightAndTiming, section: "Brightness by time of day" },
+            Setting { title: "Night light", page: Page::NightAndTiming, section: "Night light" },
+            Setting { title: "Strength", page: Page::NightAndTiming, section: "Night light" },
+            Setting { title: "Schedule", page: Page::NightAndTiming, section: "Night light" },
+            Setting { title: "Screen timeout", page: Page::NightAndTiming, section: "Screen timeout" },
+            Setting { title: "Turn Night light on or off", page: Page::Shortcuts, section: "Displays" },
+        ],
+        related: &["Monitor controls", "Quick panel", "Stream Deck"],
+        opens: Some(Page::NightAndTiming),
+    },
+    Topic {
+        title: "Quick panel",
+        about: "Brightness, Night light and workspaces from the tray icon",
+        blocks: &[
+            Text(
+                "Set **Clicking the tray icon**, on General, to **Opens the quick panel**, and a left click on the icon opens a small panel at the taskbar. Right-click still shows the menu. It closes when you click away or press Esc, and a second click on the icon closes it.",
+            ),
+            List(&[
+                "**Brightness** for all screens (**All screens**) and for each screen, with the controls you tick under **Show in the quick panel** on Monitor controls: a slider, a list or Mute",
+                "**Switch input** for a screen with a pair",
+                "**Night light** with its **Strength**, when Night light is set up in Windows",
+                "A **Workspace** list, which switches the way a shortcut does",
+                "**Turn displays off** and **Open settings**",
+            ]),
+            Text(
+                "The mouse wheel over a slider moves it by 2. The panel is a window of the settings program that starts on each click, so nothing stays running, and the Seam window and the panel can be open together.",
+            ),
+        ],
+        settings: &[Setting { title: "Clicking the tray icon", page: Page::General, section: "Startup" }],
+        related: &["Monitor controls", "Night and timing", "Workspaces"],
+        opens: Some(Page::General),
     },
     Topic {
         title: "Zones",
@@ -612,6 +771,7 @@ pub const TOPICS: &[Topic] = &[
                 "Line up screens, Pause or resume remap, and Zones on or off",
                 "Next zone, Previous zone, Move window and Focus window",
                 "Pin on top, Release pinned windows, and Desk, which shows the desk's name",
+                "Switch input, which sends a screen to the other input of its pair, and Night light",
             ]),
             Text(
                 "To install it, open the co.f3nn3x.seam.streamDeckPlugin file, and the Stream Deck app adds a Seam group to its actions. When Seam isn't running, every key says so and reconnects by itself.",

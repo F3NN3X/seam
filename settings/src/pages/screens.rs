@@ -480,7 +480,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
             }
         }),
     );
-    let header = ui::page_header("Screens", "What Windows sets on each screen", None, p, cx)
+    let header = ui::page_header("Screens", "What Windows sets on each screen", Some("Screens"), p, cx)
         .child(div().flex_none().child(identify));
     let body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
     let Some(at) = at else {

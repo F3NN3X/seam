@@ -109,6 +109,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             WM_ENDSESSION => {
                 if wparam.0 != 0 {
+                    displays::settle_before_exit();
                     with_app(end_session);
                 } else {
                     // The sign-out was called off.
@@ -213,12 +214,17 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 LRESULT(0)
             }
             WM_APP_DISPLAYED => {
-                with_app(displays::written);
+                displays::written(hwnd);
+                // Busy elsewhere (menu open): the event is sent when the timer comes.
+                if with_app(send_state_event).is_none() {
+                    SetTimer(Some(hwnd), TIMER_STATE, 100, None);
+                }
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_DISPLAY => {
-                // A write still running, or the app busy (menu open): look again soon.
-                if with_app(displays::timed_out) == Some(true) {
+                // Needs no `App`, so a menu that is open doesn't hold the screens back. A write
+                // still running: look again soon.
+                if displays::timed_out(hwnd) {
                     let _ = KillTimer(Some(hwnd), TIMER_DISPLAY);
                 } else {
                     SetTimer(Some(hwnd), TIMER_DISPLAY, 250, None);
@@ -366,7 +372,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 // If the app is busy (menu open), keep the timer and try again.
                 let refreshed = with_app(|a| {
                     settle_restore_offer(a);
-                    refresh(a)
+                    refresh(a);
+                    displays::forget_stale(&a.mons);
                 });
                 if refreshed.is_some() {
                     let _ = KillTimer(Some(hwnd), TIMER_REFRESH);
@@ -634,6 +641,8 @@ unsafe fn on_display_change(hwnd: HWND, lparam: LPARAM) {
 unsafe fn on_destroy() {
     unsafe {
         hook::enable(false);
+        // A change that wasn't kept goes back first: nothing else can after Seam is gone.
+        displays::settle_before_exit();
         // One second for the whole quit: the pins, the tiled windows and the parked ones share it.
         let until = Instant::now() + Duration::from_secs(1);
         let mut wallpaper_back = None;

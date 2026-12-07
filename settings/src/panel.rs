@@ -153,6 +153,8 @@ pub struct Panel {
     pub display_until: Option<Instant>,
     /// The Keep dialog while it is open, holding whether it has been answered. Not saved.
     pub display_keep: Option<Rc<Cell<bool>>>,
+    /// Counts the answers to the Keep dialog, so a `display.state` asked before one is dropped.
+    pub display_seq: u64,
     /// The Where apps open rule whose details are open, by the app's identity.
     pub rule_open: Option<String>,
     /// "Show all screens" under Your layouts: every custom layout, not only those for
@@ -353,6 +355,7 @@ impl Panel {
             display_screen: None,
             display_until: None,
             display_keep: None,
+            display_seq: 0,
             rule_open: None,
             all_layouts: false,
             editor: None,

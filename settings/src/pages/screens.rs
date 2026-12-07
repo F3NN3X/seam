@@ -18,12 +18,18 @@ use std::time::{Duration, Instant};
 /// Load what Windows has set from the tray. The panel draws what it has until the answer comes.
 pub fn refresh(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
     let Some(client) = panel.client.clone() else { return };
+    let asked = panel.display_seq;
     let answer =
         cx.background_executor().spawn(async move { client.lock().ok()?.call("display.state", json!({})).ok() });
     cx.spawn_in(window, async move |this, cx| {
         let Some(value) = answer.await else { return };
         let Ok(state) = serde_json::from_value::<DisplayState>(value) else { return };
-        let _ = this.update_in(cx, |panel, window, cx| learn(panel, state, window, cx));
+        let _ = this.update_in(cx, |panel, window, cx| {
+            // An answer to a question asked before the user kept or undid the change is out of date.
+            if panel.display_seq == asked {
+                learn(panel, state, window, cx);
+            }
+        });
     })
     .detach();
 }
@@ -31,7 +37,8 @@ pub fn refresh(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
 /// Take what the tray says: the screens, and whether a change is waiting to be kept, which the
 /// Keep dialog follows.
 fn learn(panel: &mut Panel, state: DisplayState, window: &mut Window, cx: &mut Context<Panel>) {
-    let waiting = state.pending.map(|p| Instant::now() + Duration::from_secs(p.seconds_left.into()));
+    // A second short of what the tray says: its count is rounded up and the answer took a while.
+    let waiting = state.pending.map(|p| Instant::now() + Duration::from_secs(p.seconds_left.saturating_sub(1).into()));
     let changed = panel.display != state.screens || waiting.is_some() != panel.display_until.is_some();
     panel.display = state.screens;
     panel.display_until = waiting;
@@ -46,7 +53,7 @@ fn learn(panel: &mut Panel, state: DisplayState, window: &mut Window, cx: &mut C
 }
 
 /// Ask the tray for one change to a screen. `said` is what to tell the user when it is made and
-/// can be undone, which is a change that doesn't wait to be kept.
+/// can be undone, which is a change that doesn't wait to be kept (not HDR, which does).
 fn change(
     panel: &Panel,
     id: &str,
@@ -91,12 +98,27 @@ fn open_keep(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
     .detach();
 }
 
-/// The change is no longer waiting. If nobody answered, the tray put the screens back.
+/// The change is no longer waiting. The tray says what became of it in `display.outcome`.
 fn close_keep(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
     let Some(answered) = panel.display_keep.take() else { return };
     if !answered.replace(true) {
         window.close_dialog(cx);
-        window.push_notification(Notification::new().message("Put the previous display settings back"), cx);
+    }
+}
+
+/// What the tray did with a change that was waiting: the toast for a revert it made by itself,
+/// and for one it couldn't make.
+pub fn outcome(data: &Value, window: &mut Window, cx: &mut Context<Panel>) {
+    let by_timeout = data["by"].as_str() == Some("timeout");
+    match data["outcome"].as_str() {
+        Some("reverted") if by_timeout => {
+            window.push_notification(Notification::new().message("Put the previous display settings back"), cx);
+        }
+        Some("revert_failed") if by_timeout => {
+            let reason = data["reason"].as_str().unwrap_or("Windows didn't say why");
+            window.push_notification(refusal("Seam couldn't put the previous display settings back", reason), cx);
+        }
+        _ => {}
     }
 }
 
@@ -113,6 +135,7 @@ fn answer(
         return;
     }
     let _ = view.update(cx, |panel, cx| {
+        panel.display_seq += 1;
         panel.display_keep = None;
         panel.display_until = None;
         panel.command(if keep { "display.keep" } else { "display.revert" }, json!({}), window, cx);
@@ -347,10 +370,7 @@ fn color_rows(screen: &ScreenView, view: &Entity<Panel>, window: &mut Window, cx
             let (view, id) = (view.clone(), screen.id.clone());
             let toggle = move |on: bool, window: &mut Window, cx: &mut App| {
                 let id = id.clone();
-                view.update(cx, |panel, cx| {
-                    let said = format!("Turned {} HDR", if on { "on" } else { "off" });
-                    change(panel, &id, json!({ "hdr": on }), Some(said), window, cx)
-                });
+                view.update(cx, |panel, cx| change(panel, &id, json!({ "hdr": on }), None, window, cx));
             };
             ui::switch("screen-hdr", "HDR", now, window, cx, toggle).into_any_element()
         }

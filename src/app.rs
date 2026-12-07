@@ -546,8 +546,6 @@ struct App {
     spotlight_resume: bool,
     /// The pictures each screen shows, and the worker that shows them (brief K).
     wallpaper: Wallpapers,
-    /// The change to the screens waiting to be kept, and the one `display.undo` takes back.
-    changes: displays::Changes,
 }
 
 thread_local! {

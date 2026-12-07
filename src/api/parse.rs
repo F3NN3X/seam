@@ -297,11 +297,14 @@ fn display_set(p: &Value) -> Result<Command, RpcError> {
     let bad = |message: &str| RpcError::new(INVALID_PARAMS, message);
     let id = id_param(p)?;
     let number = |v: &Value| v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
+    // Sizes and rates a screen could have; more is a mistake, and would wrap in the position sums.
+    let up_to = |v: Option<&Value>, most: u32| v.and_then(number).filter(|n| *n <= most);
     let mut changes = Vec::new();
     if let Some(mode) = p.get("mode") {
-        let field = |key: &str| mode.get(key).and_then(number);
-        let (Some(width), Some(height), Some(hz)) = (field("width"), field("height"), field("hz")) else {
-            return Err(bad("mode must have a width, height and hz above 0"));
+        let (Some(width), Some(height), Some(hz)) =
+            (up_to(mode.get("width"), 65_535), up_to(mode.get("height"), 65_535), up_to(mode.get("hz"), 1_000))
+        else {
+            return Err(bad("mode must have a width and height up to 65535 and an hz up to 1000, all above 0"));
         };
         changes.push(Change::Mode { width, height, hz });
     }
@@ -842,6 +845,8 @@ mod tests {
             r#"{"id":"m","primary":false}"#,
             r#"{"id":"m","mode":{"width":1920,"height":1080}}"#,
             r#"{"id":"m","mode":{"width":0,"height":1080,"hz":60}}"#,
+            r#"{"id":"m","mode":{"width":4000000000,"height":1080,"hz":60}}"#,
+            r#"{"id":"m","mode":{"width":1920,"height":1080,"hz":5000}}"#,
             r#"{"id":"m","scale":150,"hdr":true}"#,
             r#"{"id":5,"scale":150}"#,
         ];

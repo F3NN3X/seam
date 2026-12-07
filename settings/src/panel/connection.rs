@@ -125,6 +125,7 @@ impl Panel {
                             pages::screens::refresh(this, window, cx);
                         }
                         match event.kind.as_str() {
+                            "display.outcome" => pages::screens::outcome(&event.data, window, cx),
                             "workspace.switching" => this.switching(&event.data, window, cx),
                             "workspace.switched" => this.switched(&event.data, window, cx),
                             "wallpaper.changed" | "wallpaper.failed" | "desk.changed" => {

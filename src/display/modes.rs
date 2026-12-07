@@ -70,6 +70,13 @@ fn raw_modes(gdi: &[u16]) -> RawModes {
 /// is the screen's id, as a GDI name can pass from one screen to another.
 pub(super) fn gdi_modes(key: &str, gdi: &[u16], current: (u32, u32)) -> (Vec<Resolution>, u32) {
     let hz = devmode(gdi, ENUM_CURRENT_SETTINGS.0).map_or(0, |d| d.dmDisplayFrequency);
-    let map = lock(&MODES).entry(format!("{key}|{}", wstr(gdi))).or_insert_with(|| raw_modes(gdi)).clone();
+    let slot = format!("{key}|{}", wstr(gdi));
+    // Not under the lock: listing the modes is slow, and `forget_modes` waits on it.
+    let kept = lock(&MODES).get(&slot).cloned();
+    let map = kept.unwrap_or_else(|| {
+        let map = raw_modes(gdi);
+        lock(&MODES).insert(slot, map.clone());
+        map
+    });
     (resolutions(map, current), hz)
 }

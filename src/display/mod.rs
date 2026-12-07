@@ -19,7 +19,7 @@ pub use ccd::screens;
 #[cfg(windows)]
 pub use modes::forget_modes;
 #[cfg(windows)]
-pub use write::{Snapshot, apply, restore, snapshot};
+pub use write::{Applied, Snapshot, apply, persist, restore, snapshot};
 
 /// How long a risky change waits to be kept before the tray puts the screens back.
 pub const REVERT_AFTER: Duration = Duration::from_secs(15);
@@ -91,9 +91,10 @@ pub enum Change {
 }
 
 impl Change {
-    /// A change that can leave a screen black, so it waits to be kept and goes back on its own.
+    /// A change that can leave a screen black or hard to use, so it waits to be kept and goes back
+    /// on its own.
     pub fn risky(self) -> bool {
-        matches!(self, Change::Mode { .. } | Change::Rotation(_) | Change::Active(_))
+        matches!(self, Change::Mode { .. } | Change::Rotation(_) | Change::Hdr(_) | Change::Active(_))
     }
 }
 
@@ -199,7 +200,8 @@ mod tests {
     fn only_a_change_that_can_blank_a_screen_is_risky() {
         let mode = Change::Mode { width: 1920, height: 1080, hz: 60 };
         assert!([mode, Change::Rotation(90), Change::Active(false), Change::Active(true)].iter().all(|c| c.risky()));
-        assert!(![Change::Scale(150), Change::Hdr(true), Change::Primary].iter().any(|c| c.risky()));
+        assert!([Change::Hdr(true), Change::Hdr(false)].iter().all(|c| c.risky()));
+        assert!(![Change::Scale(150), Change::Primary].iter().any(|c| c.risky()));
     }
 
     #[test]

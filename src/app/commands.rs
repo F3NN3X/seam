@@ -137,8 +137,20 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             }
             return;
         }
+        Command::DisplayState => {
+            if let Some(refusal) = displays::state(app, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
         Command::DisplaySet { id, change } => {
             if let Some(refusal) = displays::set(app, id, change, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
+        Command::DisplayKeep => {
+            if let Some(refusal) = displays::keep(app, reply.clone()) {
                 let _ = reply.send(refusal);
             }
             return;
@@ -409,8 +421,6 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
         Command::WallpaperSet { workspace, screen, path, fit } => wallpaper_set(app, workspace, screen, path, fit),
         Command::WallpaperAcross { workspace, path, fit } => wallpaper_across(app, workspace, path, fit),
         Command::WallpaperState => Ok(wallpaper_state(app)),
-        Command::DisplayState => Ok(json!(displays::state(app))),
-        Command::DisplayKeep => displays::keep(app),
         Command::CursorEasingSet(on) => set_cursor_easing(app, on),
         Command::AutoApplySet(on) => {
             app.cfg.auto_apply = on;

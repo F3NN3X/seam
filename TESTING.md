@@ -249,12 +249,14 @@ Open **Screens** under Displays. Do these on a desk where a wrong mode is easy t
 
 - [ ] **Keep a refresh rate.** Pick another refresh rate. A dialog says "Keep these display settings?" and "Seam puts the previous settings back in 15 s", counting down. **Keep changes** closes it and the rate stays.
 - [ ] **Let a resolution revert.** Pick another resolution and leave the dialog alone. After 15 s the screen goes back, the dialog closes and a notice says "Put the previous display settings back". Do it again and press **Undo changes**, or Esc: the screen goes back at once.
+- [ ] **Quit or kill Seam.** Change the resolution, then quit Seam from the tray within 15 s: the screen goes back before it exits. Change it again and end `seam.exe` in Task Manager: the new mode isn't saved, so it is gone after you sign out or restart.
+- [ ] **A revert that fails.** Change the resolution, unplug another screen and let the 15 s run out. If Windows won't take the old settings, a notice says "Seam couldn't put the previous display settings back" with the reason, and Seam tries again every 5 s.
 - [ ] **Close the window.** Change the resolution, then close the settings window. The screen still goes back after 15 s. Open the window while a change waits: the dialog is there with the time left.
 - [ ] **Orientation.** Pick **Portrait**, then **Landscape**. The other screens move aside and back, and each change asks to be kept.
 - [ ] **Turn a screen off and on.** Switch off **Use this screen** on a screen that isn't the only one. Its row then shows only **Use this screen**, with "Turn it on to change its settings". Switch it on and keep it: it comes back to the right of the others.
 - [ ] **The last screen.** With one screen in use, **Use this screen** is dimmed and says "This is the only screen in use". `display.set` with `"active": false` answers "Seam can't turn off the last screen".
 - [ ] **Scale with Undo.** Pick another scale. A notice says "Set scale to 150%" with **Undo**, and no dialog opens. **Undo** puts the old scale back.
-- [ ] **HDR.** On an HDR screen, switch **HDR** on and off. Each says "Turned on HDR" or "Turned off HDR" with **Undo**. On a screen without HDR the row reads "Not supported".
+- [ ] **HDR.** On an HDR screen, switch **HDR** on and off. Each asks to be kept like a resolution. On a screen without HDR the row reads "Not supported".
 - [ ] **Main screen.** On a screen that isn't main, press **Make this my main screen**. A notice says "Made screen 2 your main screen" with **Undo**, the taskbar moves and the row now reads "This is your main screen".
 - [ ] **One at a time.** While the dialog is open, `display.set` with a new resolution answers "Keep or undo the last change first".
 - [ ] **Pointer and windows.** After each change the pointer still crosses between screens where they meet, and the borders and zones follow the new size.

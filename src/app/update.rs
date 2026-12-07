@@ -104,7 +104,8 @@ pub(super) fn auto_install(app: &mut App) {
         }
         return;
     };
-    if !app.cfg.updates.auto_install || !is_idle() {
+    // Not under a screen change that waits to be kept: the install quits Seam.
+    if !app.cfg.updates.auto_install || !is_idle() || super::displays::waiting() {
         return;
     }
     unsafe {

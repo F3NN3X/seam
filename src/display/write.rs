@@ -21,9 +21,12 @@ const SET_HDR_STATE: i32 = 16;
 const SET_DPI_SCALE: i32 = -4;
 
 const INVALID: u32 = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-const APPLY: SET_DISPLAY_CONFIG_FLAGS = SET_DISPLAY_CONFIG_FLAGS(
-    SDC_APPLY.0 | SDC_USE_SUPPLIED_DISPLAY_CONFIG.0 | SDC_SAVE_TO_DATABASE.0 | SDC_ALLOW_CHANGES.0,
-);
+/// The flags to apply a configuration with. Windows keeps what is saved to its database across
+/// a restart, so a change that waits to be kept isn't saved until it is.
+fn apply_flags(save: bool) -> SET_DISPLAY_CONFIG_FLAGS {
+    let save = if save { SDC_SAVE_TO_DATABASE.0 } else { 0 };
+    SET_DISPLAY_CONFIG_FLAGS(SDC_APPLY.0 | SDC_USE_SUPPLIED_DISPLAY_CONFIG.0 | SDC_ALLOW_CHANGES.0 | save)
+}
 const NOT_IN_USE: &str = "That screen isn't in use";
 
 /// One display write at a time: the API, a revert and a plugged-in screen can all act at once.
@@ -49,6 +52,21 @@ pub struct Snapshot {
     hdr: Vec<(String, bool)>,
 }
 
+impl Snapshot {
+    /// The scale the screen had.
+    pub fn scale_of(&self, id: &str) -> Option<u32> {
+        self.scales.iter().find(|(key, _)| key.eq_ignore_ascii_case(id)).map(|(_, pct)| *pct)
+    }
+
+    /// The screen that was main: the one whose source sits at 0,0.
+    pub fn main_id(&self) -> Option<String> {
+        let at_origin = |p: &&DISPLAYCONFIG_PATH_INFO| {
+            source_mode(&self.cfg, p).is_some_and(|m| (m.position.x, m.position.y) == (0, 0))
+        };
+        self.cfg.paths.iter().filter(at_origin).find_map(path_id)
+    }
+}
+
 fn luid_key(l: LUID) -> (i32, u32) {
     (l.HighPart, l.LowPart)
 }
@@ -71,14 +89,16 @@ fn in_use(id: &str) -> Result<(Config, DISPLAYCONFIG_PATH_INFO), String> {
 
 fn set_value(kind: i32, adapter: LUID, id: u32, value: i32) -> Result<(), String> {
     let v = SetValue { header: header::<SetValue>(kind, adapter, id), value };
-    match unsafe { DisplayConfigSetDeviceInfo(&v.header) } {
+    match unsafe { DisplayConfigSetDeviceInfo(&v as *const SetValue as *const DISPLAYCONFIG_DEVICE_INFO_HEADER) } {
         0 => Ok(()),
         e => Err(config_error(e as u32)),
     }
 }
 
-/// Apply a display configuration. A refusal from Windows becomes words.
-fn apply_config(cfg: &Config, flags: SET_DISPLAY_CONFIG_FLAGS) -> Result<(), String> {
+/// Apply a display configuration, and save it unless `save` is false. A refusal from Windows
+/// becomes words.
+fn apply_config(cfg: &Config, save: bool) -> Result<(), String> {
+    let flags = apply_flags(save);
     let modes = (!cfg.modes.is_empty()).then_some(cfg.modes.as_slice());
     match unsafe { SetDisplayConfig(Some(&cfg.paths), modes, flags) } {
         0 => Ok(()),
@@ -150,6 +170,7 @@ fn change(
     (cfg, p): &(Config, DISPLAYCONFIG_PATH_INFO),
     gdi: &[u16],
     before: DEVMODEW,
+    save: bool,
     edit: impl FnOnce(&mut DEVMODEW),
 ) -> Result<(), String> {
     let me = source_mode(cfg, p).ok_or(NOT_IN_USE)?;
@@ -182,8 +203,10 @@ fn change(
         pos.y = if above { my - dh } else { my };
         dm.dmFields |= DM_POSITION;
     }
-    let flags = CDS_UPDATEREGISTRY | CDS_NORESET;
-    // Each screen staged, with the mode it had. If anything fails the originals go back: the
+    // Saved, a change is staged for all the screens and then applied at once. Not saved, each
+    // screen takes its mode as it is staged, and it lasts until the next mode change or restart.
+    let flags = if save { CDS_UPDATEREGISTRY | CDS_NORESET } else { CDS_TYPE(0) };
+    // Each screen staged, with the mode it had. If anything fails the originals go back: saved
     // staging would otherwise stay in the registry and apply at the next display change, from
     // whatever it comes.
     let mut staged: Vec<(Vec<u16>, DEVMODEW)> = Vec::new();
@@ -216,13 +239,18 @@ fn change(
                 stage(&mut staged, &g, orig, &d)?;
             }
         }
-        check(unsafe { ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_TYPE(0), None) })
+        if save {
+            check(unsafe { ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_TYPE(0), None) })?;
+        }
+        Ok(())
     })();
     if r.is_err() && !staged.is_empty() {
         for (g, orig) in staged.iter().rev() {
             let _ = unsafe { ChangeDisplaySettingsExW(PCWSTR(g.as_ptr()), Some(orig), None, flags, None) };
         }
-        let _ = unsafe { ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_TYPE(0), None) };
+        if save {
+            let _ = unsafe { ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_TYPE(0), None) };
+        }
     }
     r
 }
@@ -236,70 +264,79 @@ fn gdi_now(path: &DISPLAYCONFIG_PATH_INFO) -> Result<(Vec<u16>, DEVMODEW), Strin
 
 /// The resolution and refresh rate of a screen. A rate the resolution doesn't offer becomes the
 /// highest it does.
-fn set_mode(id: &str, width: u32, height: u32, hz: u32) -> Result<(), String> {
+fn set_mode(id: &str, (width, height, hz): (u32, u32, u32), save: bool) -> Result<bool, String> {
     let at = in_use(id)?;
     let (gdi, now) = gdi_now(&at.1)?;
     let (list, _) = gdi_modes(id, &gdi, (now.dmPelsWidth, now.dmPelsHeight));
     let rates = list.iter().find(|r| (r.width, r.height) == (width, height)).map(|r| r.rates.as_slice());
     let hz = pick_rate(hz, rates.unwrap_or_default());
-    change(&at, &gdi, now, |dm| {
+    if (now.dmPelsWidth, now.dmPelsHeight, now.dmDisplayFrequency) == (width, height, hz) {
+        return Ok(false);
+    }
+    change(&at, &gdi, now, save, |dm| {
         dm.dmPelsWidth = width;
         dm.dmPelsHeight = height;
         dm.dmDisplayFrequency = hz;
         dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
     })
+    .map(|()| true)
 }
 
 /// The orientation, 0, 90, 180 or 270 degrees. Width and height swap between landscape and portrait.
-fn set_rotation(id: &str, degrees: u32) -> Result<(), String> {
+fn set_rotation(id: &str, degrees: u32, save: bool) -> Result<bool, String> {
     let at = in_use(id)?;
     let (gdi, now) = gdi_now(&at.1)?;
-    change(&at, &gdi, now, |dm| unsafe {
+    if unsafe { now.Anonymous1.Anonymous2.dmDisplayOrientation.0 } * 90 == degrees {
+        return Ok(false);
+    }
+    change(&at, &gdi, now, save, |dm| unsafe {
         let o = &mut dm.Anonymous1.Anonymous2.dmDisplayOrientation;
         let new = (degrees / 90) % 4;
         (dm.dmPelsWidth, dm.dmPelsHeight) = turned_size(o.0 * 90, new * 90, (dm.dmPelsWidth, dm.dmPelsHeight));
         *o = DEVMODE_DISPLAY_ORIENTATION(new);
         dm.dmFields = DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT;
     })
+    .map(|()| true)
 }
 
-/// Put a screen's scale to `pct`, if it offers it.
-fn scale_to(p: &DISPLAYCONFIG_PATH_INFO, pct: u32) -> Result<(), String> {
+/// Put a screen's scale to `pct`, if it offers it. Whether it was another scale.
+fn scale_to(p: &DISPLAYCONFIG_PATH_INFO, pct: u32) -> Result<bool, String> {
     let (adapter, source) = (p.sourceInfo.adapterId, p.sourceInfo.id);
     let d: DpiGet = info(GET_DPI_SCALE, adapter, source).ok_or("Windows won't change the scale of this screen")?;
     let rel = scale_step(d.min, d.max, pct).ok_or("This screen doesn't offer that scale")?;
     if rel == d.cur {
-        return Ok(());
+        return Ok(false);
     }
-    set_value(SET_DPI_SCALE, adapter, source, rel)
+    set_value(SET_DPI_SCALE, adapter, source, rel).map(|()| true)
 }
 
-fn set_scale(id: &str, pct: u32) -> Result<(), String> {
+fn set_scale(id: &str, pct: u32) -> Result<bool, String> {
     scale_to(&in_use(id)?.1, pct)
 }
 
 /// Turn HDR on or off, on a screen that has it.
-fn hdr_to(p: &DISPLAYCONFIG_PATH_INFO, on: bool) -> Result<(), String> {
+fn hdr_to(p: &DISPLAYCONFIG_PATH_INFO, on: bool) -> Result<bool, String> {
     let (adapter, target) = (p.targetInfo.adapterId, p.targetInfo.id);
     match hdr_info(adapter, target) {
         None => Err("This screen doesn't support HDR".into()),
-        Some(now) if now == on => Ok(()),
+        Some(now) if now == on => Ok(false),
         Some(_) => set_value(SET_HDR_STATE, adapter, target, on as i32)
-            .or_else(|_| set_value(SET_COLOR_STATE, adapter, target, on as i32)),
+            .or_else(|_| set_value(SET_COLOR_STATE, adapter, target, on as i32))
+            .map(|()| true),
     }
 }
 
-fn set_hdr(id: &str, on: bool) -> Result<(), String> {
+fn set_hdr(id: &str, on: bool) -> Result<bool, String> {
     hdr_to(&in_use(id)?.1, on)
 }
 
 /// Turn a screen on, as another screen's neighbour Windows chooses, or off. Never the last one in use.
-fn set_active(id: &str, on: bool) -> Result<(), String> {
+fn set_active(id: &str, on: bool, save: bool) -> Result<bool, String> {
     let mut cfg = query(true)?;
     let mut active: Vec<DISPLAYCONFIG_PATH_INFO> = cfg.paths.iter().filter(|p| is_active(p)).copied().collect();
     let is_on = active.iter().any(|p| is_screen(id, p));
     if on == is_on {
-        return Ok(());
+        return Ok(false);
     }
     if on {
         let used: HashSet<((i32, u32), u32)> =
@@ -325,18 +362,18 @@ fn set_active(id: &str, on: bool) -> Result<(), String> {
     cfg.paths = active;
     compact_modes(&mut cfg);
     ensure_main(&mut cfg);
-    apply_config(&cfg, APPLY)
+    apply_config(&cfg, save).map(|()| true)
 }
 
 /// Make a screen the main one: every screen moves so it sits at 0,0.
-fn set_primary(id: &str) -> Result<(), String> {
+fn set_primary(id: &str, save: bool) -> Result<bool, String> {
     let (mut cfg, p) = in_use(id)?;
     let at = source_mode(&cfg, &p).ok_or(NOT_IN_USE)?.position;
     if (at.x, at.y) == (0, 0) {
-        return Ok(());
+        return Ok(false);
     }
     move_origin(&mut cfg, (at.x, at.y));
-    apply_config(&cfg, APPLY)
+    apply_config(&cfg, save).map(|()| true)
 }
 
 fn snapshot_now() -> Result<Snapshot, String> {
@@ -360,44 +397,65 @@ pub fn snapshot() -> Result<Snapshot, String> {
     snapshot_now()
 }
 
-/// Make one change to the screen `id`, and give back the screens as they were just before it.
-pub fn apply(id: &str, change: Change) -> Result<Snapshot, String> {
+/// What `apply` did: the screens as they were just before, and whether anything changed.
+pub struct Applied {
+    pub before: Snapshot,
+    pub changed: bool,
+}
+
+/// Make one change to the screen `id`. A change that can blank a screen is not saved by Windows,
+/// so a crash or a restart leaves what was saved; `persist` saves it once it is kept.
+pub fn apply(id: &str, change: Change) -> Result<Applied, String> {
     let _w = lock(&WRITE);
     let before = snapshot_now()?;
     forget_modes();
-    match change {
-        Change::Mode { width, height, hz } => set_mode(id, width, height, hz),
-        Change::Rotation(degrees) => set_rotation(id, degrees),
+    let save = !change.risky();
+    let changed = match change {
+        Change::Mode { width, height, hz } => set_mode(id, (width, height, hz), save),
+        Change::Rotation(degrees) => set_rotation(id, degrees, save),
         Change::Scale(pct) => set_scale(id, pct),
         Change::Hdr(on) => set_hdr(id, on),
-        Change::Active(on) => set_active(id, on),
-        Change::Primary => set_primary(id),
+        Change::Active(on) => set_active(id, on, save),
+        Change::Primary => set_primary(id, save),
     }?;
     forget_modes();
-    Ok(before)
+    Ok(Applied { before, changed })
 }
 
-/// Put the screens back as a snapshot has them. The exact configuration is tried first, then one
-/// where Windows chooses the timings, then one where it chooses the modes too.
-pub fn restore(s: &Snapshot) -> Result<(), String> {
+/// Save the screens as they are now, which a change that waited to be kept has not been yet.
+pub fn persist() -> Result<(), String> {
+    let _w = lock(&WRITE);
+    apply_config(&query(false)?, true)
+}
+
+/// Put the screens back as a snapshot has them, saved or not. The exact configuration is tried
+/// first, then one where Windows chooses the timings, then one where it chooses the modes too.
+pub fn restore(s: &Snapshot, save: bool) -> Result<(), String> {
     let _w = lock(&WRITE);
     forget_modes();
     let mut cfg = s.cfg.clone();
-    apply_config(&cfg, APPLY)
+    apply_config(&cfg, save)
         .or_else(|_| {
             strip(&mut cfg, false);
-            apply_config(&cfg, APPLY)
+            apply_config(&cfg, save)
         })
         .or_else(|_| {
             strip(&mut cfg, true);
-            apply_config(&cfg, APPLY)
+            apply_config(&cfg, save)
         })?;
     forget_modes();
     // Scale and HDR sit beside the configuration, so a failure here leaves the rest restored.
-    for p in &query(false)?.paths {
+    let now = match query(false) {
+        Ok(now) => now,
+        Err(why) => {
+            crate::log::info!("display: couldn't read the screens to put the scale and HDR back: {why}");
+            return Ok(());
+        }
+    };
+    for p in &now.paths {
         let Some(id) = path_id(p) else { continue };
-        if let Some((_, pct)) = s.scales.iter().find(|(key, _)| key.eq_ignore_ascii_case(&id))
-            && let Err(why) = scale_to(p, *pct)
+        if let Some(pct) = s.scale_of(&id)
+            && let Err(why) = scale_to(p, pct)
         {
             crate::log::info!("display: couldn't put the scale back: {why}");
         }

@@ -65,7 +65,7 @@ use seam::state::{
 };
 use seam::workspace::{self, Rule, SESSION_ID, Session, Step, Workspace};
 use seam::zones;
-use seam::{autostart, install, package, process, restart_apps, updates};
+use seam::{autostart, install, package, process, quickpanel, restart_apps, updates};
 use serde_json::{Value, json};
 use session::{
     check_restart_apps, end_session, offer_session, pin_closed, query_end_session, reopen_closed, restore_session,
@@ -713,11 +713,31 @@ fn open_panel_with(app: &mut App, page: Option<&str>, close: Option<&str>, selec
     started.is_ok()
 }
 
-fn tray_click(app: &mut App) {
+/// Start the quick panel, a window of the settings process that places itself against the taskbar at
+/// the icon's anchor point `at`. A panel that is open closes itself, and so does one that has just
+/// closed on losing focus to this click.
+fn open_quick_panel(app: &mut App, at: (i32, i32)) -> bool {
+    let panel = std::env::current_exe().map(|exe| exe.with_file_name("seam-settings.exe"));
+    quickpanel::allow_foreground();
+    let started = panel.and_then(|p| {
+        std::process::Command::new(p)
+            .args(["--quick", "--token", &app.token, "--at", &format!("{},{}", at.0, at.1)])
+            .spawn()
+    });
+    if started.is_err() {
+        notify(app, "Can't open Seam", "seam-settings.exe needs to be next to seam.exe.", BalloonAction::None);
+    }
+    started.is_ok()
+}
+
+fn tray_click(app: &mut App, anchor: WPARAM) {
     match app.cfg.tray_click {
         TrayClick::Open => {
             open_panel(app, None);
         }
         TrayClick::LineUp => start_lineup(app),
+        TrayClick::QuickPanel => {
+            open_quick_panel(app, quickpanel::anchor_of(anchor.0));
+        }
     }
 }

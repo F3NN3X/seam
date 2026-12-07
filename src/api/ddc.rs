@@ -76,7 +76,8 @@ pub(super) fn input_switch(p: &Value) -> Result<Command, RpcError> {
 
 /// `screen.prefs`: a screen's `key` and at least one of `blocked`, `brightness_code` (0x10, 0x13,
 /// 0x6B or null), `range` (`[lowest, highest]`, up to 100), `extra_codes`, `inputs` (two input
-/// values, or null) and `input_hotkey` (keys such as `Ctrl+Alt+I`, or null).
+/// values, or null), `input_hotkey` (keys such as `Ctrl+Alt+I`, or null) and `quick_codes` (the codes
+/// the quick panel shows).
 pub(super) fn prefs(p: &Value) -> Result<Command, RpcError> {
     let key = str_param(p, "key")?.filter(|k| !k.is_empty()).ok_or_else(|| bad("key is required"))?;
     let mut change = PrefsChange::default();
@@ -126,8 +127,15 @@ pub(super) fn prefs(p: &Value) -> Result<Command, RpcError> {
             _ => return Err(bad("input_hotkey must be keys such as Ctrl+Alt+I, or null")),
         });
     }
+    if let Some(codes) = p.get("quick_codes") {
+        let list =
+            codes.as_array().filter(|a| a.len() <= 64).and_then(|a| a.iter().map(code).collect::<Option<Vec<u8>>>());
+        change.quick_codes = Some(list.ok_or_else(|| bad("quick_codes must be up to 64 codes from 0 to 255"))?);
+    }
     if change.is_empty() {
-        return Err(bad("give at least one of blocked, brightness_code, range, extra_codes, inputs and input_hotkey"));
+        return Err(bad(
+            "give at least one of blocked, brightness_code, range, extra_codes, inputs, input_hotkey and quick_codes",
+        ));
     }
     Ok(Command::ScreenPrefs { key, change })
 }
@@ -294,6 +302,22 @@ mod tests {
             ask("screen.prefs", r#"{"key":"GBT3214/1","brightness_code":null,"extra_codes":[]}"#, PANEL),
             key(PrefsChange { brightness_code: Some(None), extra_codes: Some(vec![]), ..PrefsChange::default() })
         );
+    }
+
+    #[test]
+    fn prefs_take_the_codes_the_quick_panel_shows() {
+        let key = |change| Ok(Command::ScreenPrefs { key: "k".into(), change });
+        assert_eq!(
+            ask("screen.prefs", r#"{"key":"k","quick_codes":[18,135]}"#, PANEL),
+            key(PrefsChange { quick_codes: Some(vec![0x12, 0x87]), ..PrefsChange::default() })
+        );
+        assert_eq!(
+            ask("screen.prefs", r#"{"key":"k","quick_codes":[]}"#, PANEL),
+            key(PrefsChange { quick_codes: Some(vec![]), ..PrefsChange::default() })
+        );
+        for params in [r#"{"key":"k","quick_codes":[256]}"#, r#"{"key":"k","quick_codes":"18"}"#] {
+            assert_eq!(ask("screen.prefs", params, PANEL), Err(INVALID_PARAMS), "{params}");
+        }
     }
 
     #[test]

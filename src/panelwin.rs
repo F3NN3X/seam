@@ -95,7 +95,7 @@ unsafe extern "system" fn matches(h: HWND, data: LPARAM) -> BOOL {
 }
 
 /// This process's top-level window with exactly this title.
-fn find(title: &str) -> Option<HWND> {
+pub(crate) fn find(title: &str) -> Option<HWND> {
     let mut search = Search { pid: std::process::id(), title: title.encode_utf16().collect(), found: None };
     unsafe {
         let _ = EnumWindows(Some(matches), LPARAM(&mut search as *mut Search as isize));

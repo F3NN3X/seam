@@ -6,7 +6,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
     unsafe {
         match msg {
             WM_APP_TRAY => {
-                on_tray_event(hwnd, lparam);
+                on_tray_event(hwnd, wparam, lparam);
                 LRESULT(0)
             }
             m if m == WM_APP + 10 => {
@@ -14,7 +14,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 LRESULT(0)
             }
             m if m == WM_APP + 12 => {
-                with_app(tray_click);
+                with_app(|a| tray_click(a, wparam));
                 LRESULT(0)
             }
             WM_HOTKEY => {
@@ -448,7 +448,8 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
 }
 
 /// A tray icon event: the menu and clicks are posted on, a balloon click runs its action.
-unsafe fn on_tray_event(hwnd: HWND, lparam: LPARAM) {
+/// The icon's anchor point comes in `wparam`, and is passed on with a click.
+unsafe fn on_tray_event(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
     unsafe {
         let event = (lparam.0 & 0xffff) as u32;
         match event {
@@ -458,7 +459,7 @@ unsafe fn on_tray_event(hwnd: HWND, lparam: LPARAM) {
                 let _ = PostMessageW(Some(hwnd), WM_APP + 10, WPARAM(0), LPARAM(0));
             }
             NIN_SELECT | NIN_KEYSELECT => {
-                let _ = PostMessageW(Some(hwnd), WM_APP + 12, WPARAM(0), LPARAM(0));
+                let _ = PostMessageW(Some(hwnd), WM_APP + 12, wparam, LPARAM(0));
             }
             NIN_BALLOONUSERCLICK => on_balloon_click(hwnd),
             NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => {

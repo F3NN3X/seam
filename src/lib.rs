@@ -47,6 +47,8 @@ pub mod panelwin;
 #[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
+pub mod quickpanel;
+#[cfg(windows)]
 pub mod restart_apps;
 #[cfg(windows)]
 pub mod seal;

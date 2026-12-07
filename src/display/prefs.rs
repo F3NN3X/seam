@@ -1,6 +1,6 @@
 //! What Seam keeps for one screen: how to talk to it over DDC/CI, and what it said it can do.
 
-use super::vcp::{BRIGHTNESS_CODES, Range, SYSTEM_CODES, VCP_INPUT, brightness_code};
+use super::vcp::{BRIGHTNESS_CODES, Range, SYSTEM_CODES, VCP_INPUT, brightness_code, shown_codes};
 use crate::hotkey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -32,6 +32,9 @@ pub struct ScreenPrefs {
     /// The shortcut that switches between `inputs`, in the config's form. Kept with the pair.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_hotkey: Option<String>,
+    /// The codes the quick panel shows for this screen, besides its brightness.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quick_codes: Vec<u8>,
 }
 
 fn is_full(range: &Range) -> bool {
@@ -61,6 +64,13 @@ impl ScreenPrefs {
         self.caps.get(&code).is_some_and(|list| list.iter().any(|&v| u32::from(v) == value))
     }
 
+    /// The controls the quick panel shows: the codes chosen that the screen still lists, in the order
+    /// Monitor controls shows them.
+    pub fn quick_shown(&self) -> Vec<u8> {
+        let listed = shown_codes(&self.caps, &self.extra_codes, self.brightness_code(), false);
+        listed.into_iter().filter(|c| self.quick_codes.contains(c)).collect()
+    }
+
     /// Whether `pair` can be kept: two different inputs, both in the list the screen gave.
     pub fn check_inputs(&self, (a, b): (u8, u8)) -> Result<(), &'static str> {
         if a == b {
@@ -73,8 +83,8 @@ impl ScreenPrefs {
     }
 
     /// What a hand edit can't leave: a range that can't be used, a brightness code other than the
-    /// three, system codes and repeats among the codes added, a pair of one input, and a shortcut
-    /// with no pair or no keys Seam can register.
+    /// three, system codes and repeats among the codes added or chosen for the quick panel, a pair of
+    /// one input, and a shortcut with no pair or no keys Seam can register.
     pub fn repair(&mut self) {
         if !self.range.valid() {
             self.range = Range::FULL;
@@ -87,6 +97,13 @@ impl ScreenPrefs {
             }
         }
         self.extra_codes = kept;
+        let mut quick: Vec<u8> = Vec::new();
+        for code in std::mem::take(&mut self.quick_codes) {
+            if !SYSTEM_CODES.contains(&code) && !quick.contains(&code) {
+                quick.push(code);
+            }
+        }
+        self.quick_codes = quick;
         self.inputs = self.inputs.filter(|(a, b)| a != b);
         self.input_hotkey = self.input_hotkey.take().filter(|c| self.inputs.is_some() && hotkey::parse(c).is_some());
     }
@@ -109,6 +126,7 @@ pub struct PrefsChange {
     pub inputs: Option<Option<(u8, u8)>>,
     /// `Some(None)` clears the shortcut.
     pub input_hotkey: Option<Option<String>>,
+    pub quick_codes: Option<Vec<u8>>,
 }
 
 impl PrefsChange {
@@ -135,6 +153,9 @@ impl PrefsChange {
         }
         if let Some(keys) = &self.input_hotkey {
             prefs.input_hotkey.clone_from(keys);
+        }
+        if let Some(codes) = &self.quick_codes {
+            prefs.quick_codes.clone_from(codes);
         }
         prefs.repair();
     }
@@ -240,5 +261,46 @@ mod tests {
         let s: ScreenPrefs = serde_json::from_str(r#"{"inputs":[15,17],"input_hotkey":"Ctrl+Alt+I"}"#).unwrap();
         assert_eq!(s.inputs, Some((0x0F, 0x11)));
         assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"inputs":[15,17],"input_hotkey":"Ctrl+Alt+I"}"#);
+    }
+
+    #[test]
+    fn an_old_entry_has_no_quick_codes_and_chosen_ones_round_trip() {
+        let old: ScreenPrefs = serde_json::from_str(r#"{"blocked":true}"#).unwrap();
+        assert!(old.quick_codes.is_empty());
+        let s: ScreenPrefs = serde_json::from_str(r#"{"quick_codes":[18,135]}"#).unwrap();
+        assert_eq!(s.quick_codes, vec![0x12, 0x87]);
+        assert_eq!(serde_json::to_string(&s).unwrap(), r#"{"quick_codes":[18,135]}"#);
+        let back: ScreenPrefs = serde_json::from_value(serde_json::to_value(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        // None chosen writes nothing.
+        assert_eq!(serde_json::to_string(&ScreenPrefs::default()).unwrap(), "{}");
+    }
+
+    #[test]
+    fn the_quick_panel_shows_the_chosen_codes_the_screen_still_lists() {
+        let mut s = ScreenPrefs {
+            caps: BTreeMap::from([(0x10, vec![]), (0x12, vec![]), (0x60, vec![0x0F, 0x11]), (0x87, vec![])]),
+            quick_codes: vec![0x87, 0x12, 0x14, 0x10],
+            ..ScreenPrefs::default()
+        };
+        // 0x14 isn't listed any more and brightness is always there: both are dropped, and the rest
+        // come in the order Monitor controls shows them.
+        assert_eq!(s.quick_shown(), vec![0x12, 0x87]);
+        // A code added by hand counts as listed.
+        s.extra_codes = vec![0xE2];
+        s.quick_codes.push(0xE2);
+        assert_eq!(s.quick_shown(), vec![0x12, 0x87, 0xE2]);
+        // A screen whose codes aren't known shows none.
+        let unread = ScreenPrefs { quick_codes: vec![0x12], ..ScreenPrefs::default() };
+        assert!(unread.quick_shown().is_empty());
+    }
+
+    #[test]
+    fn a_change_sets_the_quick_codes_and_a_hand_edit_is_repaired() {
+        let mut s = ScreenPrefs::default();
+        PrefsChange { quick_codes: Some(vec![0x12, 0x02, 0x12, 0x87]), ..PrefsChange::default() }.apply(&mut s);
+        assert_eq!(s.quick_codes, vec![0x12, 0x87]);
+        PrefsChange { quick_codes: Some(vec![]), ..PrefsChange::default() }.apply(&mut s);
+        assert!(s.is_default());
     }
 }

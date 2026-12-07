@@ -377,7 +377,10 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
         Command::WorkspaceSwitch { id, name, alongside } => {
             // A switch that sets the screens first takes the reply, and answers once they are set.
             app.switch_reply = Some(reply.clone());
-            let result = start_switch(app, id.as_deref(), name.as_deref(), alongside, Via::api(panel));
+            // The Seam window shows what a switch did, so one asked for while it isn't on screen
+            // (the quick panel closes with its switch) goes the way a shortcut's does.
+            let via = if panel && !crate::tray::panel_visible() { Via::local() } else { Via::api(panel) };
+            let result = start_switch(app, id.as_deref(), name.as_deref(), alongside, via);
             if app.switch_reply.take().is_none() {
                 return;
             }

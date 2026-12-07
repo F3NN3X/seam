@@ -784,3 +784,35 @@ fn a_brightness_schedule_comes_through_a_patch_checked() {
     let off = patched.patched(&json!({ "brightness_schedule": { "on": false } })).unwrap();
     assert!(!off.brightness_schedule.on && off.brightness_schedule.steps.len() == 2);
 }
+
+#[test]
+fn the_tray_click_parses_and_defaults_to_opening_seam() {
+    for (text, want) in
+        [("open", TrayClick::Open), ("line_up", TrayClick::LineUp), ("quick_panel", TrayClick::QuickPanel)]
+    {
+        let c: Config = serde_json::from_value(json!({ "tray_click": text })).unwrap();
+        assert_eq!(c.tray_click, want, "{text}");
+        let back: Config = serde_json::from_value(serde_json::to_value(&c).unwrap()).unwrap();
+        assert_eq!(back.tray_click, want, "{text}");
+    }
+    // A file from before the quick panel has the click it had, and a new one opens Seam.
+    let old: Config = serde_json::from_str(r#"{"enabled": false}"#).unwrap();
+    assert_eq!(old.tray_click, TrayClick::Open);
+    assert_eq!(Config::default().tray_click, TrayClick::Open);
+    assert!(serde_json::from_value::<Config>(json!({ "tray_click": "nonsense" })).is_err());
+    // A patch from the settings window takes it.
+    let patched = Config::default().patched(&json!({ "tray_click": "quick_panel" })).unwrap();
+    assert_eq!(patched.tray_click, TrayClick::QuickPanel);
+}
+
+#[test]
+fn the_screens_a_quick_panel_shows_come_from_an_old_file_unchanged() {
+    let file = json!({ "screens": { "GBT3214/1": { "blocked": true, "extra_codes": [135] } } });
+    let c: Config = serde_json::from_value(file).unwrap();
+    assert!(c.screens["GBT3214/1"].quick_codes.is_empty());
+    let saved = serde_json::to_value(&c).unwrap();
+    assert!(saved["screens"]["GBT3214/1"].get("quick_codes").is_none());
+    // Chosen codes come through a patch, repaired.
+    let patched = c.patched(&json!({ "screens": { "GBT3214/1": { "quick_codes": [18, 2, 18] } } })).unwrap();
+    assert_eq!(patched.screens["GBT3214/1"].quick_codes, vec![0x12]);
+}

@@ -49,6 +49,8 @@ pub enum TrayClick {
     #[default]
     Open,
     LineUp,
+    /// The quick panel: brightness, a few controls, Night light and the workspaces.
+    QuickPanel,
 }
 
 /// Global shortcuts, in "Ctrl+Shift+Alt+L" form. `None` means not set.

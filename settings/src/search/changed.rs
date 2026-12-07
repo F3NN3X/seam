@@ -42,6 +42,9 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Line up screens", &["/hotkeys/line_up"]),
     (Page::Shortcuts, "Pause or resume pointer remap", &["/hotkeys/pause"]),
     (Page::Shortcuts, "Pause Seam", &["/hotkeys/pause_seam"]),
+    (Page::Shortcuts, "Raise brightness", &["/hotkeys/brightness_up"]),
+    (Page::Shortcuts, "Lower brightness", &["/hotkeys/brightness_down"]),
+    (Page::Shortcuts, "Turn displays off", &["/hotkeys/displays_off"]),
     (Page::Shortcuts, "Move window left", &["/hotkeys/move_left"]),
     (Page::Shortcuts, "Move window right", &["/hotkeys/move_right"]),
     (Page::Shortcuts, "Move window up", &["/hotkeys/move_up"]),
@@ -116,7 +119,15 @@ fn normalised(config: &Config) -> Value {
         fields.entry("workspaces_switch_label").or_insert(Value::Bool(true));
         // Keys with no default are left out of the file while unset.
         if let Some(keys) = fields.get_mut("hotkeys").and_then(Value::as_object_mut) {
-            for key in ["workspace_next", "workspace_prev", "add_to_next", "add_to_prev"] {
+            for key in [
+                "workspace_next",
+                "workspace_prev",
+                "add_to_next",
+                "add_to_prev",
+                "brightness_up",
+                "brightness_down",
+                "displays_off",
+            ] {
                 keys.entry(key).or_insert(Value::Null);
             }
         }

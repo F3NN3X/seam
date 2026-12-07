@@ -1,16 +1,479 @@
-//! Monitor controls: the settings a screen keeps itself. Empty for now.
+//! Monitor controls: the settings a screen keeps itself, over DDC/CI. Only the controls the screen
+//! lists show, with the few that Seam adds under Advanced.
 
-use crate::panel::Panel;
-use crate::theme::palette;
-use crate::ui;
+use super::levels::{self, Key, RANGE_HIGH, RANGE_LOW};
+use super::screen_chips::{chips, chosen};
+use crate::panel::{Panel, error_text, refusal};
+use crate::theme::tokens::{self, text_style};
+use crate::theme::{Palette, palette};
+use crate::ui::{self, Choice, Row, card, row, section};
+use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
+use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::{Disableable, WindowExt};
 use gpui_kit::*;
+use seam::display::vcp::{BRIGHTNESS_CODES, SYSTEM_CODES, VCP_MUTE, hex, percent};
+use seam::display::{
+    CapsView, ControlView, Group, PrefsChange, ScreenPrefs, ScreenView, ValuesView, code_name, value_name,
+};
+use serde_json::json;
+use std::collections::BTreeMap;
 
-pub fn render(_: &mut Panel, cx: &mut Context<Panel>) -> impl IntoElement + use<> {
+/// The Select width of the Screens page, so the two pages' rows match.
+const SELECT_WIDTH: f32 = 168.;
+
+/// What was read from a screen.
+pub struct Read {
+    /// The screen's id.
+    id: String,
+    /// False: the screen doesn't answer over DDC/CI.
+    answers: bool,
+    /// The codes it lists, with the values each one with a list allows.
+    caps: BTreeMap<u8, Vec<u8>>,
+    /// The value of each control the page shows, in the order it shows them.
+    values: Vec<ControlView>,
+}
+
+#[derive(Default)]
+pub struct Controls {
+    /// The screen being read, by id.
+    reading: Option<String>,
+    read: Option<Read>,
+}
+
+/// Read the controls of the screen the page shows, unless that is the screen already read.
+pub fn ensure(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    let Some(id) = chosen(panel).map(|at| panel.display[at].id.clone()) else { return };
+    let known =
+        panel.controls.read.as_ref().is_some_and(|r| r.id == id) || panel.controls.reading.as_ref() == Some(&id);
+    if !known {
+        load(panel, false, window, cx);
+    }
+}
+
+/// Ask the tray for the screen's controls, and their values. `again` reads the list of controls off
+/// the screen again, which takes seconds, instead of using the one kept.
+pub fn load(panel: &mut Panel, again: bool, window: &mut Window, cx: &mut Context<Panel>) {
+    let Some(screen) = chosen(panel).map(|at| panel.display[at].clone()) else { return };
+    let blocked = panel.config.screens.get(&screen.key).is_some_and(|p| p.blocked);
+    panel.controls.read = None;
+    if !screen.active || blocked {
+        // Nothing to read, and not read again by itself.
+        panel.controls.reading = None;
+        panel.controls.read = Some(Read { id: screen.id, answers: true, caps: BTreeMap::new(), values: Vec::new() });
+        cx.notify();
+        return;
+    }
+    let id = screen.id.clone();
+    panel.controls.reading = Some(id.clone());
+    cx.notify();
+    panel.call("ddc.caps", json!({ "id": id, "refresh": again }), window, cx, move |panel, result, window, cx| {
+        if panel.controls.reading.as_ref() != Some(&id) {
+            return;
+        }
+        let caps = result.as_ref().ok().and_then(|v| serde_json::from_value::<CapsView>(v.clone()).ok());
+        let Some(caps) = caps.filter(|c| c.answers) else {
+            if let Err(e) = &result {
+                window.push_notification(refusal("Controls not read", &error_text(e)), cx);
+            }
+            // Not trying again by itself: "Read controls again" does.
+            panel.controls.reading = None;
+            panel.controls.read = Some(Read { id, answers: result.is_ok(), caps: BTreeMap::new(), values: Vec::new() });
+            cx.notify();
+            return;
+        };
+        let (id, kept) = (caps.id, caps.caps);
+        let ask = id.clone();
+        panel.call("ddc.values", json!({ "id": ask }), window, cx, move |panel, result, window, cx| {
+            if panel.controls.reading.as_ref() != Some(&id) {
+                return;
+            }
+            let values = result.as_ref().ok().and_then(|v| serde_json::from_value::<ValuesView>(v.clone()).ok());
+            if let Err(e) = &result {
+                window.push_notification(refusal("Controls not read", &error_text(e)), cx);
+            }
+            let values = values.map(|v| v.values).unwrap_or_default();
+            for c in values.iter().filter(|c| c.values.is_empty() && c.code != VCP_MUTE) {
+                if let Some(pct) = c.current.zip(c.max).and_then(percent) {
+                    panel.levels.read((id.clone(), u16::from(c.code)), pct);
+                }
+            }
+            panel.controls.reading = None;
+            panel.controls.read = Some(Read { id, answers: true, caps: kept, values });
+            cx.notify();
+        });
+    });
+}
+
+/// Change what Seam keeps for a screen. It shows at once, and the tray has the last word.
+fn change_prefs(
+    panel: &mut Panel,
+    key: &str,
+    change: PrefsChange,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+    then: impl FnOnce(&mut Panel, &mut Window, &mut Context<Panel>) + 'static,
+) {
+    let mut params = json!({ "key": key });
+    if let Some(blocked) = change.blocked {
+        params["blocked"] = json!(blocked);
+    }
+    if let Some(code) = change.brightness_code {
+        params["brightness_code"] = json!(code);
+    }
+    if let Some(range) = change.range {
+        params["range"] = json!([range.0, range.1]);
+    }
+    if let Some(codes) = &change.extra_codes {
+        params["extra_codes"] = json!(codes);
+    }
+    let mut prefs = panel.config.screens.get(key).cloned().unwrap_or_default();
+    change.apply(&mut prefs);
+    panel.config_mut().screens.insert(key.to_string(), prefs);
+    cx.notify();
+    panel.call("screen.prefs", params, window, cx, move |panel, result, window, cx| {
+        if let Err(e) = result {
+            window.push_notification(refusal("Setting left as it was", &error_text(&e)), cx);
+        }
+        panel.reload_config(window, cx);
+        then(panel, window, cx);
+    });
+}
+
+/// Send one value of a control with a list, then show it.
+fn pick_value(panel: &Panel, id: &str, code: u8, value: u32, window: &mut Window, cx: &mut Context<Panel>) {
+    let id = id.to_string();
+    let params = json!({ "id": id, "code": code, "value": value });
+    panel.call("ddc.set", params, window, cx, move |panel, result, window, cx| match result {
+        Ok(_) => {
+            let shown = panel.controls.read.as_mut().filter(|r| r.id == id);
+            if let Some(c) = shown.and_then(|r| r.values.iter_mut().find(|c| c.code == code)) {
+                c.current = Some(value);
+            }
+            cx.notify();
+        }
+        Err(e) => window.push_notification(refusal("Setting not changed", &error_text(&e)), cx),
+    });
+}
+
+fn value(text: impl Into<SharedString>, p: Palette) -> Div {
+    text_style(div(), tokens::BODY).text_color(p.text_secondary).child(text.into())
+}
+
+/// The row of one control: a switch for mute, a Select for a setting with a list, else a slider.
+fn control_row(
+    c: &ControlView,
+    id: &str,
+    (panel, view): (&mut Panel, &Entity<Panel>),
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> Row {
     let p = palette(cx);
+    let (code, title) = (c.code, code_name(c.code));
+    let Some(current) = c.current else { return row(title, None, value("No answer", p), p) };
+    let element_id = ElementId::Name(format!("ddc-{code}").into());
+    let control = if code == VCP_MUTE {
+        let (view, id) = (view.clone(), id.to_string());
+        // 1 is muted and 2 is sound on.
+        let toggle = move |on: bool, window: &mut Window, cx: &mut App| {
+            let id = id.clone();
+            view.update(cx, |panel, cx| pick_value(panel, &id, code, if on { 1 } else { 2 }, window, cx));
+        };
+        ui::switch(element_id, title.clone(), current == 1, window, cx, toggle).into_any_element()
+    } else if !c.values.is_empty() {
+        let mut options: Vec<Choice> =
+            c.values.iter().map(|v| Choice::new(v.to_string(), value_name(code, *v))).collect();
+        if !c.values.iter().any(|v| u32::from(*v) == current) {
+            let name = u8::try_from(current).map_or_else(|_| current.to_string(), |v| value_name(code, v));
+            options.push(Choice::new(current.to_string(), name).muted().unlisted());
+        }
+        let (view, id) = (view.clone(), id.to_string());
+        ui::select(
+            element_id,
+            title.clone(),
+            options,
+            &current.to_string(),
+            SELECT_WIDTH,
+            cx,
+            move |key, window, cx| {
+                let Ok(value) = key.parse::<u32>() else { return };
+                let id = id.clone();
+                view.update(cx, |panel, cx| pick_value(panel, &id, code, value, window, cx));
+            },
+        )
+    } else {
+        let key: Key = (id.to_string(), u16::from(code));
+        let moved = {
+            let key = key.clone();
+            move |panel: &mut Panel, value, _, window: &mut Window, cx: &mut Context<Panel>| {
+                levels::send(panel, &key, value, window, cx)
+            }
+        };
+        let slider = levels::slider(panel, &key, moved, window, cx);
+        let shown = panel.levels.value(&key).unwrap_or(0);
+        ui::slider_with_value(&slider, shown.to_string(), true, "Value", p).into_any_element()
+    };
+    row(title, None, control, p)
+}
+
+/// The sections of the controls the screen lists, by group.
+fn group_section(
+    group: Group,
+    title: &'static str,
+    read: &Read,
+    (panel, view): (&mut Panel, &Entity<Panel>),
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> Option<AnyElement> {
+    let p = palette(cx);
+    let rows: Vec<Row> = read
+        .values
+        .iter()
+        .filter(|c| Group::of(c.code).0 == group)
+        .map(|c| control_row(c, &read.id, (&mut *panel, view), window, cx))
+        .collect();
+    (!rows.is_empty()).then(|| section(title, card(rows, p), p))
+}
+
+/// A code typed as `87`, `0x87` or `0X8a`.
+fn parse_code(text: &str) -> Option<u8> {
+    let text = text.trim();
+    let digits = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")).unwrap_or(text);
+    u8::from_str_radix(digits, 16).ok().filter(|_| digits.len() <= 2)
+}
+
+/// "Add a control": a dialog that asks for a code the screen didn't list.
+fn add_code(key: String, listed: Vec<u8>, window: &mut Window, cx: &mut Context<Panel>) {
+    let input = cx.new(|cx| InputState::new(window, cx).placeholder("Code, such as 0x87"));
+    let view = cx.entity().downgrade();
+    let first = std::cell::Cell::new(true);
+    window.open_dialog(cx, move |dialog, window, cx| {
+        if first.replace(false) {
+            input.update(cx, |state, cx| state.focus(window, cx));
+        }
+        let (typed, view, key, listed) = (input.clone(), view.clone(), key.clone(), listed.clone());
+        dialog
+            .title("Add a control")
+            .child(Input::new(&input))
+            .footer(
+                DialogFooter::new()
+                    .child(DialogClose::new().trigger(|b| b.label("Don't add")))
+                    .child(DialogAction::new().child(ui::primary("add-control-ok", "Add control"))),
+            )
+            .on_ok(move |_, window, cx| {
+                let text = typed.read(cx).value();
+                let Some(code) = parse_code(&text).filter(|c| !SYSTEM_CODES.contains(c)) else {
+                    let why = "Type a code from 0x00 to 0xFF that Seam can send, such as 0x87";
+                    window.push_notification(refusal("Control not added", why), cx);
+                    return false;
+                };
+                let mut codes = listed.clone();
+                if !codes.contains(&code) {
+                    codes.push(code);
+                }
+                let key = key.clone();
+                let _ = view.update(cx, |panel, cx| {
+                    let change = PrefsChange { extra_codes: Some(codes), ..PrefsChange::default() };
+                    change_prefs(panel, &key, change, window, cx, |panel, window, cx| load(panel, false, window, cx));
+                });
+                true
+            })
+    });
+}
+
+/// A range slider's caption, the slider and its value.
+fn range_line(
+    caption: &'static str,
+    state: &Entity<gpui_kit::component::slider::SliderState>,
+    level: u32,
+    p: Palette,
+) -> Div {
     div()
         .flex()
-        .flex_col()
-        .gap(px(ui::SECTION_GAP))
-        .child(ui::page_header("Monitor controls", "Settings the screen keeps itself, over DDC/CI", None, p, cx))
-        .child(ui::note("Coming in a later build", None, p))
+        .items_center()
+        .gap(px(tokens::SPACE_12))
+        .child(text_style(div(), tokens::LABEL).w(px(56.)).text_color(p.text_secondary).child(caption))
+        .child(ui::slider_with_value(state, format!("{level}%"), true, caption, p))
+}
+
+/// A range slider moved: both ends are kept apart, shown as it moves and sent when let go.
+fn range_moved(
+    panel: &mut Panel,
+    (id, key): (&str, &str),
+    low: bool,
+    at: u32,
+    release: bool,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) {
+    let (lo_key, hi_key): (Key, Key) = ((id.to_string(), RANGE_LOW), (id.to_string(), RANGE_HIGH));
+    let (mut lo, mut hi) = (panel.levels.value(&lo_key).unwrap_or(0), panel.levels.value(&hi_key).unwrap_or(100));
+    if low {
+        lo = at.min(hi.saturating_sub(1));
+    } else {
+        hi = at.max(lo + 1).min(100);
+    }
+    panel.levels.hold(if low { lo_key.clone() } else { hi_key.clone() });
+    panel.levels.show(lo_key.clone(), lo);
+    panel.levels.show(hi_key.clone(), hi);
+    cx.notify();
+    if release {
+        let change = PrefsChange { range: Some(seam::display::Range(lo, hi)), ..PrefsChange::default() };
+        change_prefs(panel, key, change, window, cx, move |panel, _, _| {
+            panel.levels.release(&lo_key);
+            panel.levels.release(&hi_key);
+        });
+    }
+}
+
+fn advanced(
+    screen: &ScreenView,
+    prefs: &ScreenPrefs,
+    read: Option<&Read>,
+    (panel, view): (&mut Panel, &Entity<Panel>),
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> AnyElement {
+    let p = palette(cx);
+    let (id, key) = (screen.id.clone(), screen.key.clone());
+    let range = {
+        let ends = [(RANGE_LOW, true, prefs.range.0, "Lowest"), (RANGE_HIGH, false, prefs.range.1, "Highest")];
+        let mut lines = div().flex().flex_col().gap(px(tokens::SPACE_4));
+        for (code, low, saved, caption) in ends {
+            let slider_key: Key = (id.clone(), code);
+            panel.levels.read(slider_key.clone(), saved);
+            let moved = {
+                let (id, key) = (id.clone(), key.clone());
+                move |panel: &mut Panel, at, release, window: &mut Window, cx: &mut Context<Panel>| {
+                    range_moved(panel, (&id, &key), low, at, release, window, cx)
+                }
+            };
+            let state = levels::slider(panel, &slider_key, moved, window, cx);
+            let shown = panel.levels.value(&slider_key).unwrap_or(saved);
+            lines = lines.child(range_line(caption, &state, shown, p));
+        }
+        row("Brightness range", Some("Matches screens that light up differently".into()), lines, p)
+    };
+    let current = prefs.brightness_code();
+    let mut codes: Vec<u8> = BRIGHTNESS_CODES
+        .iter()
+        .copied()
+        .filter(|c| read.is_some_and(|r| r.caps.contains_key(c)) || prefs.caps.contains_key(c))
+        .collect();
+    if !codes.contains(&current) {
+        codes.push(current);
+        codes.sort_unstable();
+    }
+    let options: Vec<Choice> =
+        codes.iter().map(|c| Choice::new(c.to_string(), format!("{} ({})", code_name(*c), hex(*c)))).collect();
+    let code = {
+        let (view, key) = (view.clone(), key.clone());
+        ui::select(
+            "ddc-brightness-code",
+            "Brightness code",
+            options,
+            &current.to_string(),
+            SELECT_WIDTH,
+            cx,
+            move |picked, window, cx| {
+                let Ok(code) = picked.parse::<u8>() else { return };
+                let key = key.clone();
+                view.update(cx, |panel, cx| {
+                    let change = PrefsChange { brightness_code: Some(Some(code)), ..PrefsChange::default() };
+                    change_prefs(panel, &key, change, window, cx, |panel, window, cx| {
+                        super::screens::refresh_brightness(panel, window, cx)
+                    });
+                });
+            },
+        )
+    };
+    let block = {
+        let (view, key) = (view.clone(), key.clone());
+        let toggle = move |on: bool, window: &mut Window, cx: &mut App| {
+            let key = key.clone();
+            view.update(cx, |panel, cx| {
+                let change = PrefsChange { blocked: Some(on), ..PrefsChange::default() };
+                change_prefs(panel, &key, change, window, cx, |panel, window, cx| {
+                    load(panel, false, window, cx);
+                    super::screens::refresh_brightness(panel, window, cx);
+                });
+            });
+        };
+        ui::switch("ddc-block", "Block DDC/CI on this screen", prefs.blocked, window, cx, toggle)
+    };
+    let add = {
+        let (view, key, listed) = (view.clone(), key.clone(), prefs.extra_codes.clone());
+        ui::secondary("ddc-add-code", "Add code", cx)
+            .on_click(move |_, window, cx| view.update(cx, |_, cx| add_code(key.clone(), listed.clone(), window, cx)))
+    };
+    let rows = vec![
+        range,
+        row("Brightness code", Some("Change it if the brightness slider does nothing".into()), code, p),
+        row("Block DDC/CI on this screen", Some("For a screen that slows down when asked".into()), block, p),
+        row("Add a control by code", Some("For a control the screen doesn't list".into()), add, p),
+    ];
+    section("Advanced", card(rows, p), p)
+}
+
+pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -> impl IntoElement + use<> {
+    let p = palette(cx);
+    let at = chosen(panel);
+    let reading = panel.controls.reading.is_some();
+    let again = ui::secondary("ddc-read-again", "Read controls again", cx)
+        .disabled(at.is_none() || reading)
+        .on_click(cx.listener(|panel, _, window, cx| load(panel, true, window, cx)));
+    let header = ui::page_header("Monitor controls", "Settings the screen keeps itself, over DDC/CI", None, p, cx)
+        .child(div().flex_none().child(again));
+    let body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
+    let Some(at) = at else {
+        return body.child(ui::description("Start Seam to see the screens", p));
+    };
+    let chips = chips("controls-pick", panel, at, |panel, window, cx| load(panel, false, window, cx), window, cx);
+    let body = body.child(chips);
+    let screen = panel.display[at].clone();
+    let prefs = panel.config.screens.get(&screen.key).cloned().unwrap_or_default();
+    let view = cx.entity();
+    if !screen.active {
+        return body.child(ui::note("Turn it on to change its settings", None, p));
+    }
+    if prefs.blocked {
+        return body.child(advanced(&screen, &prefs, None, (panel, &view), window, cx));
+    }
+    let read = panel.controls.read.take().filter(|r| r.id == screen.id);
+    let Some(read) = read else {
+        return body.child(ui::note("Reading the screen's controls", None, p));
+    };
+    let page = if read.answers {
+        let column = || div().flex().flex_col().gap(px(ui::SECTION_GAP)).flex_1().min_w_0();
+        let left = column()
+            .children(group_section(Group::Picture, "Picture", &read, (&mut *panel, &view), window, cx))
+            .children(group_section(Group::Sound, "Sound", &read, (&mut *panel, &view), window, cx))
+            .children(group_section(Group::Other, "Other controls", &read, (&mut *panel, &view), window, cx));
+        let right = column()
+            .children(group_section(Group::Input, "Input", &read, (&mut *panel, &view), window, cx))
+            .child(advanced(&screen, &prefs, Some(&read), (&mut *panel, &view), window, cx));
+        div().flex().items_start().gap(px(ui::SECTION_GAP)).child(left).child(right)
+    } else {
+        div().child(ui::note(
+            "This screen doesn't answer over DDC/CI. Turn on DDC/CI in its on-screen menu, then read controls again",
+            None,
+            p,
+        ))
+    };
+    panel.controls.read = Some(read);
+    body.child(page)
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: it would bring in gpui's own `test` attribute.
+    use super::parse_code;
+
+    #[test]
+    fn a_code_is_typed_in_hex_with_or_without_the_prefix() {
+        assert_eq!(
+            [" 0x87 ", "87", "0X8a", "0xE2", "0"].map(parse_code),
+            [Some(0x87), Some(0x87), Some(0x8A), Some(0xE2), Some(0)]
+        );
+        assert_eq!(["", "0x", "0x100", "123", "zz", "-1", "0x8 7"].map(parse_code), [None; 7]);
+    }
 }

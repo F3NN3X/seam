@@ -147,6 +147,12 @@ pub struct Panel {
     pub zone_screen: usize,
     /// What the tray says Windows has set on each screen, for the Screens page.
     pub display: Vec<ScreenView>,
+    /// Each screen's brightness and how it is set, for the Screens page. The tray reads it off the screens.
+    pub brightness: Vec<seam::display::BrightnessView>,
+    /// The brightness and control sliders of the Screens and Monitor controls pages.
+    pub levels: pages::levels::Levels,
+    /// What the Monitor controls page has read from the screen it shows.
+    pub controls: pages::monitor_controls::Controls,
     /// The screen the Screens page shows, by id. `None` shows the main screen. Not saved.
     pub display_screen: Option<String>,
     /// When the tray puts the screens back, while a change waits to be kept. Not saved.
@@ -352,6 +358,9 @@ impl Panel {
             disclosed: HashSet::new(),
             zone_screen: 0,
             display: Vec::new(),
+            brightness: Vec::new(),
+            levels: Default::default(),
+            controls: Default::default(),
             display_screen: None,
             display_until: None,
             display_keep: None,

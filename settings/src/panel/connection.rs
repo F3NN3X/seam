@@ -120,7 +120,9 @@ impl Panel {
                             }
                         }
                         // Refresh rate, scale and HDR aren't in the state, so look again on each one.
-                        if event.kind == "state.changed" && (this.page == Page::Screens || this.display_until.is_some())
+                        if event.kind == "state.changed"
+                            && (matches!(this.page, Page::Screens | Page::MonitorControls)
+                                || this.display_until.is_some())
                         {
                             pages::screens::refresh(this, window, cx);
                         }

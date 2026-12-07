@@ -103,7 +103,7 @@ impl Group {
     /// What's inside, for the line under the group's name.
     pub fn names(self) -> &'static str {
         match self {
-            Group::Displays => "Pause Seam",
+            Group::Displays => "Pause Seam, Raise brightness, Lower brightness, Turn displays off",
             Group::SwapAndFocus => {
                 "Swap with the window to the left, right, above or below, Focus on this window, Spotlight"
             }
@@ -168,6 +168,9 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     add("Line up screens", "line_up", keys.line_up.as_ref(), 0, displays);
     add("Pause or resume pointer remap", "pause", keys.pause.as_ref(), 1, displays);
     add("Pause Seam", "pause_seam", keys.pause_seam.as_ref(), 950, displays);
+    add("Raise brightness", "brightness_up", keys.brightness_up.as_ref(), 951, displays);
+    add("Lower brightness", "brightness_down", keys.brightness_down.as_ref(), 952, displays);
+    add("Turn displays off", "displays_off", keys.displays_off.as_ref(), 953, displays);
     windows(keys, &mut add);
     let zones = (Section::Zones, Group::Zones);
     add("Move window to next zone", "next_zone", keys.next_zone.as_ref(), 2, zones);

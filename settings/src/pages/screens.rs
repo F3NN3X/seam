@@ -1,7 +1,10 @@
 //! Screens: what Windows has set on each screen, and the controls to change it. A change that
 //! can leave a screen black waits to be kept, and the tray puts it back after 15 s.
 
-use crate::panel::{Panel, error_text, refusal};
+use super::levels::{self, BRIGHTNESS};
+use super::monitor_controls;
+use super::screen_chips::{chips, chosen};
+use crate::panel::{Page, Panel, error_text, refusal};
 use crate::theme::palette;
 use crate::theme::tokens::{self, text_style};
 use crate::ui::{self, Choice, Row, card, row, section};
@@ -9,7 +12,7 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable, WindowExt};
 use gpui_kit::*;
-use seam::display::{DisplayState, ScreenView, seconds_left};
+use seam::display::{BrightnessState, DisplayState, How, ScreenView, seconds_left};
 use serde_json::{Value, json};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -18,6 +21,9 @@ use std::time::{Duration, Instant};
 /// Load what Windows has set from the tray. The panel draws what it has until the answer comes.
 pub fn refresh(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
     let Some(client) = panel.client.clone() else { return };
+    if panel.page == Page::Screens {
+        refresh_brightness(panel, window, cx);
+    }
     let asked = panel.display_seq;
     let answer =
         cx.background_executor().spawn(async move { client.lock().ok()?.call("display.state", json!({})).ok() });
@@ -34,6 +40,22 @@ pub fn refresh(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
     .detach();
 }
 
+/// Load each screen's brightness. The tray reads it off the screens, which takes a moment.
+pub fn refresh_brightness(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    panel.call("brightness.get", json!({}), window, cx, |panel, result, _, cx| {
+        let Some(state) = result.ok().and_then(|v| serde_json::from_value::<BrightnessState>(v).ok()) else { return };
+        for view in &state.screens {
+            if let Some(level) = view.level {
+                panel.levels.read((view.id.clone(), BRIGHTNESS), level);
+            }
+        }
+        if panel.brightness != state.screens {
+            panel.brightness = state.screens;
+        }
+        cx.notify();
+    });
+}
+
 /// Take what the tray says: the screens, and whether a change is waiting to be kept, which the
 /// Keep dialog follows.
 fn learn(panel: &mut Panel, state: DisplayState, window: &mut Window, cx: &mut Context<Panel>) {
@@ -46,6 +68,9 @@ fn learn(panel: &mut Panel, state: DisplayState, window: &mut Window, cx: &mut C
         (true, false) => open_keep(panel, window, cx),
         (false, true) => close_keep(panel, window, cx),
         _ => {}
+    }
+    if panel.page == Page::MonitorControls {
+        monitor_controls::ensure(panel, window, cx);
     }
     if changed {
         cx.notify();
@@ -200,28 +225,6 @@ fn keep_dialog(dialog: Dialog, view: &WeakEntity<Panel>, answered: &Rc<Cell<bool
         )
         .footer(DialogFooter::new().child(undo).child(keep))
         .on_close(move |_, window, cx| answer(&esc_view, &esc_answered, false, false, window, cx))
-}
-
-/// The screen the page shows: the one picked, else the main one, else the first.
-fn chosen(panel: &Panel) -> Option<usize> {
-    let picked = panel.display_screen.as_ref().and_then(|id| panel.display.iter().position(|s| &s.id == id));
-    picked.or_else(|| panel.display.iter().position(|s| s.primary)).or(if panel.display.is_empty() {
-        None
-    } else {
-        Some(0)
-    })
-}
-
-/// "1 PG32UCDM, main", "3 LG TV, off".
-fn chip(screen: &ScreenView) -> String {
-    let note = if !screen.active {
-        ", off"
-    } else if screen.primary {
-        ", main"
-    } else {
-        ""
-    };
-    format!("{} {}{note}", screen.number, screen.name)
 }
 
 fn orientation(rotation: u32) -> &'static str {
@@ -408,6 +411,34 @@ fn color_rows(screen: &ScreenView, view: &Entity<Panel>, window: &mut Window, cx
     vec![row("HDR", None, control, p)]
 }
 
+/// The Brightness section: one slider, for the screens that have something to set.
+fn brightness_section(
+    screen: &ScreenView,
+    panel: &mut Panel,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> Option<AnyElement> {
+    let p = palette(cx);
+    let how = panel.brightness.iter().find(|b| b.id == screen.id).map(|b| b.how)?;
+    let about = match how {
+        How::Ddc => "Over DDC/CI",
+        How::Builtin => "Built-in screen",
+        How::Software => "Software dimming, this screen doesn't answer over DDC/CI",
+        How::None => return None,
+    };
+    let key = (screen.id.clone(), BRIGHTNESS);
+    let moved = {
+        let key = key.clone();
+        move |panel: &mut Panel, value, _, window: &mut Window, cx: &mut Context<Panel>| {
+            levels::send(panel, &key, value, window, cx)
+        }
+    };
+    let slider = levels::slider(panel, &key, moved, window, cx);
+    let level = panel.levels.value(&key).unwrap_or(100);
+    let control = ui::slider_with_value(&slider, format!("{level}%"), true, "Brightness", p);
+    Some(section("Brightness", card(vec![row("Brightness", Some(about.into()), control, p)], p), p))
+}
+
 pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -> impl IntoElement + use<> {
     let p = palette(cx);
     let at = chosen(panel);
@@ -425,28 +456,26 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     let Some(at) = at else {
         return body.child(ui::description("Start Seam to see the screens", p));
     };
-    let labels: Vec<SharedString> = panel.display.iter().map(|s| chip(s).into()).collect();
     let view = cx.entity();
-    let pick = view.clone();
-    let chips = ui::choice("screens-pick", "Screen", labels, None, at, window, cx, move |i, _, cx| {
-        pick.update(cx, |panel, cx| {
-            panel.display_screen = panel.display.get(i).map(|s| s.id.clone());
-            cx.notify();
-        })
-    });
+    let chips = chips("screens-pick", panel, at, |_, _, _| {}, window, cx);
     let only = panel.display.iter().filter(|s| s.active).count() <= 1;
     let screen = panel.display[at].clone();
-    let column = |title: &'static str, rows: Vec<Row>| {
-        div().flex().flex_col().flex_1().min_w_0().child(section(title, card(rows, p), p))
-    };
+    let display = div().flex().flex_col().flex_1().min_w_0().child(section(
+        "Display",
+        card(display_rows(&screen, only && screen.active, &view, window, cx), p),
+        p,
+    ));
     // A screen that's off has only the switch to turn it on.
-    let color = screen.active.then(|| column("Color", color_rows(&screen, &view, window, cx)));
-    body.child(div().flex().child(chips)).child(
+    let color = screen.active.then(|| {
+        let brightness = brightness_section(&screen, panel, window, cx);
         div()
             .flex()
-            .items_start()
+            .flex_col()
             .gap(px(ui::SECTION_GAP))
-            .child(column("Display", display_rows(&screen, only && screen.active, &view, window, cx)))
-            .children(color),
-    )
+            .flex_1()
+            .min_w_0()
+            .child(section("Color", card(color_rows(&screen, &view, window, cx), p), p))
+            .children(brightness)
+    });
+    body.child(chips).child(div().flex().items_start().gap(px(ui::SECTION_GAP)).child(display).children(color))
 }

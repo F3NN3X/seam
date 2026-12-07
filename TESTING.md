@@ -304,6 +304,42 @@ Needs an external screen that lists two inputs over DDC/CI (for example DisplayP
 - [ ] **Syncing.** The pair and the shortcut are in `config.screens`, which syncs with a settings folder: on a second PC with the same screen the pair and shortcut are there too. An older `config.json` with no pair loads as it was.
 - [ ] **Note what Windows does.** When the screen shows the other input (its other PC), write down: does the screen drop out of Windows, does Seam see a new desk (workspaces for it go, `desk.changed`), does the log show the screen's identity with the switch, and does the shortcut bring the screen back (it is then in the list and the desk is the old one again). Seam doesn't hold or fake the desk.
 
+## Night and timing
+
+Needs a PC with Night light set up in Windows (open **Settings > System > Display > Night light** once), and at least one screen with brightness (DDC/CI, built-in or software). A laptop or a battery for the on battery rows. Note Night light and the screen timeout first and put them back after: these checks change Windows' own settings. Open **Night and timing** under Displays: it has no screen chips and three cards.
+
+### Brightness by time of day
+
+- [ ] **Switch it on.** **Brightness by time of day** reads "Change brightness on every screen through the day". Switch it on with no steps: two steps appear, 70% at 07:30 and 25% at 22:30, **Smooth transition** (off) and the hint "A change you make by hand stays until the next step" show, and the row reads "70% at 07:30, 25% at 22:30". Every screen with brightness goes to the level now due at once. A screen with no brightness isn't touched. The log has a line for the write.
+- [ ] **The Step list.** Each row has a time, a level slider with its % and a remove button. The time menu lists every 15 minutes, opens scrolled to the row's time, and greys out the times other steps use. Move a slider and let go: the row's second line follows. Change a time: the row stays where it is (it doesn't jump), and after you leave the page and come back the rows are sorted. **Remove** is disabled with one step left.
+- [ ] **Add a step.** **Add a step** adds a row one hour after the last row at the same level; with that time taken, the next free 15 minutes. At 12 steps the button is disabled and "Up to 12 steps" shows. With more than three steps the row reads the first three and "and 2 more".
+- [ ] **A step on the minute.** Set a step two minutes ahead of the clock at a level far from the screens' now. At that minute (give it up to 15 s) every screen goes to the step's level, and the log has the write with the time, the target and the screens. A step set while the schedule is on isn't applied until its minute.
+- [ ] **Steps: a hand change stays.** With **Smooth transition** off, change a screen's brightness (the slider on Screens, a brightness shortcut, the screen's own buttons). Nothing moves it until the next step's minute, when every screen follows.
+- [ ] **Smooth: a hand change is held.** Switch **Smooth transition** on with steps some hours apart. Screens move a little each minute toward the glide. Change one screen by hand (Seam's slider, a shortcut, or the screen's own buttons, more than 2 away): it stays where you put it while the others keep gliding, until the next step's minute, when it follows again. A workspace's display settings and `brightness.set` also hold a screen.
+- [ ] **Resume after sleep.** Put the PC to sleep across a step and wake it: 8 seconds after waking the screens go to the level now due. Steps missed while asleep aren't replayed one by one.
+- [ ] **At start.** Quit and start Seam with the schedule on: the schedule applies 8 seconds after Seam starts, not at once.
+- [ ] **Switch it off.** The steps stay on the page when it is switched on again, and screens aren't moved when it goes off. With it off, no step does anything.
+- [ ] **Config.** `brightness_schedule` is in `config.json` only while it isn't the default, and an older file without it loads as before. It stays on this PC: a settings folder's synced config doesn't carry it.
+
+### Night light
+
+- [ ] **On and off.** Switch **Night light** on: the screens warm at once and Windows Settings shows it on. Switch it off. The row reads "Warmer colors to help you sleep".
+- [ ] **Strength.** Move **Strength** and let go: the value saved is what Windows Settings shows, and the warmth follows. At 0% the colors are neutral.
+- [ ] **Each schedule mode.** **Schedule** has Off, Sunset to sunrise and Set hours. Pick each and compare with Windows Settings. With Set hours, **Turn on at** and **Turn off at** show, 15 minutes apart in their menus; changing one shows in Windows Settings. With Off or Sunset to sunrise they aren't shown, and the hours come back as they were when Set hours is picked again.
+- [ ] **Not set up.** On a test account that never opened Night light, or with the two `bluelightreduction` keys under `HKCU\Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current` missing: the card shows only the Note "Night light isn't set up yet. Open it once in Windows Settings, then try again" and **Open Night light settings**, which opens Windows Settings at Night light. Seam creates no keys.
+- [ ] **A read-back failure.** It can't be provoked by hand from Seam alone. To provoke it on a test PC, in `regedit` deny your account **Set Value** on the `Data` value's key (`...\default$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate`), then switch Night light on: a notice "Night light not changed" says "Windows didn't take the Night light change. Set it in Windows Settings", and the switch goes back to what Windows reports. Restore the permission afterwards.
+- [ ] **The shortcut.** On Shortcuts, **Turn Night light on or off** has no key by default and **Use suggested keys** doesn't fill it. Record a key: it toggles Night light from anywhere. A clash shows "Also used by ..." as any other. When Night light isn't set up, the key shows a balloon "Night light not changed" with the reason. Searching "night light" finds the row.
+- [ ] **The tray item.** The tray menu has **Night light**, checked while it is on, beside the other display actions. Clicking it toggles. It isn't there when Night light isn't set up. A change made in Windows Settings shows in the check mark one menu open later, not at once (the menu reads what Seam last saw).
+- [ ] **The API.** From another app (with "Let other apps control Seam" on) `night.state` answers `{set_up, on, strength, schedule}`, `night.set` with `{"on":true,"strength":60}` and `night.toggle` answer the new state. With "Let assistants use Seam (MCP)" on, all three are refused for an assistant. `night.schedule`, `power.screen_off` and `power.set_screen_off` are refused for other apps.
+- [ ] **Stream Deck.** Add **Night light** to a key and press it: Night light toggles. Plugin 0.8.7.
+
+### Screen timeout
+
+- [ ] **The list.** **Turn off the screen after, plugged in** has 1, 2, 3, 5, 10, 15, 20, 25, 30, 45 min, 1, 2, 3, 4, 5 h and Never, with Never last. On a PC with a battery **Turn off the screen after, on battery** has the same list; on a desktop the row isn't there.
+- [ ] **Matches Windows.** Pick 10 min plugged in: **Settings > System > Power & battery > Screen, sleep, & hibernate timeouts** shows "Turn off my screen after: 10 minutes" for plugged in. Change it in Windows Settings, then leave Night and timing and come back: Seam shows the new value. Do the same on battery. Never in Seam is Never in Windows.
+- [ ] **A value off the list.** Set 7 minutes in Windows Settings (or with `powercfg`) and open the page: the Select shows "7 min", and the menu doesn't offer it again.
+- [ ] **It takes.** Pick 1 min and leave the PC alone: the screens turn off after a minute. Put the value back.
+
 ## Color profiles
 
 Needs a calibrated `.icc` or `.icm` profile (DisplayCAL, a colorimeter's software or the screen maker's driver), and for the HDR check a screen with HDR. These checks change what Windows uses to show color, so note each screen's default first and put it back after.

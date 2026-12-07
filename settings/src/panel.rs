@@ -48,6 +48,7 @@ pub enum Page {
     Screens,
     MonitorControls,
     ColorProfiles,
+    NightAndTiming,
     Zones,
     Windows,
     Workspaces,
@@ -64,6 +65,7 @@ impl Page {
             Page::Screens => "Screens",
             Page::MonitorControls => "Monitor controls",
             Page::ColorProfiles => "Color profiles",
+            Page::NightAndTiming => "Night and timing",
             Page::Zones => "Zones",
             Page::Windows => "Windows",
             Page::Workspaces => "Workspaces",
@@ -85,7 +87,7 @@ impl Page {
             Page::General => assets::IconName::SlidersHorizontal,
             Page::Help => assets::IconName::CircleQuestionMark,
             Page::About => assets::IconName::Info,
-            Page::Screens | Page::MonitorControls | Page::ColorProfiles => return None,
+            Page::Screens | Page::MonitorControls | Page::ColorProfiles | Page::NightAndTiming => return None,
         })
     }
 
@@ -104,7 +106,7 @@ impl Page {
     /// The sub-items shown right after the page, always.
     fn children(self) -> &'static [Page] {
         match self {
-            Page::Displays => &[Page::Screens, Page::MonitorControls, Page::ColorProfiles],
+            Page::Displays => &[Page::Screens, Page::MonitorControls, Page::ColorProfiles, Page::NightAndTiming],
             _ => &[],
         }
     }
@@ -155,6 +157,8 @@ pub struct Panel {
     pub controls: pages::monitor_controls::Controls,
     /// The color profiles of each screen, as the tray last said. Not saved.
     pub colors: pages::color_profiles::Colors,
+    /// What the Night and timing page has read from Windows, and its step rows. Not saved.
+    pub timing: pages::night_and_timing::Timing,
     /// The screen the Screens page shows, by id. `None` shows the main screen. Not saved.
     pub display_screen: Option<String>,
     /// When the tray puts the screens back, while a change waits to be kept. Not saved.
@@ -364,6 +368,7 @@ impl Panel {
             levels: Default::default(),
             controls: Default::default(),
             colors: Default::default(),
+            timing: Default::default(),
             display_screen: None,
             display_until: None,
             display_keep: None,

@@ -19,11 +19,18 @@ pub struct Choice {
     muted: bool,
     /// Shown as the value only, never offered in the menu.
     unlisted: bool,
+    /// Offered, greyed out, and can't be picked.
+    disabled: bool,
 }
+
+/// A menu with more options than this scrolls, and opens at the chosen one.
+const SCROLLS_PAST: usize = 16;
+/// How tall a scrolling menu is.
+const MENU_HEIGHT: f32 = 320.;
 
 impl Choice {
     pub fn new(key: impl Into<String>, label: impl Into<SharedString>) -> Choice {
-        Choice { key: key.into(), label: label.into(), dot: None, muted: false, unlisted: false }
+        Choice { key: key.into(), label: label.into(), dot: None, muted: false, unlisted: false, disabled: false }
     }
 
     pub fn dot(self, colour: Option<Hsla>) -> Choice {
@@ -37,6 +44,11 @@ impl Choice {
     /// The value while it is the one chosen, and not in the menu to pick again.
     pub fn unlisted(self) -> Choice {
         Choice { unlisted: true, ..self }
+    }
+
+    /// Listed but not pickable, such as a time another step already has.
+    pub fn disabled(self) -> Choice {
+        Choice { disabled: true, ..self }
     }
 }
 
@@ -91,8 +103,11 @@ pub fn select(
                     }
                     None => PopupMenuItem::new(choice.label.clone()),
                 };
-                menu = menu
-                    .item(item.checked(choice.key == selected).on_click(move |_, window, cx| pick(&key, window, cx)));
+                let item = item.checked(choice.key == selected).disabled(choice.disabled);
+                menu = menu.item(item.on_click(move |_, window, cx| pick(&key, window, cx)));
+            }
+            if options.len() > SCROLLS_PAST {
+                menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
             }
             menu
         })

@@ -16,6 +16,7 @@ pub mod color;
 pub mod ddc;
 pub mod icc;
 pub mod identity;
+pub mod marker;
 #[cfg(windows)]
 mod modes;
 pub mod nightlight;
@@ -49,7 +50,7 @@ pub use vcp::{
     known_value_name, value_name,
 };
 #[cfg(windows)]
-pub use write::{Applied, Snapshot, apply, apply_as, persist, restore, snapshot};
+pub use write::{Applied, Snapshot, apply, apply_as, hdr_now, persist, restore, restore_saved, snapshot};
 
 /// How long a risky change waits to be kept before the tray puts the screens back.
 pub const REVERT_AFTER: Duration = Duration::from_secs(15);

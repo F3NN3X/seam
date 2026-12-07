@@ -594,6 +594,7 @@ pub fn attempt(bytes: &[u8], tries: u8) -> Attempt {
         config.migrate_v1();
     }
     config.migrate_sign_in();
+    config.repair_screens();
     Attempt::Take(Box::new(config))
 }
 

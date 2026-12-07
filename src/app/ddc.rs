@@ -324,7 +324,8 @@ pub(super) static SCHEDULE_RETRY: AtomicBool = AtomicBool::new(false);
 /// Do what the schedule decided at `minute`. A step sets every screen and clears the holds. Between two
 /// steps the screens are read, one a hand changed on the monitor is held, and the rest that have moved are
 /// set; a glide to the level every screen already has reads nothing. A screen without brightness isn't
-/// asked. `retry` is the second try of a step, which isn't tried a third time.
+/// asked. `retry` is the second try of a step, which isn't tried a third time: it goes as a glide does, so
+/// only the screens that missed the step are set and what a hand changed since stays held.
 fn scheduled(
     engine: &mut Engine,
     holds: &mut Holds,
@@ -336,9 +337,13 @@ fn scheduled(
         let range = screens.get(id).map(|p| p.range).unwrap_or_default();
         range.to_slider(range.to_hw(pct))
     };
-    let how = if glide { "glide" } else { "step" };
+    let how = match (glide, retry) {
+        (true, _) => "glide",
+        (false, true) => "step again",
+        (false, false) => "step",
+    };
     let mut failed = false;
-    let (set, levels) = if glide {
+    let (set, levels) = if glide || retry {
         if !holds.moving(level) {
             return Ok(());
         }
@@ -560,13 +565,16 @@ impl Asker {
         queue.send(job).is_err().then(|| busy("Couldn't start asking the screens"))
     }
 
-    /// Ask and wait for the answer, which the tray thread hands over. Never on the tray thread.
-    pub(super) fn ask(&self, work: Work) -> Reply {
+    /// Ask and wait for the answer, which the tray thread hands over, never past `until`. Never on
+    /// the tray thread.
+    pub(super) fn ask(&self, work: Work, until: Option<Instant>) -> Reply {
         let (reply, answer) = std::sync::mpsc::channel();
         if let Some(refusal) = self.send(work, reply) {
             return refusal;
         }
-        answer.recv_timeout(ANSWER_WAITS).unwrap_or_else(|_| busy("The screens didn't answer in time"))
+        let waits =
+            until.map_or(ANSWER_WAITS, |until| until.saturating_duration_since(Instant::now()).min(ANSWER_WAITS));
+        answer.recv_timeout(waits).unwrap_or_else(|_| busy("The screens didn't answer in time"))
     }
 }
 
@@ -621,11 +629,17 @@ pub(super) fn step_from_key(app: &App, up: bool) {
     let _ = ask(app, Work::Step { up, step: app.cfg.brightness_step }, reply);
 }
 
+/// A "Turn displays off" is waiting for the keys to be let go.
+static TURNING_OFF: AtomicBool = AtomicBool::new(false);
+
 /// "Turn displays off": every screen goes to sleep. Keys and buttons still down would wake them at
-/// once, so it waits for their release first.
+/// once, so it waits for their release first. One at a time: another while one waits does nothing.
 pub(super) fn displays_off() {
+    if TURNING_OFF.swap(true, Ordering::SeqCst) {
+        return;
+    }
     log::info!("displays: turning off");
-    let _ = std::thread::Builder::new().name("seam-displays-off".into()).spawn(|| {
+    let spawned = std::thread::Builder::new().name("seam-displays-off".into()).spawn(|| {
         let held = || (1..=0xFE).any(|vk| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0);
         let start = Instant::now();
         while held() && start.elapsed() < Duration::from_secs(5) {
@@ -636,7 +650,11 @@ pub(super) fn displays_off() {
         unsafe {
             let _ = PostMessageW(Some(HWND_BROADCAST), WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2));
         }
+        TURNING_OFF.store(false, Ordering::SeqCst);
     });
+    if spawned.is_err() {
+        TURNING_OFF.store(false, Ordering::SeqCst);
+    }
 }
 
 #[cfg(test)]

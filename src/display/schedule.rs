@@ -383,6 +383,18 @@ mod tests {
     }
 
     #[test]
+    fn a_second_try_at_a_step_sets_only_the_screen_that_missed_it_and_keeps_a_hand_change() {
+        // 22:00, a step to 20: a took it, b was asleep and still has the morning's 80.
+        let mut holds = Holds::default();
+        holds.sent("b", 80);
+        holds.follow();
+        holds.sent("a", 20);
+        // Then a's slider went to 40.
+        holds.hold("a");
+        assert_eq!(holds.glide(20, &levels(&[("a", 40), ("b", 80)]), same), ["b"]);
+    }
+
+    #[test]
     fn a_step_that_is_incomplete_or_out_of_range_is_dropped_and_the_rest_kept() {
         let json = r#"{"on":true,"steps":[{"minute":450},{"level":70},{"minute":-5,"level":10},{"minute":1500,"level":10},{"minute":600,"level":101},{"minute":480,"level":60},"x"]}"#;
         let s: Schedule = serde_json::from_str(json).unwrap();

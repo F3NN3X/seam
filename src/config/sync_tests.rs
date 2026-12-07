@@ -267,6 +267,10 @@ fn partial_or_empty_folder_file_is_retried_not_applied() {
     let v1 = br#"{"layouts": {"desk": []}}"#;
     let Attempt::Take(config) = attempt(v1, 0) else { panic!("v1 file wasn't taken") };
     assert!(config.desks.contains_key("desk") && config.version == CURRENT_VERSION);
+    // What a hand edit leaves among the screens is repaired, as on a local load.
+    let step = json!({ "version": CURRENT_VERSION, "brightness_step": u32::MAX }).to_string();
+    let Attempt::Take(config) = attempt(step.as_bytes(), 0) else { panic!("file wasn't taken") };
+    assert_eq!(config.brightness_step, 100);
 }
 
 #[test]

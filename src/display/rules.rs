@@ -27,6 +27,31 @@ pub fn after_main(position: (i32, i32), origin: (i32, i32)) -> (i32, i32) {
     (position.0 - origin.0, position.1 - origin.1)
 }
 
+/// How a revert puts the screens back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Back {
+    /// As the configuration taken before the change has them.
+    Captured,
+    /// As Windows has them saved: a screen was plugged in or taken out since the change, and the
+    /// configuration taken before it would turn a new screen off, or fail on one that is gone.
+    Saved,
+}
+
+/// The way back, from the screens connected when the change was made and now, in any order. When
+/// either isn't known, the configuration taken before is tried.
+pub fn way_back<T: Ord + Clone>(then: Option<&[T]>, now: Option<&[T]>) -> Back {
+    let sorted = |list: &[T]| {
+        let mut list = list.to_vec();
+        list.sort();
+        list.dedup();
+        list
+    };
+    match (then, now) {
+        (Some(then), Some(now)) if sorted(then) != sorted(now) => Back::Saved,
+        _ => Back::Captured,
+    }
+}
+
 /// Turning a screen off is refused when it is the only one in use.
 pub fn can_turn_off(in_use: usize) -> Result<(), &'static str> {
     if in_use <= 1 { Err("Seam can't turn off the last screen") } else { Ok(()) }
@@ -89,6 +114,22 @@ mod tests {
         assert_eq!(can_turn_off(1), Err("Seam can't turn off the last screen"));
         assert_eq!(can_turn_off(0), Err("Seam can't turn off the last screen"));
         assert_eq!(can_turn_off(2), Ok(()));
+    }
+
+    #[test]
+    fn a_revert_after_a_screen_came_or_went_puts_back_what_windows_saved() {
+        let (a, b, c) = ((1, 10), (1, 11), (2, 10));
+        assert_eq!(way_back(Some(&[a, b]), Some(&[b, a])), Back::Captured);
+        // Plugged in, and taken out.
+        assert_eq!(way_back(Some(&[a, b]), Some(&[a, b, c])), Back::Saved);
+        assert_eq!(way_back(Some(&[a, b]), Some(&[a])), Back::Saved);
+        // An adapter that came back under another id is a screen that came and went.
+        assert_eq!(way_back(Some(&[a, b]), Some(&[a, c])), Back::Saved);
+        // A path listed twice is still one screen.
+        assert_eq!(way_back(Some(&[a, a, b]), Some(&[a, b])), Back::Captured);
+        // Not known, the capture is tried.
+        assert_eq!(way_back(None, Some(&[a])), Back::Captured);
+        assert_eq!(way_back(Some(&[a]), None), Back::Captured);
     }
 
     #[test]

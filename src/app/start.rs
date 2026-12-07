@@ -64,6 +64,8 @@ pub fn run() {
         // After the instance check: only the running instance owns the log.
         log::apply(cfg.debug_log);
         log::info!("seam {} started", env!("CARGO_PKG_VERSION"));
+        // Before anything reads the screens: a change left waiting when Seam stopped goes back.
+        let put_back = displays::recover_at_start();
 
         let Some(hwnd) = create_window() else {
             return;
@@ -74,6 +76,9 @@ pub fn run() {
         snap::tiling_unstrand(&monitors::enumerate());
         start_services(hwnd);
         open_for_launch(hwnd, line_up, updated_from.as_deref(), has_flag("--tray-only"));
+        if put_back {
+            with_app(|a| notify(a, "Seam", displays::PUT_BACK_AT_START, BalloonAction::None));
+        }
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

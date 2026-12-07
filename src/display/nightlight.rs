@@ -183,17 +183,29 @@ fn list_head(b: &[u8], i: &mut usize) -> Option<(u8, u64)> {
     }
 }
 
+/// Move `i` on by `n`; `None` when that wraps, as a length a value claims can make it.
+fn advance(i: &mut usize, n: usize) -> Option<()> {
+    *i = i.checked_add(n)?;
+    Some(())
+}
+
 /// Skip the value of a field of type `ty`; `None` when it runs over or the type is unknown.
 fn skip(b: &[u8], i: &mut usize, ty: u8) -> Option<()> {
     match ty {
-        BOOL | 3 | INT8 => *i += 1,
+        BOOL | 3 | INT8 => advance(i, 1)?,
         4 | 5 | UINT64 | INT16 | INT32 | 17 => {
             vlq(b, i)?;
         }
-        7 => *i += 4,
-        8 => *i += 8,
-        9 => *i += usize::try_from(vlq(b, i)?).ok()?,
-        18 => *i += usize::try_from(vlq(b, i)?).ok()?.checked_mul(2)?,
+        7 => advance(i, 4)?,
+        8 => advance(i, 8)?,
+        9 => {
+            let n = usize::try_from(vlq(b, i)?).ok()?;
+            advance(i, n)?
+        }
+        18 => {
+            let n = usize::try_from(vlq(b, i)?).ok()?.checked_mul(2)?;
+            advance(i, n)?
+        }
         STRUCT => {
             fields(b, i)?;
         }
@@ -239,7 +251,7 @@ fn fields(b: &[u8], i: &mut usize) -> Option<Vec<Field>> {
         };
         let start = *i;
         skip(b, i, ty)?;
-        out.push(Field::new(id, ty, b[start..*i].to_vec()));
+        out.push(Field::new(id, ty, b.get(start..*i)?.to_vec()));
     }
 }
 
@@ -649,6 +661,12 @@ mod tests {
         assert!(Blob::parse(&wrong_len).is_none());
         assert!(Blob::parse(&[]).is_none());
         assert!(Blob::parse(&hex("00 00 00 00 00")).is_none());
+        // A string whose length is near 2^64 would wrap the place it is read from round.
+        let wraps = hex("43 42 01 00 09 FF FF FF FF FF FF FF FF FF 01");
+        assert!(Blob::parse(&wraps).is_none());
+        let reg = Fake::set_up();
+        reg.values.borrow_mut().insert(slot(Key::State), wraps);
+        assert!(read(&reg).is_none());
     }
 
     #[test]

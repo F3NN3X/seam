@@ -3,7 +3,9 @@
 
 use super::ccd::{Config, DpiGet, GET_DPI_SCALE, hdr_info, header, info, is_active, query, scale_info, source_mode};
 use super::modes::{devmode, gdi_modes, gdi_name};
-use super::rules::{after_main, as_listed, can_turn_off, change_error, config_error, pick_rate, turned_size};
+use super::rules::{
+    Back, after_main, as_listed, can_turn_off, change_error, config_error, pick_rate, turned_size, way_back,
+};
 use super::{Change, Saved, forget_modes, scale_step};
 use crate::monitors::target_info;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
@@ -43,6 +45,9 @@ struct SetValue {
     value: i32,
 }
 
+/// A connected screen, by adapter and target.
+type Target = ((i32, u32), u32);
+
 /// The screens as they are, to put back: the display configuration with each screen's scale and
 /// HDR, which live beside it. Kept in memory only, so adapter ids in it stay good.
 #[derive(Clone)]
@@ -50,6 +55,8 @@ pub struct Snapshot {
     cfg: Config,
     scales: Vec<(String, u32)>,
     hdr: Vec<(String, bool)>,
+    /// The screens connected then, on or off. `None` when Windows wouldn't say.
+    connected: Option<Vec<Target>>,
 }
 
 impl Snapshot {
@@ -103,6 +110,12 @@ fn is_screen(id: &str, p: &DISPLAYCONFIG_PATH_INFO) -> bool {
     path_id(p).is_some_and(|found| found.eq_ignore_ascii_case(id))
 }
 
+/// Each screen connected, on or off, from every path there is: one per path to it.
+fn connected(all: &Config) -> Vec<Target> {
+    let ids = all.paths.iter().filter(|p| p.targetInfo.targetAvailable.as_bool());
+    ids.map(|p| (luid_key(p.targetInfo.adapterId), p.targetInfo.id)).collect()
+}
+
 /// A screen in use, and the display configuration it was found in.
 fn in_use(id: &str) -> Result<(Config, DISPLAYCONFIG_PATH_INFO), String> {
     let cfg = query(false)?;
@@ -124,6 +137,30 @@ fn apply_config(cfg: &Config, save: bool) -> Result<(), String> {
     let flags = apply_flags(save);
     let modes = (!cfg.modes.is_empty()).then_some(cfg.modes.as_slice());
     match unsafe { SetDisplayConfig(Some(&cfg.paths), modes, flags) } {
+        0 => Ok(()),
+        e => Err(config_error(e as u32)),
+    }
+}
+
+/// Apply a configuration as it is, then one where Windows chooses the timings, then one where it
+/// chooses the modes too.
+fn put_config(cfg: &Config, save: bool) -> Result<(), String> {
+    let mut cfg = cfg.clone();
+    apply_config(&cfg, save)
+        .or_else(|_| {
+            strip(&mut cfg, false);
+            apply_config(&cfg, save)
+        })
+        .or_else(|_| {
+            strip(&mut cfg, true);
+            apply_config(&cfg, save)
+        })
+}
+
+/// Apply the configuration Windows has saved for the screens connected now.
+fn apply_saved() -> Result<(), String> {
+    let flags = SET_DISPLAY_CONFIG_FLAGS(SDC_APPLY.0 | SDC_USE_DATABASE_CURRENT.0);
+    match unsafe { SetDisplayConfig(None, None, flags) } {
         0 => Ok(()),
         e => Err(config_error(e as u32)),
     }
@@ -268,11 +305,22 @@ fn change(
         Ok(())
     })();
     if r.is_err() && !staged.is_empty() {
+        let mut back = true;
         for (g, orig) in staged.iter().rev() {
-            let _ = unsafe { ChangeDisplaySettingsExW(PCWSTR(g.as_ptr()), Some(orig), None, flags, None) };
+            back &= unsafe { ChangeDisplaySettingsExW(PCWSTR(g.as_ptr()), Some(orig), None, flags, None) }
+                == DISP_CHANGE_SUCCESSFUL;
         }
         if save {
-            let _ = unsafe { ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_TYPE(0), None) };
+            back &= unsafe { ChangeDisplaySettingsExW(PCWSTR::null(), None, None, CDS_TYPE(0), None) }
+                == DISP_CHANGE_SUCCESSFUL;
+        }
+        // A screen that didn't take its mode back would stay changed, with nothing waiting to put
+        // it back: the whole configuration from before goes back instead.
+        if !back {
+            crate::log::info!("display: a change failed part way and a screen didn't go back, putting them all back");
+            if let Err(why) = put_config(cfg, save) {
+                crate::log::info!("display: couldn't put the screens back: {why}");
+            }
         }
     }
     r
@@ -354,6 +402,12 @@ fn set_hdr(id: &str, on: bool) -> Result<bool, String> {
     hdr_to(&in_use(id)?.1, on)
 }
 
+/// Whether HDR is on on a screen in use. `None` when it has none, or isn't in use.
+pub fn hdr_now(id: &str) -> Option<bool> {
+    let (_, p) = in_use(id).ok()?;
+    hdr_info(p.targetInfo.adapterId, p.targetInfo.id)
+}
+
 /// Turn a screen on, as another screen's neighbour Windows chooses, or off. Never the last one in use.
 fn set_active(id: &str, on: bool, save: bool) -> Result<bool, String> {
     let mut cfg = query(true)?;
@@ -412,7 +466,8 @@ fn snapshot_now() -> Result<Snapshot, String> {
             hdr.push((id, on));
         }
     }
-    Ok(Snapshot { cfg, scales, hdr })
+    let connected = query(true).ok().map(|all| connected(&all));
+    Ok(Snapshot { cfg, scales, hdr, connected })
 }
 
 /// The screens as they are now, to put back with `restore`.
@@ -473,44 +528,63 @@ pub fn persist(id: &str, how: Saved) -> Result<(), String> {
     }
 }
 
-/// Put the screens back as a snapshot has them, saved or not. The exact configuration is tried
-/// first, then one where Windows chooses the timings, then one where it chooses the modes too.
+/// Put the screens back as a snapshot has them, saved or not. If a screen was plugged in or taken
+/// out since it was taken, they go back as Windows has them saved instead: the change that waits
+/// wasn't saved, and the snapshot would turn the new screen off.
 pub fn restore(s: &Snapshot, save: bool) -> Result<(), String> {
     let _w = lock(&WRITE);
     forget_modes();
-    let mut cfg = s.cfg.clone();
-    apply_config(&cfg, save)
-        .or_else(|_| {
-            strip(&mut cfg, false);
-            apply_config(&cfg, save)
-        })
-        .or_else(|_| {
-            strip(&mut cfg, true);
-            apply_config(&cfg, save)
-        })?;
+    let now = query(true).ok().map(|all| connected(&all));
+    match way_back(s.connected.as_deref(), now.as_deref()) {
+        Back::Captured => {
+            crate::log::info!("display: putting the screens back as they were");
+            put_config(&s.cfg, save)?;
+        }
+        Back::Saved => {
+            crate::log::info!("display: a screen came or went since the change, putting back what Windows saved");
+            apply_saved()?;
+        }
+    }
     forget_modes();
-    // Scale and HDR sit beside the configuration, so a failure here leaves the rest restored.
+    put_beside(&s.scales, &s.hdr);
+    Ok(())
+}
+
+/// Put the screens back as Windows has them saved, and HDR, which Windows saves as soon as it is
+/// set, as `hdr` has it: what a Seam that stopped under a change that waited leaves to its next
+/// start.
+pub fn restore_saved(hdr: &[(String, bool)]) -> Result<(), String> {
+    let _w = lock(&WRITE);
+    forget_modes();
+    apply_saved()?;
+    forget_modes();
+    put_beside(&[], hdr);
+    Ok(())
+}
+
+/// Each screen's scale and HDR as they were. They sit beside the configuration, so a failure here
+/// leaves the rest put back.
+fn put_beside(scales: &[(String, u32)], hdr: &[(String, bool)]) {
     let now = match query(false) {
         Ok(now) => now,
         Err(why) => {
             crate::log::info!("display: couldn't read the screens to put the scale and HDR back: {why}");
-            return Ok(());
+            return;
         }
     };
     for p in &now.paths {
         let Some(id) = path_id(p) else { continue };
-        if let Some(pct) = s.scale_of(&id)
-            && let Err(why) = scale_to(p, pct)
+        if let Some((_, pct)) = scales.iter().find(|(key, _)| key.eq_ignore_ascii_case(&id))
+            && let Err(why) = scale_to(p, *pct)
         {
             crate::log::info!("display: couldn't put the scale back: {why}");
         }
-        if let Some((_, on)) = s.hdr.iter().find(|(key, _)| key.eq_ignore_ascii_case(&id))
+        if let Some((_, on)) = hdr.iter().find(|(key, _)| key.eq_ignore_ascii_case(&id))
             && let Err(why) = hdr_to(p, *on)
         {
             crate::log::info!("display: couldn't put HDR back: {why}");
         }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -559,7 +633,7 @@ mod tests {
     fn a_change_that_stays_is_taken_into_the_snapshot_a_revert_puts_back() {
         let cfg =
             Config { paths: vec![path(0, INVALID), path(1, INVALID)], modes: vec![source(0, 0), source(1920, 0)] };
-        let mut snap = Snapshot { cfg, scales: vec![("a".into(), 100)], hdr: Vec::new() };
+        let mut snap = Snapshot { cfg, scales: vec![("a".into(), 100)], hdr: Vec::new(), connected: None };
         snap.keep("A", Change::Scale(150));
         snap.keep("b", Change::Scale(125));
         assert_eq!((snap.scale_of("a"), snap.scale_of("b")), (Some(150), Some(125)));

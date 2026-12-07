@@ -6,16 +6,17 @@
 //! A switch waits for its display settings. The display writes go on the display worker as one
 //! set, and its end registers what waits to be kept, so the 15 s revert runs from then
 //! (`displays`). Color profile, brightness and monitor controls follow on a thread of their own,
-//! through their workers. The windows are placed once both are done and the display refresh after
-//! the writes has run, so zones land on the new layout.
+//! through their workers, for 20 s at most. The windows are placed once both are done and the
+//! display refresh after the writes has run, so zones land on the new layout. A switch from the
+//! Seam window is answered then, and only then can it show the Keep dialog, so its 15 s start
+//! again from there.
 
 use super::*;
 use seam::display::color::ColorList;
-use seam::display::{BrightnessState, Change, Saved, ScreenView, Snapshot, ValuesView};
+use seam::display::{BrightnessState, Change, REVERT_AFTER, Saved, ScreenView, Snapshot, ValuesView};
 use seam::workspace::display::{
     self as wd, DisplaySettings, Item, Keep, Report, SavedScreen, Step as WriteStep, WorkerRead, Write,
 };
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex as StdMutex;
 
 /// A switch's windows, waiting for its display settings to be on the screens.
@@ -68,7 +69,11 @@ static LEVELS: StdMutex<Option<Report>> = StdMutex::new(None);
 pub(in crate::app) const WM_APP_DISPLAY_SET: u32 = WM_APP + 52;
 
 const STILL_SETTING: &str = "The screens are still being set for the last switch";
-const STOPPED: &str = "The change to the screens stopped";
+
+/// How long the color profile, brightness and monitor controls of a switch take at most. Past it
+/// Seam stops asking the screens and the switch goes on with what was done.
+const LEVELS_WITHIN: Duration = Duration::from_secs(20);
+const LATE: &str = "Seam stopped waiting for the screens";
 
 /// The display settings a switch to `ws` puts back: on, with something saved. The last session
 /// has none.
@@ -165,6 +170,11 @@ pub(in crate::app) fn display_settled(app: &mut App, refreshed: bool) {
         if let Some(outcome) = &job.outcome {
             ask_keep = (!outcome.report.pending.is_empty()).then_some(job.from_panel);
             job.levels = start_levels(&job.settings, &job.asker);
+            // The Seam window waits for the switch's answer before it can show the Keep dialog,
+            // and the answer waits for the levels: the clock mustn't run out before.
+            if ask_keep.is_some() && answers_panel(job) {
+                displays::restart_clock(app.hwnd, LEVELS_WITHIN + REVERT_AFTER);
+            }
         }
     }
     if job.outcome.is_some() && refreshed {
@@ -193,6 +203,11 @@ pub(in crate::app) fn display_settled(app: &mut App, refreshed: bool) {
     }
 }
 
+/// The job is a switch from the Seam window, which waits for its answer.
+fn answers_panel(job: &DisplayJob) -> bool {
+    job.from_panel && job.switch.as_ref().is_some_and(|s| s.reply.is_some())
+}
+
 /// Color profile, brightness and monitor controls go on their workers, from a thread of its own.
 fn start_levels(settings: &DisplaySettings, asker: &ddc::Asker) -> Levels {
     if !wd::needs_workers(settings) {
@@ -200,10 +215,7 @@ fn start_levels(settings: &DisplaySettings, asker: &ddc::Asker) -> Levels {
     }
     let (settings, asker, owner) = (settings.clone(), asker.clone(), asker.owner());
     let spawned = std::thread::Builder::new().name("seam-display-levels".into()).spawn(move || {
-        let report = catch_unwind(AssertUnwindSafe(|| run_levels(&settings, &asker))).unwrap_or_else(|_| {
-            log::info!("display settings: the color and brightness part stopped");
-            Report { skipped: vec![stopped_item(STOPPED)], ..Report::default() }
-        });
+        let report = run_levels(&settings, &asker, Instant::now() + LEVELS_WITHIN);
         *LEVELS.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
         unsafe {
             let _ = PostMessageW(Some(HWND(owner as *mut _)), WM_APP_DISPLAY_SET, WPARAM(0), LPARAM(0));
@@ -220,6 +232,7 @@ fn start_levels(settings: &DisplaySettings, asker: &ddc::Asker) -> Levels {
 
 /// Everything is on the screens: let the windows go, and say what was done.
 fn finish(app: &mut App, job: DisplayJob) {
+    let to_panel = answers_panel(&job);
     let mut report = job.outcome.map(|o| o.report).unwrap_or_default();
     if let Levels::Done(levels) = job.levels {
         report.add(levels);
@@ -234,6 +247,10 @@ fn finish(app: &mut App, job: DisplayJob) {
     let mut answer = switch_windows(app, workspace, arrange_for, alongside, via);
     if let Ok(value) = answer.as_mut() {
         value["display"] = json!(report);
+    }
+    // The Seam window can ask what waits once it has its answer: the Keep dialog's 15 s start now.
+    if to_panel && !report.pending.is_empty() {
+        displays::restart_clock(app.hwnd, REVERT_AFTER);
     }
     if let Some(reply) = reply {
         let _ = reply.send(answer);
@@ -301,15 +318,11 @@ impl<S> Writes<S> {
 }
 
 /// The display writes: each screen's orientation, mode, scale and HDR, then the main screen. On
-/// the display worker, never the tray thread. A panic part way still hands over what was written,
-/// so what waits to be kept goes back.
+/// the display worker, never the tray thread.
 fn run_set(settings: &DisplaySettings) -> displays::SetDone {
     let mut writes: Writes<Snapshot> = Writes::default();
     let mut report = Report::default();
-    if catch_unwind(AssertUnwindSafe(|| write_screens(settings, &mut writes, &mut report))).is_err() {
-        log::info!("display settings: the display writes stopped");
-        report.skipped.push(stopped_item(STOPPED));
-    }
+    write_screens(settings, &mut writes, &mut report);
     // Nothing waits after all: what was made unsaved is saved now.
     if writes.risky.is_empty()
         && writes.unsaved
@@ -334,6 +347,9 @@ fn write_screens(settings: &DisplaySettings, writes: &mut Writes<Snapshot>, repo
     report.skipped.extend(plan.skipped.iter().cloned());
     // With a change that waits to be kept, nothing is saved until it is.
     let risky = plan.steps.iter().any(|s| s.write.risky());
+    if risky {
+        displays::mark(hdr_before(&plan.steps, &now));
+    }
     let mut unturned: Vec<String> = Vec::new();
     for (i, step) in plan.steps.iter().enumerate() {
         let Write::Display(change) = step.write else { continue };
@@ -349,18 +365,63 @@ fn write_screens(settings: &DisplaySettings, writes: &mut Writes<Snapshot>, repo
     }
 }
 
-/// Color profile, brightness and monitor controls, on their workers, for the screens in use.
-fn run_levels(settings: &DisplaySettings, asker: &ddc::Asker) -> Report {
+/// Each screen a set turns HDR on or off on, and whether HDR was on before it.
+fn hdr_before(steps: &[WriteStep], now: &[ScreenView]) -> Vec<(String, bool)> {
+    let hdr = steps.iter().filter(|s| matches!(s.write, Write::Display(Change::Hdr(_))));
+    let was = |id: &str| now.iter().find(|s| s.id.eq_ignore_ascii_case(id)).and_then(|s| s.hdr);
+    hdr.filter_map(|s| Some((s.id.clone(), was(&s.id)?))).collect()
+}
+
+/// What asks the brightness and color workers, and when it stops asking: never, for a capture.
+#[derive(Clone, Copy)]
+struct Asks<'a> {
+    asker: &'a ddc::Asker,
+    until: Option<Instant>,
+}
+
+impl Asks<'_> {
+    fn late(&self) -> bool {
+        self.until.is_some_and(|until| Instant::now() >= until)
+    }
+
+    fn ddc(&self, work: ddc::Work) -> Reply {
+        if self.late() {
+            return busy(LATE);
+        }
+        self.asker.ask(work, self.until)
+    }
+
+    fn color(&self, work: color::Work) -> Reply {
+        if self.late() {
+            return busy(LATE);
+        }
+        color::ask_and_wait(work, self.until)
+    }
+}
+
+/// Color profile, brightness and monitor controls, on their workers, for the screens in use. Past
+/// `until`, what is left is skipped.
+fn run_levels(settings: &DisplaySettings, asker: &ddc::Asker, until: Instant) -> Report {
+    let asks = Asks { asker, until: Some(until) };
     let now = screens_now();
     let saved = |s: &ScreenView| s.active && settings.screens.contains_key(&s.key);
-    let (read, _) = read_workers(&settings.keeps, &now, &saved, asker);
+    let (read, _) = read_workers(&settings.keeps, &now, &saved, asks);
     let plan = wd::on_workers(settings, &now, &read);
     let mut report = Report { skipped: plan.skipped, ..Report::default() };
+    let mut left = 0;
     for step in &plan.steps {
-        match write_on_worker(step, asker) {
+        if asks.late() {
+            left += 1;
+            report.skipped.push(step.item(Some(LATE.into())));
+            continue;
+        }
+        match write_on_worker(step, asks) {
             Ok(()) => report.set.push(step.item(None)),
             Err(why) => report.skipped.push(step.item(Some(why))),
         }
+    }
+    if asks.late() {
+        log::info!("display settings: stopped waiting for the screens after {LEVELS_WITHIN:?}, {left} writes left");
     }
     report
 }
@@ -370,12 +431,12 @@ fn message(reply: Reply) -> Result<Value, String> {
 }
 
 /// One write on the brightness or color worker.
-fn write_on_worker(step: &WriteStep, asker: &ddc::Asker) -> Result<(), String> {
+fn write_on_worker(step: &WriteStep, asks: Asks) -> Result<(), String> {
     let id = step.id.clone();
     let done = match &step.write {
-        Write::Brightness(level) => asker.ask(ddc::Work::Set { id: Some(id), level: *level }),
-        Write::Control(code, value) => asker.ask(ddc::Work::Code { id, code: *code, value: *value }),
-        Write::ColorProfile(file) => color::ask_and_wait(color::Work::Default { id, file: file.clone(), hdr: false }),
+        Write::Brightness(level) => asks.ddc(ddc::Work::Set { id: Some(id), level: *level }),
+        Write::Control(code, value) => asks.ddc(ddc::Work::Code { id, code: *code, value: *value }),
+        Write::ColorProfile(file) => asks.color(color::Work::Default { id, file: file.clone(), hdr: false }),
         Write::Display(_) => return Ok(()),
     };
     message(done).map(drop)
@@ -387,7 +448,7 @@ fn read_workers(
     keeps: &[Keep],
     now: &[ScreenView],
     which: &dyn Fn(&ScreenView) -> bool,
-    asker: &ddc::Asker,
+    asks: Asks,
 ) -> (BTreeMap<String, WorkerRead>, Vec<Item>) {
     let picked: Vec<&ScreenView> = now.iter().filter(|s| which(s)).collect();
     let mut read: BTreeMap<String, WorkerRead> = picked.iter().map(|s| (s.id.clone(), WorkerRead::default())).collect();
@@ -399,7 +460,7 @@ fn read_workers(
         why: Some(why),
     };
     if keeps.contains(&Keep::Brightness) && !picked.is_empty() {
-        let state = message(asker.ask(ddc::Work::Get))
+        let state = message(asks.ddc(ddc::Work::Get))
             .and_then(|v| serde_json::from_value::<BrightnessState>(v).map_err(|e| e.to_string()));
         for s in &picked {
             let level = match &state {
@@ -419,7 +480,7 @@ fn read_workers(
     }
     for s in &picked {
         if keeps.contains(&Keep::ColorProfile) {
-            let list = message(color::ask_and_wait(color::Work::List { id: s.id.clone() }))
+            let list = message(asks.color(color::Work::List { id: s.id.clone() }))
                 .and_then(|v| serde_json::from_value::<ColorList>(v).map_err(|e| e.to_string()));
             match list {
                 Ok(list) => {
@@ -430,7 +491,7 @@ fn read_workers(
             }
         }
         if keeps.contains(&Keep::Controls) {
-            let values = message(asker.ask(ddc::Work::Values { id: s.id.clone(), all: false }))
+            let values = message(asks.ddc(ddc::Work::Values { id: s.id.clone(), all: false }))
                 .and_then(|v| serde_json::from_value::<ValuesView>(v).map_err(|e| e.to_string()));
             match values {
                 Ok(view) => {
@@ -460,7 +521,7 @@ pub(in crate::app) fn capture_display(app: &App, id: &str, reply: Sender<Reply>)
     let answer = reply.clone();
     let spawned = std::thread::Builder::new().name("seam-display-capture".into()).spawn(move || {
         let now = seam::display::screens(&mons, &inactive);
-        let (read, failed) = read_workers(&keeps, &now, &|s| s.active, &asker);
+        let (read, failed) = read_workers(&keeps, &now, &|s| s.active, Asks { asker: &asker, until: None });
         let screens = wd::capture(&keeps, &BTreeMap::new(), &now, &read);
         CAPTURED.lock().unwrap_or_else(|e| e.into_inner()).push(Captured { sig, id, screens, failed, reply: answer });
         unsafe {
@@ -540,5 +601,32 @@ mod tests {
         let mut saved: Writes<u8> = Writes::default();
         saved.record(&step(Write::Display(Change::Primary)), Change::Primary, true, Ok((1, true)), &mut report);
         assert!(!saved.unsaved);
+    }
+
+    #[test]
+    fn the_marker_keeps_the_hdr_of_each_screen_the_set_turns_hdr_on_or_off_on() {
+        let screen = |id: &str, hdr| ScreenView {
+            id: id.into(),
+            key: id.to_uppercase(),
+            number: 1,
+            name: String::new(),
+            primary: false,
+            active: true,
+            mode: None,
+            resolutions: Vec::new(),
+            recommended: None,
+            rotation: 0,
+            scale: None,
+            hdr,
+        };
+        let now = [screen("a", Some(false)), screen("b", Some(true)), screen("c", None)];
+        let on = |id: &str, write| WriteStep { id: id.into(), key: String::new(), number: 1, write };
+        let steps = [
+            on("A", Write::Display(Change::Hdr(true))),
+            on("b", Write::Display(Change::Rotation(90))),
+            on("c", Write::Display(Change::Hdr(true))),
+        ];
+        // b's HDR isn't changed, and c has none to put back.
+        assert_eq!(hdr_before(&steps, &now), vec![("A".to_string(), false)]);
     }
 }

@@ -6,6 +6,7 @@
 //! A workspace never turns a screen on or off: a desk is the set of screens in use, so doing that
 //! would move Seam to another desk mid-switch.
 
+use crate::display::vcp::{VCP_INPUT, VCP_POWER};
 use crate::display::{Change, Resolution, ScreenView, turned_size};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -189,8 +190,18 @@ fn capture_screen(keeps: &[Keep], now: &ScreenView, read: &WorkerRead) -> SavedS
         hdr: now.hdr.filter(|_| kept(Keep::Hdr)),
         color_profile: read.color_profile.clone().filter(|_| kept(Keep::ColorProfile)),
         brightness: read.brightness.filter(|_| kept(Keep::Brightness)),
-        vcp: if kept(Keep::Controls) { read.vcp.clone() } else { BTreeMap::new() },
+        vcp: if kept(Keep::Controls) {
+            read.vcp.iter().filter(|(c, _)| kept_code(**c)).map(|(c, v)| (*c, *v)).collect()
+        } else {
+            BTreeMap::new()
+        },
     }
+}
+
+/// Whether a workspace keeps and sets a monitor control. Never the input, which would take a screen
+/// from another PC on a switch, nor power, which only the screen's own button undoes.
+fn kept_code(code: u8) -> bool {
+    code != VCP_INPUT && code != VCP_POWER
 }
 
 /// A monitor control's value as it is saved and sent: the raw value of a setting with a list,
@@ -292,6 +303,7 @@ pub const NO_SCALE: &str = "Windows won't change the scale of this screen";
 pub const SCALE_NOT_OFFERED: &str = "This screen doesn't offer that scale";
 pub const NO_HDR: &str = "This screen doesn't support HDR";
 pub const IS_OFF: &str = "That screen is off";
+pub const NOT_READ: &str = "Seam couldn't read this setting, so it wasn't set";
 
 /// Each saved screen that is connected, with the screen it is now, in the order of their numbers.
 fn matched<'a>(settings: &'a DisplaySettings, now: &'a [ScreenView]) -> Vec<(&'a SavedScreen, &'a ScreenView)> {
@@ -400,7 +412,9 @@ pub fn needs_turn(steps: &[Step], i: usize, unturned: &[String]) -> bool {
 pub const NOT_TURNED: &str = "Its orientation wasn't set, so its resolution wasn't either";
 
 /// Last, on their workers: each screen's color profile, brightness and monitor controls, on the
-/// screens that are on. What was read and matches isn't written; what couldn't be read is.
+/// screens that are on. What was read and matches isn't written; a color profile or brightness
+/// that couldn't be read is, a monitor control isn't. The input and power, which an earlier build
+/// could save, are never set.
 pub fn on_workers(settings: &DisplaySettings, now: &[ScreenView], read: &BTreeMap<String, WorkerRead>) -> Plan {
     let mut plan = Plan::default();
     let kept = |what| settings.keeps(what);
@@ -408,6 +422,7 @@ pub fn on_workers(settings: &DisplaySettings, now: &[ScreenView], read: &BTreeMa
     for (saved, screen) in matched(settings, now) {
         let read = read.get(&screen.id).unwrap_or(&empty);
         let mut writes = Vec::new();
+        let mut unread = Vec::new();
         if let Some(file) = saved.color_profile.as_ref().filter(|_| kept(Keep::ColorProfile))
             && !read.color_profile.as_ref().is_some_and(|f| f.eq_ignore_ascii_case(file))
         {
@@ -419,9 +434,11 @@ pub fn on_workers(settings: &DisplaySettings, now: &[ScreenView], read: &BTreeMa
             writes.push(Write::Brightness(level));
         }
         if kept(Keep::Controls) {
-            for (&code, &value) in &saved.vcp {
-                if read.vcp.get(&code) != Some(&value) {
-                    writes.push(Write::Control(code, value));
+            for (&code, &value) in saved.vcp.iter().filter(|(c, _)| kept_code(**c)) {
+                match read.vcp.get(&code) {
+                    Some(now) if *now == value => {}
+                    Some(_) => writes.push(Write::Control(code, value)),
+                    None => unread.push(Write::Control(code, value)),
                 }
             }
         }
@@ -431,6 +448,9 @@ pub fn on_workers(settings: &DisplaySettings, now: &[ScreenView], read: &BTreeMa
             } else {
                 plan.skipped.push(refused(screen, write, IS_OFF));
             }
+        }
+        for write in unread.into_iter().filter(|_| screen.active) {
+            plan.skipped.push(refused(screen, write, NOT_READ));
         }
     }
     plan
@@ -588,8 +608,30 @@ mod tests {
             },
         )]);
         assert_eq!(on_workers(&settings, &now, &read), Plan::default());
-        // What couldn't be read is written.
-        assert_eq!(on_workers(&settings, &now, &BTreeMap::new()).steps.len(), 3);
+        // A color profile or brightness that couldn't be read is written; a monitor control isn't.
+        let unread = on_workers(&settings, &now, &BTreeMap::new());
+        assert_eq!(whats(&unread), vec![(1, "color profile".to_string()), (1, "brightness".to_string())]);
+        assert_eq!(unread.skipped.len(), 1);
+        assert_eq!(
+            (unread.skipped[0].what.as_str(), unread.skipped[0].why.as_deref()),
+            ("monitor control 0x12", Some(NOT_READ))
+        );
+    }
+
+    #[test]
+    fn a_workspace_never_keeps_or_sets_the_input_or_power() {
+        let now = [screen(1, "A/1", true)];
+        let read = BTreeMap::from([(
+            "id1".to_string(),
+            WorkerRead { vcp: BTreeMap::from([(0x12, 50), (0x60, 0x0F), (0xD6, 1)]), ..WorkerRead::default() },
+        )]);
+        let saved = capture(&[Keep::Controls], &BTreeMap::new(), &now, &read);
+        assert_eq!(saved["A/1"].vcp, BTreeMap::from([(0x12, 50)]));
+        // A workspace an earlier build saved them in skips them.
+        let old = SavedScreen { vcp: BTreeMap::from([(0x12, 40), (0x60, 0x11), (0xD6, 4)]), ..SavedScreen::default() };
+        let plan = on_workers(&all_kept(&[("A/1", old)]), &now, &read);
+        assert_eq!(plan.steps.iter().map(|s| s.write.clone()).collect::<Vec<_>>(), vec![Write::Control(0x12, 40)]);
+        assert!(plan.skipped.is_empty());
     }
 
     #[test]

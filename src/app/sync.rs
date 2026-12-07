@@ -576,6 +576,8 @@ fn absorb(app: &mut App, theirs: &Config) {
     let Ok(mut next) = serde_json::from_value::<Config>(joined) else { return };
     next.layouts.clear();
     next.sync = None;
+    // As a load does: a file edited by hand, or by another build, can carry what Seam can't use.
+    next.repair_screens();
     folder::bump_generation();
     folder::set_base(raw, cleaned);
     if merged.clashed.is_empty() {

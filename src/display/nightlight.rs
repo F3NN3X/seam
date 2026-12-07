@@ -491,6 +491,7 @@ fn apply_at(reg: &dyn Registry, edit: Edit, now: std::time::Duration) -> Result<
         return Ok(night);
     }
     // Windows put it back, or wrote something else: give it the bytes it had.
+    crate::log::info!("night light: read-back didn't match {edit:?}, putting the original back");
     let _ = reg.write(key, &original);
     Err(DIDNT_TAKE.into())
 }

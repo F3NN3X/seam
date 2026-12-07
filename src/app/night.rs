@@ -44,7 +44,7 @@ pub(super) fn set(on: Option<bool>, strength: Option<u32>) -> Result<Value, Stri
                 return Err(match undone {
                     Ok(()) => why,
                     Err(undo) => {
-                        seam::log::info!("night light: undo failed: {undo}");
+                        seam::log::info!("night light: undo failed: {undo} (after: {why})");
                         "Night light may be half changed, so check it in Windows Settings".to_string()
                     }
                 });

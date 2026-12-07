@@ -80,7 +80,7 @@ const ENTRIES: &[Entry] = &[
         Page::Screens,
         "Screens",
         "What Windows sets on each screen",
-        "resolution refresh rate orientation rotation scale hdr display identify",
+        "resolution refresh rate orientation rotation scale hdr display identify main screen use this screen turn off",
     ),
     entry(
         Page::MonitorControls,

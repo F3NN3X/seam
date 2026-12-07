@@ -26,7 +26,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod command_bar;
 mod connection;
@@ -149,6 +149,10 @@ pub struct Panel {
     pub display: Vec<ScreenView>,
     /// The screen the Screens page shows, by id. `None` shows the main screen. Not saved.
     pub display_screen: Option<String>,
+    /// When the tray puts the screens back, while a change waits to be kept. Not saved.
+    pub display_until: Option<Instant>,
+    /// The Keep dialog while it is open, holding whether it has been answered. Not saved.
+    pub display_keep: Option<Rc<Cell<bool>>>,
     /// The Where apps open rule whose details are open, by the app's identity.
     pub rule_open: Option<String>,
     /// "Show all screens" under Your layouts: every custom layout, not only those for
@@ -347,6 +351,8 @@ impl Panel {
             zone_screen: 0,
             display: Vec::new(),
             display_screen: None,
+            display_until: None,
+            display_keep: None,
             rule_open: None,
             all_layouts: false,
             editor: None,

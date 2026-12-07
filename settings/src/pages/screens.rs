@@ -1,30 +1,152 @@
-//! Screens: what Windows has set on each screen. Read only for now.
+//! Screens: what Windows has set on each screen, and the controls to change it. A change that
+//! can leave a screen black waits to be kept, and the tray puts it back after 15 s.
 
-use crate::panel::Panel;
+use crate::panel::{Panel, error_text, refusal};
 use crate::theme::palette;
 use crate::theme::tokens::{self, text_style};
-use crate::ui::{self, Row, card, row, section};
-use gpui_kit::component::Disableable;
+use crate::ui::{self, Choice, Row, card, row, section};
+use gpui_kit::component::dialog::{Dialog, DialogFooter};
+use gpui_kit::component::notification::Notification;
+use gpui_kit::component::{Disableable, WindowExt};
 use gpui_kit::*;
-use seam::display::ScreenView;
-use serde_json::json;
+use seam::display::{DisplayState, ScreenView, seconds_left};
+use serde_json::{Value, json};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 /// Load what Windows has set from the tray. The panel draws what it has until the answer comes.
-pub fn refresh(panel: &Panel, cx: &mut Context<Panel>) {
+pub fn refresh(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
     let Some(client) = panel.client.clone() else { return };
     let answer =
         cx.background_executor().spawn(async move { client.lock().ok()?.call("display.state", json!({})).ok() });
-    cx.spawn(async move |this, cx| {
+    cx.spawn_in(window, async move |this, cx| {
         let Some(value) = answer.await else { return };
-        let Ok(screens) = serde_json::from_value::<Vec<ScreenView>>(value) else { return };
-        let _ = this.update(cx, |panel, cx| {
-            if panel.display != screens {
-                panel.display = screens;
-                cx.notify();
-            }
-        });
+        let Ok(state) = serde_json::from_value::<DisplayState>(value) else { return };
+        let _ = this.update_in(cx, |panel, window, cx| learn(panel, state, window, cx));
     })
     .detach();
+}
+
+/// Take what the tray says: the screens, and whether a change is waiting to be kept, which the
+/// Keep dialog follows.
+fn learn(panel: &mut Panel, state: DisplayState, window: &mut Window, cx: &mut Context<Panel>) {
+    let waiting = state.pending.map(|p| Instant::now() + Duration::from_secs(p.seconds_left.into()));
+    let changed = panel.display != state.screens || waiting.is_some() != panel.display_until.is_some();
+    panel.display = state.screens;
+    panel.display_until = waiting;
+    match (waiting.is_some(), panel.display_keep.is_some()) {
+        (true, false) => open_keep(panel, window, cx),
+        (false, true) => close_keep(panel, window, cx),
+        _ => {}
+    }
+    if changed {
+        cx.notify();
+    }
+}
+
+/// Ask the tray for one change to a screen. `said` is what to tell the user when it is made and
+/// can be undone, which is a change that doesn't wait to be kept.
+fn change(
+    panel: &Panel,
+    id: &str,
+    mut what: Value,
+    said: Option<String>,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) {
+    what["id"] = json!(id);
+    panel.call("display.set", what, window, cx, move |panel, result, window, cx| match result {
+        Ok(_) => {
+            refresh(panel, window, cx);
+            if let Some(said) = said {
+                let undo = |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| {
+                    panel.command("display.undo", json!({}), window, cx)
+                };
+                panel.offer_undo(said, undo, window, cx);
+            }
+        }
+        Err(e) => window.push_notification(refusal("Screen not changed", &error_text(&e)), cx),
+    });
+}
+
+/// Show the Keep dialog, and redraw it each second so its count follows the clock.
+fn open_keep(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    let answered = Rc::new(Cell::new(false));
+    panel.display_keep = Some(answered.clone());
+    let view = cx.entity().downgrade();
+    window.open_dialog(cx, move |dialog, _, cx| keep_dialog(dialog, &view, &answered, cx));
+    cx.spawn_in(window, async move |this, cx| {
+        loop {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let open = this.update_in(cx, |panel, window, _| {
+                window.refresh();
+                panel.display_keep.is_some()
+            });
+            if !open.unwrap_or(false) {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
+/// The change is no longer waiting. If nobody answered, the tray put the screens back.
+fn close_keep(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    let Some(answered) = panel.display_keep.take() else { return };
+    if !answered.replace(true) {
+        window.close_dialog(cx);
+        window.push_notification(Notification::new().message("Put the previous display settings back"), cx);
+    }
+}
+
+/// Keep or undo the change, once. `close` is false when the dialog is already closing.
+fn answer(
+    view: &WeakEntity<Panel>,
+    answered: &Rc<Cell<bool>>,
+    keep: bool,
+    close: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    if answered.replace(true) {
+        return;
+    }
+    let _ = view.update(cx, |panel, cx| {
+        panel.display_keep = None;
+        panel.display_until = None;
+        panel.command(if keep { "display.keep" } else { "display.revert" }, json!({}), window, cx);
+    });
+    if close {
+        window.close_dialog(cx);
+    }
+}
+
+fn keep_dialog(dialog: Dialog, view: &WeakEntity<Panel>, answered: &Rc<Cell<bool>>, cx: &mut App) -> Dialog {
+    let p = palette(cx);
+    let left = view
+        .upgrade()
+        .and_then(|panel| panel.read(cx).display_until)
+        .map_or(0, |until| seconds_left(until.saturating_duration_since(Instant::now())));
+    let (undo_view, undo_answered) = (view.clone(), answered.clone());
+    let undo = ui::secondary("display-undo", "Undo changes", cx)
+        .on_click(move |_, window, cx| answer(&undo_view, &undo_answered, false, true, window, cx));
+    let (keep_view, keep_answered) = (view.clone(), answered.clone());
+    let keep = ui::primary("display-keep", "Keep changes")
+        .on_click(move |_, window, cx| answer(&keep_view, &keep_answered, true, true, window, cx));
+    // Esc, like Undo changes, puts the screens back: it is the safe answer.
+    let (esc_view, esc_answered) = (view.clone(), answered.clone());
+    dialog
+        .w(px(420.))
+        .title("Keep these display settings?")
+        .overlay_closable(false)
+        .child(
+            text_style(div(), tokens::BODY)
+                .text_color(p.text_secondary)
+                .child(format!("Seam puts the previous settings back in {left} s")),
+        )
+        .footer(DialogFooter::new().child(undo).child(keep))
+        .on_close(move |_, window, cx| answer(&esc_view, &esc_answered, false, false, window, cx))
 }
 
 /// The screen the page shows: the one picked, else the main one, else the first.
@@ -69,30 +191,172 @@ fn value(text: impl Into<SharedString>, p: crate::theme::Palette) -> Div {
     text_style(div(), tokens::BODY).text_color(p.text_secondary).child(text.into())
 }
 
-fn display_rows(screen: &ScreenView, p: crate::theme::Palette) -> Vec<Row> {
-    let resolution = screen.mode.map_or(NONE.to_string(), |m| size(m.width, m.height));
+/// A Select of `options`, which sends `send(key)` to the tray as one change to the screen.
+#[allow(clippy::too_many_arguments)]
+fn pick_row(
+    id: &'static str,
+    label: &'static str,
+    options: Vec<Choice>,
+    selected: &str,
+    (screen, view): (&ScreenView, &Entity<Panel>),
+    send: impl Fn(&str) -> Option<Value> + 'static,
+    cx: &App,
+) -> AnyElement {
+    let (view, screen) = (view.clone(), screen.id.clone());
+    ui::select(id, label, options, selected, 200., cx, move |key, window, cx| {
+        let Some(what) = send(key) else { return };
+        let id = screen.clone();
+        view.update(cx, |panel, cx| change(panel, &id, what, None, window, cx));
+    })
+}
+
+fn display_rows(
+    screen: &ScreenView,
+    only: bool,
+    view: &Entity<Panel>,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> Vec<Row> {
+    let p = palette(cx);
+    let id = screen.id.clone();
+    let on = {
+        let (view, id) = (view.clone(), id.clone());
+        let toggle = move |on: bool, window: &mut Window, cx: &mut App| {
+            if !only {
+                view.update(cx, |panel, cx| change(panel, &id, json!({ "active": on }), None, window, cx));
+            }
+        };
+        let switch = ui::switch("screen-active", "Use this screen", screen.active, window, cx, toggle);
+        let about = if only {
+            Some("This is the only screen in use".into())
+        } else if screen.active {
+            None
+        } else {
+            Some("Turn it on to change its settings".into())
+        };
+        let use_row = row("Use this screen", about, switch, p);
+        match only {
+            true => ui::dimmed(use_row, "screen-active-only", Some("This is the only screen in use")),
+            false => use_row,
+        }
+    };
+    let Some(mode) = screen.mode.filter(|_| screen.active) else { return vec![on] };
     let recommended = screen.recommended.map(|(w, h)| format!("Recommended is {}", size(w, h)).into());
-    let rate = screen.mode.map_or(NONE.to_string(), |m| format!("{} Hz", m.hz));
-    let turned = if screen.active { orientation(screen.rotation) } else { NONE };
-    let scale = screen.scale.as_ref().map_or(NONE.to_string(), |s| format!("{}%", s.current));
-    let scale_about = screen.scale.as_ref().map(|s| format!("Recommended is {}%", s.recommended).into());
+    let tag = |(w, h): (u32, u32)| match screen.recommended == Some((w, h)) {
+        true => format!("{} (recommended)", size(w, h)),
+        false => size(w, h),
+    };
+    let sizes: Vec<Choice> = screen
+        .resolutions
+        .iter()
+        .map(|r| Choice::new(format!("{}x{}", r.width, r.height), tag((r.width, r.height))))
+        .collect();
+    let resolution = pick_row(
+        "screen-resolution",
+        "Resolution",
+        sizes,
+        &format!("{}x{}", mode.width, mode.height),
+        (screen, view),
+        move |key| {
+            let (width, height) = key.split_once('x')?;
+            Some(
+                json!({ "mode": { "width": width.parse::<u32>().ok()?, "height": height.parse::<u32>().ok()?, "hz": mode.hz } }),
+            )
+        },
+        cx,
+    );
+    let rates: Vec<Choice> = screen
+        .resolutions
+        .iter()
+        .find(|r| (r.width, r.height) == (mode.width, mode.height))
+        .map(|r| r.rates.iter().map(|hz| Choice::new(hz.to_string(), format!("{hz} Hz"))).collect())
+        .unwrap_or_default();
+    let rate = pick_row(
+        "screen-rate",
+        "Refresh rate",
+        rates,
+        &mode.hz.to_string(),
+        (screen, view),
+        move |key| {
+            let hz = key.parse::<u32>().ok()?;
+            Some(json!({ "mode": { "width": mode.width, "height": mode.height, "hz": hz } }))
+        },
+        cx,
+    );
+    let turns: Vec<Choice> = [0, 90, 180, 270].map(|d| Choice::new(d.to_string(), orientation(d))).into();
+    let turned = pick_row(
+        "screen-orientation",
+        "Orientation",
+        turns,
+        &screen.rotation.to_string(),
+        (screen, view),
+        |key| Some(json!({ "rotation": key.parse::<u32>().ok()? })),
+        cx,
+    );
+    let (scale, scale_about) = match &screen.scale {
+        Some(s) => {
+            let steps: Vec<Choice> = s
+                .offered
+                .iter()
+                .map(|pct| match *pct == s.recommended {
+                    true => Choice::new(pct.to_string(), format!("{pct}% (recommended)")),
+                    false => Choice::new(pct.to_string(), format!("{pct}%")),
+                })
+                .collect();
+            let (view, id) = (view.clone(), id.clone());
+            let scale =
+                ui::select("screen-scale", "Scale", steps, &s.current.to_string(), 200., cx, move |key, window, cx| {
+                    let Some(pct) = key.parse::<u32>().ok() else { return };
+                    let id = id.clone();
+                    view.update(cx, |panel, cx| {
+                        change(panel, &id, json!({ "scale": pct }), Some(format!("Set scale to {pct}%")), window, cx)
+                    });
+                });
+            (scale, Some(format!("Recommended is {}%", s.recommended).into()))
+        }
+        None => (value(NONE, p).into_any_element(), None),
+    };
+    let main = if screen.primary {
+        value("This is your main screen", p).into_any_element()
+    } else {
+        let (view, id, number) = (view.clone(), id.clone(), screen.number);
+        ui::secondary("screen-make-main", "Make this my main screen", cx)
+            .on_click(move |_, window, cx| {
+                let id = id.clone();
+                view.update(cx, |panel, cx| {
+                    let said = Some(format!("Made screen {number} your main screen"));
+                    change(panel, &id, json!({ "primary": true }), said, window, cx)
+                });
+            })
+            .into_any_element()
+    };
     vec![
-        row("Resolution", recommended, value(resolution, p), p),
-        row("Refresh rate", None, value(rate, p), p),
-        row("Orientation", None, value(turned, p), p),
-        row("Scale", scale_about, value(scale, p), p),
-        row("Use this screen", None, value(if screen.active { "On" } else { "Off" }, p), p),
+        row("Resolution", recommended, resolution, p),
+        row("Refresh rate", None, rate, p),
+        row("Orientation", None, turned, p),
+        row("Scale", scale_about, scale, p),
+        on,
+        row("Main screen", None, main, p),
     ]
 }
 
-fn color_rows(screen: &ScreenView, p: crate::theme::Palette) -> Vec<Row> {
-    let hdr = match screen.hdr {
-        Some(true) => "On",
-        Some(false) => "Off",
-        None if screen.active => "Not supported",
-        None => NONE,
+fn color_rows(screen: &ScreenView, view: &Entity<Panel>, window: &mut Window, cx: &mut Context<Panel>) -> Vec<Row> {
+    let p = palette(cx);
+    let control = match screen.hdr {
+        Some(now) => {
+            let (view, id) = (view.clone(), screen.id.clone());
+            let toggle = move |on: bool, window: &mut Window, cx: &mut App| {
+                let id = id.clone();
+                view.update(cx, |panel, cx| {
+                    let said = format!("Turned {} HDR", if on { "on" } else { "off" });
+                    change(panel, &id, json!({ "hdr": on }), Some(said), window, cx)
+                });
+            };
+            ui::switch("screen-hdr", "HDR", now, window, cx, toggle).into_any_element()
+        }
+        None => value("Not supported", p).into_any_element(),
     };
-    vec![row("HDR", None, value(hdr, p), p)]
+    vec![row("HDR", None, control, p)]
 }
 
 pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -> impl IntoElement + use<> {
@@ -114,22 +378,26 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     };
     let labels: Vec<SharedString> = panel.display.iter().map(|s| chip(s).into()).collect();
     let view = cx.entity();
+    let pick = view.clone();
     let chips = ui::choice("screens-pick", "Screen", labels, None, at, window, cx, move |i, _, cx| {
-        view.update(cx, |panel, cx| {
+        pick.update(cx, |panel, cx| {
             panel.display_screen = panel.display.get(i).map(|s| s.id.clone());
             cx.notify();
         })
     });
-    let screen = &panel.display[at];
+    let only = panel.display.iter().filter(|s| s.active).count() <= 1;
+    let screen = panel.display[at].clone();
     let column = |title: &'static str, rows: Vec<Row>| {
         div().flex().flex_col().flex_1().min_w_0().child(section(title, card(rows, p), p))
     };
+    // A screen that's off has only the switch to turn it on.
+    let color = screen.active.then(|| column("Color", color_rows(&screen, &view, window, cx)));
     body.child(div().flex().child(chips)).child(
         div()
             .flex()
             .items_start()
             .gap(px(ui::SECTION_GAP))
-            .child(column("Display", display_rows(screen, p)))
-            .child(column("Color", color_rows(screen, p))),
+            .child(column("Display", display_rows(&screen, only && screen.active, &view, window, cx)))
+            .children(color),
     )
 }

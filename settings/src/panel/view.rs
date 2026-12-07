@@ -80,7 +80,7 @@ impl Panel {
             self.ease_on = seam::ease::is_on();
         }
         if page == Page::Screens {
-            pages::screens::refresh(self, cx);
+            pages::screens::refresh(self, window, cx);
         }
         let _ = std::fs::write(last_page_file(), page.title());
         self.ask_status(cx);

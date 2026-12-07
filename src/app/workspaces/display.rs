@@ -8,12 +8,12 @@
 //! (`displays`). Color profile, brightness and monitor controls follow on a thread of their own,
 //! through their workers, for 20 s at most. The windows are placed once both are done and the
 //! display refresh after the writes has run, so zones land on the new layout. A switch from the
-//! Seam window is answered then, and only then can it show the Keep dialog, so its 15 s start
-//! again from there.
+//! Seam window is answered then, and only then can it show the Keep dialog, so when a change waits
+//! the levels get 3 s and the dialog most of its 15 s.
 
 use super::*;
 use seam::display::color::ColorList;
-use seam::display::{BrightnessState, Change, REVERT_AFTER, Saved, ScreenView, Snapshot, ValuesView};
+use seam::display::{BrightnessState, Change, Saved, ScreenView, Snapshot, ValuesView};
 use seam::workspace::display::{
     self as wd, DisplaySettings, Item, Keep, Report, SavedScreen, Step as WriteStep, WorkerRead, Write,
 };
@@ -73,7 +73,16 @@ const STILL_SETTING: &str = "The screens are still being set for the last switch
 /// How long the color profile, brightness and monitor controls of a switch take at most. Past it
 /// Seam stops asking the screens and the switch goes on with what was done.
 const LEVELS_WITHIN: Duration = Duration::from_secs(20);
+/// The same when the Seam window waits for the switch's answer to show the Keep dialog, so the
+/// dialog has most of the 15 s, which count from the change.
+const LEVELS_BEFORE_KEEP: Duration = Duration::from_secs(3);
 const LATE: &str = "Seam stopped waiting for the screens";
+
+/// How long a switch's levels get: short when a change waits to be kept and the Seam window can't
+/// show it until the switch is answered.
+fn levels_within(keep_waits_for_answer: bool) -> Duration {
+    if keep_waits_for_answer { LEVELS_BEFORE_KEEP } else { LEVELS_WITHIN }
+}
 
 /// The display settings a switch to `ws` puts back: on, with something saved. The last session
 /// has none.
@@ -169,12 +178,10 @@ pub(in crate::app) fn display_settled(app: &mut App, refreshed: bool) {
         job.outcome = displays::take_set();
         if let Some(outcome) = &job.outcome {
             ask_keep = (!outcome.report.pending.is_empty()).then_some(job.from_panel);
-            job.levels = start_levels(&job.settings, &job.asker);
             // The Seam window waits for the switch's answer before it can show the Keep dialog,
-            // and the answer waits for the levels: the clock mustn't run out before.
-            if ask_keep.is_some() && answers_panel(job) {
-                displays::restart_clock(app.hwnd, LEVELS_WITHIN + REVERT_AFTER);
-            }
+            // and the answer waits for the levels.
+            let within = levels_within(ask_keep.is_some() && answers_panel(job));
+            job.levels = start_levels(&job.settings, &job.asker, within);
         }
     }
     if job.outcome.is_some() && refreshed {
@@ -209,13 +216,13 @@ fn answers_panel(job: &DisplayJob) -> bool {
 }
 
 /// Color profile, brightness and monitor controls go on their workers, from a thread of its own.
-fn start_levels(settings: &DisplaySettings, asker: &ddc::Asker) -> Levels {
+fn start_levels(settings: &DisplaySettings, asker: &ddc::Asker, within: Duration) -> Levels {
     if !wd::needs_workers(settings) {
         return Levels::Done(Report::default());
     }
     let (settings, asker, owner) = (settings.clone(), asker.clone(), asker.owner());
     let spawned = std::thread::Builder::new().name("seam-display-levels".into()).spawn(move || {
-        let report = run_levels(&settings, &asker, Instant::now() + LEVELS_WITHIN);
+        let report = run_levels(&settings, &asker, within);
         *LEVELS.lock().unwrap_or_else(|e| e.into_inner()) = Some(report);
         unsafe {
             let _ = PostMessageW(Some(HWND(owner as *mut _)), WM_APP_DISPLAY_SET, WPARAM(0), LPARAM(0));
@@ -232,7 +239,6 @@ fn start_levels(settings: &DisplaySettings, asker: &ddc::Asker) -> Levels {
 
 /// Everything is on the screens: let the windows go, and say what was done.
 fn finish(app: &mut App, job: DisplayJob) {
-    let to_panel = answers_panel(&job);
     let mut report = job.outcome.map(|o| o.report).unwrap_or_default();
     if let Levels::Done(levels) = job.levels {
         report.add(levels);
@@ -247,10 +253,6 @@ fn finish(app: &mut App, job: DisplayJob) {
     let mut answer = switch_windows(app, workspace, arrange_for, alongside, via);
     if let Ok(value) = answer.as_mut() {
         value["display"] = json!(report);
-    }
-    // The Seam window can ask what waits once it has its answer: the Keep dialog's 15 s start now.
-    if to_panel && !report.pending.is_empty() {
-        displays::restart_clock(app.hwnd, REVERT_AFTER);
     }
     if let Some(reply) = reply {
         let _ = reply.send(answer);
@@ -399,10 +401,10 @@ impl Asks<'_> {
     }
 }
 
-/// Color profile, brightness and monitor controls, on their workers, for the screens in use. Past
-/// `until`, what is left is skipped.
-fn run_levels(settings: &DisplaySettings, asker: &ddc::Asker, until: Instant) -> Report {
-    let asks = Asks { asker, until: Some(until) };
+/// Color profile, brightness and monitor controls, on their workers, for the screens in use. After
+/// `within`, what is left is skipped.
+fn run_levels(settings: &DisplaySettings, asker: &ddc::Asker, within: Duration) -> Report {
+    let asks = Asks { asker, until: Some(Instant::now() + within) };
     let now = screens_now();
     let saved = |s: &ScreenView| s.active && settings.screens.contains_key(&s.key);
     let (read, _) = read_workers(&settings.keeps, &now, &saved, asks);
@@ -421,7 +423,7 @@ fn run_levels(settings: &DisplaySettings, asker: &ddc::Asker, until: Instant) ->
         }
     }
     if asks.late() {
-        log::info!("display settings: stopped waiting for the screens after {LEVELS_WITHIN:?}, {left} writes left");
+        log::info!("display settings: stopped waiting for the screens after {within:?}, {left} writes left");
     }
     report
 }
@@ -601,6 +603,14 @@ mod tests {
         let mut saved: Writes<u8> = Writes::default();
         saved.record(&step(Write::Display(Change::Primary)), Change::Primary, true, Ok((1, true)), &mut report);
         assert!(!saved.unsaved);
+    }
+
+    #[test]
+    fn the_levels_are_short_only_when_the_seam_window_waits_to_show_the_keep_dialog() {
+        assert_eq!(levels_within(true), Duration::from_secs(3));
+        assert_eq!(levels_within(false), Duration::from_secs(20));
+        // The dialog still has most of the 15 s.
+        assert!(seam::display::REVERT_AFTER.saturating_sub(levels_within(true)) >= Duration::from_secs(10));
     }
 
     #[test]

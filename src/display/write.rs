@@ -528,9 +528,20 @@ pub fn persist(id: &str, how: Saved) -> Result<(), String> {
     }
 }
 
+/// The configuration with only the paths to screens still connected, its modes renumbered and one
+/// screen at 0,0.
+fn still_connected(cfg: &Config, now: &[Target]) -> Config {
+    let mut cfg = cfg.clone();
+    cfg.paths.retain(|p| now.contains(&(luid_key(p.targetInfo.adapterId), p.targetInfo.id)));
+    compact_modes(&mut cfg);
+    ensure_main(&mut cfg);
+    cfg
+}
+
 /// Put the screens back as a snapshot has them, saved or not. If a screen was plugged in or taken
 /// out since it was taken, they go back as Windows has them saved instead: the change that waits
-/// wasn't saved, and the snapshot would turn the new screen off.
+/// wasn't saved, and the snapshot would turn the new screen off. If Windows won't, the snapshot
+/// goes back for the screens still connected: a new screen left off beats one left black.
 pub fn restore(s: &Snapshot, save: bool) -> Result<(), String> {
     let _w = lock(&WRITE);
     forget_modes();
@@ -542,7 +553,17 @@ pub fn restore(s: &Snapshot, save: bool) -> Result<(), String> {
         }
         Back::Saved => {
             crate::log::info!("display: a screen came or went since the change, putting back what Windows saved");
-            apply_saved()?;
+            if let Err(why) = apply_saved() {
+                crate::log::info!("display: couldn't put back what Windows saved: {why}");
+                crate::log::info!("display: putting the screens still connected back as they were");
+                let cfg = still_connected(&s.cfg, now.as_deref().unwrap_or_default());
+                if cfg.paths.is_empty() {
+                    return Err(why);
+                }
+                put_config(&cfg, save).inspect_err(|why| {
+                    crate::log::info!("display: couldn't put them back as they were either: {why}");
+                })?;
+            }
         }
     }
     forget_modes();
@@ -552,14 +573,14 @@ pub fn restore(s: &Snapshot, save: bool) -> Result<(), String> {
 
 /// Put the screens back as Windows has them saved, and HDR, which Windows saves as soon as it is
 /// set, as `hdr` has it: what a Seam that stopped under a change that waited leaves to its next
-/// start.
+/// start. HDR goes back even when the rest can't, and the error is the rest's.
 pub fn restore_saved(hdr: &[(String, bool)]) -> Result<(), String> {
     let _w = lock(&WRITE);
     forget_modes();
-    apply_saved()?;
+    let done = apply_saved();
     forget_modes();
     put_beside(&[], hdr);
-    Ok(())
+    done
 }
 
 /// Each screen's scale and HDR as they were. They sit beside the configuration, so a failure here
@@ -643,6 +664,21 @@ mod tests {
         // A risky change isn't taken in: it goes back.
         snap.keep("a", Change::Hdr(true));
         assert!(snap.hdr.is_empty());
+    }
+
+    #[test]
+    fn a_revert_falls_back_to_the_screens_still_connected() {
+        let mut gone = path(0, INVALID);
+        gone.targetInfo.id = 1;
+        let mut here = path(1, INVALID);
+        here.targetInfo.id = 2;
+        let cfg = Config { paths: vec![gone, here], modes: vec![source(0, 0), source(1920, 0)] };
+        let left = still_connected(&cfg, &[((0, 0), 2), ((0, 0), 3)]);
+        assert_eq!(left.paths.len(), 1);
+        assert_eq!(left.paths[0].targetInfo.id, 2);
+        // Its mode is renumbered, and with the main screen gone it becomes main.
+        assert_eq!(left.modes.iter().map(at).collect::<Vec<_>>(), vec![(0, 0)]);
+        assert!(still_connected(&cfg, &[]).paths.is_empty());
     }
 
     #[test]

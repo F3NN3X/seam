@@ -13,7 +13,7 @@
 //! the screens back instead.
 
 use super::*;
-use seam::display::marker::{self, Marker};
+use seam::display::marker::{self, AtStart, Marker};
 use seam::display::{self, Applied, Change, DisplayState, PendingView, REVERT_AFTER, Saved, Snapshot};
 use seam::workspace::display::{Item, Report};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -86,9 +86,13 @@ struct Shared {
     /// A worker is writing.
     busy: bool,
     writing: Option<Writing>,
+    /// The screens were left changed: a revert failed for the last time, or the start couldn't put
+    /// them back. The marker stays until a change is kept, which saves the screens as they are.
+    stranded: bool,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { pending: None, undo: None, busy: false, writing: None });
+static SHARED: Mutex<Shared> =
+    Mutex::new(Shared { pending: None, undo: None, busy: false, writing: None, stranded: false });
 
 /// The last set's outcome, until the tray thread takes it.
 static SET_DONE: Mutex<Option<SetOutcome>> = Mutex::new(None);
@@ -212,15 +216,24 @@ fn start(
 
 const BUSY: &str = "Another change to the screens is still being made";
 
-fn marker_path() -> std::path::PathBuf {
-    marker::beside(&Config::path())
-}
-
 /// A change that can blank a screen is about to be made: note it on disk, with the HDR of each
 /// screen it sets HDR on, as it is now, so a Seam that stops under it puts them back when it next
 /// starts. On a worker, before the first risky write.
 pub(super) fn mark(hdr: Vec<(String, bool)>) {
-    if let Err(why) = marker::write(&marker_path(), &Marker { hdr }) {
+    let path = marker::path();
+    let mut marker = Marker::new(hdr);
+    // The screens were left changed before: the HDR noted then is from before that, so it stays.
+    if shared().stranded
+        && let Some(kept) = marker::read(&path)
+    {
+        let new: Vec<_> = marker
+            .hdr
+            .into_iter()
+            .filter(|(id, _)| !kept.hdr.iter().any(|(k, _)| k.eq_ignore_ascii_case(id)))
+            .collect();
+        marker.hdr = kept.hdr.into_iter().chain(new).collect();
+    }
+    if let Err(why) = marker::write(&path, &marker) {
         log::info!("display: couldn't note the change that waits: {why}");
     }
 }
@@ -229,23 +242,47 @@ pub(super) fn mark(hdr: Vec<(String, bool)>) {
 pub(super) const PUT_BACK_AT_START: &str = "Display settings put back after Seam stopped";
 
 /// At start, before the tray's window exists: Seam stopped while a change waited to be kept, so
-/// the screens go back to what Windows has saved, and HDR to what it was. Whether they did.
+/// the screens go back to what Windows has saved, and HDR to what it was. Whether they did. One
+/// that fails leaves the marker for the next start, `marker::TRIES` starts in all.
 pub(super) fn recover_at_start() -> bool {
-    let path = marker_path();
-    let Some(found) = marker::read(&path) else { return false };
-    // Cleared first: a start that stopped here too mustn't try again and again.
-    marker::clear(&path);
-    log::info!("display: Seam stopped while a change waited to be kept, putting the screens back");
+    let path = marker::path();
+    let (mut found, old) = match marker::at_start(marker::read(&path), &marker::computer(), marker::now()) {
+        AtStart::Nothing => return false,
+        AtStart::Drop(why) => {
+            log::info!("display: a note of a change that waited is dropped: {why}");
+            marker::clear(&path);
+            return false;
+        }
+        AtStart::PutBack { marker, old } => (marker, old),
+    };
+    if old {
+        let hours = marker::now().saturating_sub(found.at) / 3600;
+        log::info!("display: the change that waited was noted {hours} hours ago");
+    }
+    // Counted before trying: a start that stops here too doesn't try for ever.
+    found.tries += 1;
+    if let Err(why) = marker::write(&path, &found) {
+        log::info!("display: couldn't note the try: {why}");
+    }
+    let (tries, of) = (found.tries, marker::TRIES);
+    log::info!("display: Seam stopped while a change waited to be kept, putting the screens back ({tries} of {of})");
     own().started();
     let done = display::restore_saved(&found.hdr);
     own().ended(true, Instant::now());
     match done {
         Ok(()) => {
+            marker::clear(&path);
             log::info!("display: the screens are back as Windows saved them");
             true
         }
         Err(why) => {
-            log::info!("display: the screens were not put back at start: {why}");
+            log::info!("display: the screens were not put back at start, HDR was: {why}");
+            if tries >= of {
+                log::info!("display: giving up putting the screens back");
+                marker::clear(&path);
+            } else {
+                shared().stranded = true;
+            }
             false
         }
     }
@@ -352,9 +389,6 @@ pub(super) fn written(hwnd: HWND) {
     let mut event = None;
     // Unless the worker changed nothing, a display refresh follows, which ends Seam's own change.
     let mut changed = true;
-    // A revert that failed for the last time leaves the screens changed: the marker stays, so the
-    // next start puts them back.
-    let mut keep_mark = false;
     let reply = match (job.what, job.result) {
         (What::Apply { id, change }, Some(Ok(Wrote::One(done)))) => {
             changed = done.changed;
@@ -398,6 +432,8 @@ pub(super) fn written(hwnd: HWND) {
         }
         (What::Keep, Some(Ok(_))) => {
             sh.pending = None;
+            // Keeping saves the screens as they are, whatever was left changed before.
+            sh.stranded = false;
             disarm(hwnd);
             log::info!("display: kept");
             event = Some(json!({ "outcome": "kept" }));
@@ -431,7 +467,8 @@ pub(super) fn written(hwnd: HWND) {
             if last {
                 sh.pending = None;
                 disarm(hwnd);
-                keep_mark = true;
+                // The screens stay changed: the marker stays, so the next start puts them back.
+                sh.stranded = true;
             }
             let by = if matches!(what, What::TimedOut) { "timeout" } else { "request" };
             event = Some(json!({ "outcome": "revert_failed", "by": by, "reason": why, "last": last }));
@@ -452,11 +489,11 @@ pub(super) fn written(hwnd: HWND) {
         }
         (_, _) => refused("The change to the screens stopped"),
     };
-    let settled = sh.pending.is_none() && !keep_mark;
+    let settled = sh.pending.is_none() && !sh.stranded;
     drop(sh);
     // Nothing waits to be kept: kept, put back, or never made.
     if settled {
-        marker::clear(&marker_path());
+        marker::clear(&marker::path());
     }
     own().ended(changed, Instant::now());
     if changed {
@@ -534,15 +571,6 @@ pub(super) fn timed_out(hwnd: HWND) -> bool {
     true
 }
 
-/// The Keep dialog can show from now on: what waits gets `after` from here. A switch from the Seam
-/// window is answered once its windows have moved, and the window can't ask what waits before.
-pub(super) fn restart_clock(hwnd: HWND, after: Duration) {
-    if let Some(pending) = shared().pending.as_mut() {
-        pending.until = Instant::now() + after;
-        arm(hwnd, after);
-    }
-}
-
 /// A change is waiting to be kept, so Seam shouldn't be updated or closed under it.
 pub(super) fn waiting() -> bool {
     shared().pending.is_some()
@@ -602,7 +630,8 @@ pub(super) fn settle_before_exit(waits: Duration) {
         result.is_some()
     });
     match result {
-        Some(Ok(())) => marker::clear(&marker_path()),
+        Some(Ok(())) if !shared().stranded => marker::clear(&marker::path()),
+        Some(Ok(())) => {}
         other => log::info!("display: the screens were not put back before quitting: {other:?}"),
     }
 }

@@ -1,11 +1,14 @@
 //! What the quick panel shows, worked out from what the tray said: no windows, so it can be tested.
 
+use gpui_kit::ScrollDelta;
 use seam::config::Config;
 use seam::display::{BrightnessView, How, ScreenView};
 use serde_json::Value;
 
 /// How far one notch of the mouse wheel moves a slider.
 const WHEEL_STEP: f32 = 2.;
+/// How many pixels of a smooth scroll (a touchpad) make one notch.
+const PIXELS_PER_NOTCH: f32 = 40.;
 
 /// A screen with something to show: its brightness, the controls chosen for it, or an input pair.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +62,29 @@ pub fn all_screens_level(rows: &[ScreenRow]) -> Option<u32> {
     let levels: Vec<u32> = rows.iter().filter_map(|r| r.brightness).collect();
     let count = u32::try_from(levels.len()).ok().filter(|n| *n >= 2)?;
     Some((levels.iter().sum::<u32>() + count / 2) / count)
+}
+
+/// How many notches a scroll event is, up being positive. On Windows a notch of a mouse wheel arrives as
+/// "lines", as many as the user's setting says (3 by default, or a whole page), so the count of lines
+/// is no measure of it: each event is one notch, in its direction. Smooth scrolling is by pixels.
+pub fn notches(delta: ScrollDelta) -> f32 {
+    match delta {
+        ScrollDelta::Lines(by) if by.y != 0. => by.y.signum(),
+        ScrollDelta::Lines(_) => 0.,
+        ScrollDelta::Pixels(by) => f32::from(by.y) / PIXELS_PER_NOTCH,
+    }
+}
+
+/// How tall a menu of `entries` is: it scrolls past 16, at a set height.
+fn menu_room(entries: usize) -> f32 {
+    if entries > 16 { 320. } else { entries as f32 * 32. + 8. }
+}
+
+/// The least height of the card, in logical pixels, so a Select's menu fits in the window: the window
+/// is as big as the card and a menu can't leave it. A list control has about a dozen entries.
+pub fn min_card_height(workspaces: usize, lists: bool) -> f32 {
+    let entries = workspaces.max(if lists { 12 } else { 0 });
+    if entries == 0 { 0. } else { menu_room(entries) + 48. }
 }
 
 /// Where a slider at `current` goes when the wheel turns `lines` notches, up being positive.
@@ -133,8 +159,10 @@ pub fn active_workspace(list: &[Workspace]) -> Option<&str> {
 mod tests {
     // Not `super::*`: it would bring in gpui's own `test` attribute.
     use super::{
-        ScreenRow, active_workspace, all_screens_level, estimate_height, screen_rows, wheel_level, workspaces,
+        ScreenRow, active_workspace, all_screens_level, estimate_height, min_card_height, notches, screen_rows,
+        wheel_level, workspaces,
     };
+    use gpui_kit::{ScrollDelta, point, px};
     use seam::config::Config;
     use seam::display::{BrightnessView, How, ScreenPrefs, ScreenView};
     use serde_json::json;
@@ -245,5 +273,30 @@ mod tests {
         assert!(estimate_height(&one, false, true) > base);
         // With nothing to show but the footer it is still a card.
         assert!(estimate_height(&[], false, false) > 0.);
+    }
+
+    #[test]
+    fn a_notch_is_one_whatever_lines_windows_makes_of_it() {
+        // One notch is 3 lines at the default setting, 1 at the smallest, and a page at the largest.
+        for lines in [1., 3., 100.] {
+            assert_eq!(notches(ScrollDelta::Lines(point(0., lines))), 1.);
+            assert_eq!(notches(ScrollDelta::Lines(point(0., -lines))), -1.);
+        }
+        assert_eq!(notches(ScrollDelta::Lines(point(3., 0.))), 0.);
+        assert_eq!(notches(ScrollDelta::Pixels(point(px(0.), px(40.)))), 1.);
+        assert_eq!(notches(ScrollDelta::Pixels(point(px(0.), px(-20.)))), -0.5);
+        // So one notch at the default setting moves a slider by 2, as it should.
+        assert_eq!(wheel_level(50, notches(ScrollDelta::Lines(point(0., 3.)))), 52);
+        assert_eq!(wheel_level(50, notches(ScrollDelta::Lines(point(0., -3.)))), 48);
+    }
+
+    #[test]
+    fn the_card_is_tall_enough_for_the_menus_it_can_open() {
+        assert_eq!(min_card_height(0, false), 0.);
+        // Three workspaces: a menu of 104 and room round it.
+        assert_eq!(min_card_height(3, false), 3. * 32. + 8. + 48.);
+        // A control with a list is taken as a dozen entries, a long list scrolls at a set height.
+        assert_eq!(min_card_height(0, true), 12. * 32. + 8. + 48.);
+        assert_eq!(min_card_height(40, false), 320. + 48.);
     }
 }

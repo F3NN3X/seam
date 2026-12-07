@@ -37,6 +37,13 @@ enum Slot {
     Input(String),
     Night,
     Workspace,
+    /// The All screens slider.
+    All,
+}
+
+/// Where a refused write of the slider `key` says why: the All screens slider has no screen of its own.
+fn slot_for(key: &Key) -> Slot {
+    if *key == all_key() { Slot::All } else { Slot::Screen(key.0.clone()) }
 }
 
 /// The All screens slider.
@@ -79,16 +86,26 @@ pub fn load(token: &str) -> Option<Loaded> {
 /// for its shadow, so the card sits that far in from the edges of the work area.
 pub fn open(loaded: Loaded, token: String, screen: Screen, look: WindowBackgroundAppearance, cx: &mut App) {
     let height = model::estimate_height(&loaded.rows, loaded.night.is_some(), !loaded.workspaces.is_empty());
-    let shown = (height + 2. * quickpanel::MARGIN).min(screen.work.h as f32 * 96. / screen.dpi as f32);
+    let min_card = model::min_card_height(loaded.workspaces.len(), loaded.rows.iter().any(|r| !r.codes.is_empty()));
+    let shown = (height.max(min_card) + 2. * quickpanel::MARGIN).min(screen.work.h as f32 * 96. / screen.dpi as f32);
     let width = quickpanel::CARD_WIDTH + 2. * quickpanel::MARGIN;
+    let rect = quickpanel::place(
+        screen.monitor,
+        screen.work,
+        (quickpanel::scaled(width, screen.dpi), quickpanel::scaled(shown, screen.dpi)),
+        screen.anchor,
+    );
+    let logical = |v: i32| px(v as f32 * 96. / screen.dpi as f32);
+    let at = point(logical(rect.x), logical(rect.y));
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
             title: Some(quickpanel::TITLE.into()),
             appears_transparent: true,
             ..Default::default()
         }),
-        // Only a starting point: Win32 puts it on the screen, in physical pixels, straight after.
-        window_bounds: Some(WindowBounds::Windowed(Bounds::new(point(px(0.), px(0.)), size(px(width), px(shown))))),
+        // Where it goes already, in logical pixels, so it doesn't show elsewhere first. Win32 then sets
+        // the exact physical rect straight after.
+        window_bounds: Some(WindowBounds::Windowed(Bounds::new(at, size(px(width), px(shown))))),
         display_id: Some(DisplayId::new(screen.handle)),
         kind: WindowKind::PopUp,
         window_background: look,
@@ -97,11 +114,6 @@ pub fn open(loaded: Loaded, token: String, screen: Screen, look: WindowBackgroun
         is_minimizable: false,
         ..Default::default()
     };
-    let rect = quickpanel::place(
-        screen.monitor,
-        screen.work,
-        (quickpanel::scaled(width, screen.dpi), quickpanel::scaled(shown, screen.dpi)),
-    );
     let opened =
         open_window(options, cx, move |window, cx| cx.new(|cx| Quick::new(loaded, token, screen, shown, window, cx)));
     if opened.is_err() {
@@ -131,6 +143,8 @@ pub struct Quick {
     natural: Rc<Cell<f32>>,
     /// How tall the window is, in logical pixels.
     shown: f32,
+    /// The least height of the card, so a menu fits.
+    min_card: f32,
     at: Screen,
     /// The window has had focus, so losing it now closes it.
     was_active: bool,
@@ -151,6 +165,7 @@ impl Quick {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         let Loaded { client, rows, night, workspaces } = loaded;
+        let min_card = model::min_card_height(workspaces.len(), rows.iter().any(|r| !r.codes.is_empty()));
         let mut levels = Levels::default();
         for row in &rows {
             if let Some(level) = row.brightness {
@@ -177,6 +192,7 @@ impl Quick {
             focus,
             natural: Rc::new(Cell::new(0.)),
             shown,
+            min_card,
             at,
             was_active: false,
             closing: false,
@@ -221,13 +237,14 @@ impl Quick {
         let dpi = self.at.dpi;
         let most = self.at.work.h as f32 * 96. / dpi as f32;
         // The card is what was drawn and its border.
-        let wanted = (natural + 2. + 2. * quickpanel::MARGIN).min(most);
+        let wanted = ((natural + 2.).max(self.min_card) + 2. * quickpanel::MARGIN).min(most);
         if (wanted - self.shown).abs() < 1. {
             return;
         }
         self.shown = wanted;
         let width = quickpanel::scaled(quickpanel::CARD_WIDTH + 2. * quickpanel::MARGIN, dpi);
-        let rect = quickpanel::place(self.at.monitor, self.at.work, (width, quickpanel::scaled(wanted, dpi)));
+        let rect =
+            quickpanel::place(self.at.monitor, self.at.work, (width, quickpanel::scaled(wanted, dpi)), self.at.anchor);
         cx.spawn(async move |_, _| {
             quickpanel::place_window(rect);
         })
@@ -288,6 +305,14 @@ impl Quick {
                     this.levels.read((view.id, BRIGHTNESS), level);
                 }
             }
+            // The All screens slider goes back to where the screens are.
+            let mut rows = this.rows.clone();
+            for row in rows.iter_mut().filter(|r| r.brightness.is_some()) {
+                row.brightness = this.levels.value(&(row.id.clone(), BRIGHTNESS));
+            }
+            if let Some(average) = model::all_screens_level(&rows) {
+                this.levels.read(all_key(), average);
+            }
             cx.notify();
         });
     }
@@ -319,7 +344,7 @@ impl Quick {
         self.call(method, params, window, cx, move |this, result, window, cx| {
             let next = this.levels.finish(&key, value);
             if let Err(e) = &result {
-                this.refuse(Slot::Screen(id.clone()), e, cx);
+                this.refuse(slot_for(&key), e, cx);
                 // The slider shows what it was moved to, which the screen didn't take: look again.
                 if code == BRIGHTNESS {
                     this.read_brightness(window, cx);
@@ -327,7 +352,7 @@ impl Quick {
                     this.read_controls(id, window, cx);
                 }
             } else {
-                this.refused.remove(&Slot::Screen(id));
+                this.refused.remove(&slot_for(&key));
             }
             if let Some(next) = next {
                 this.send_level(key, next, window, cx);
@@ -445,5 +470,21 @@ impl Quick {
             let _ = std::process::Command::new(exe).args(["--token", &self.token]).spawn();
         }
         self.close(window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: it would bring in gpui's own `test` attribute.
+    use super::{Slot, all_key, night_key, slot_for};
+
+    #[test]
+    fn a_refused_write_says_why_under_the_row_it_came_from() {
+        // The All screens slider has no screen: its reason shows under its own row.
+        assert!(slot_for(&all_key()) == Slot::All);
+        assert!(slot_for(&("screen-1".to_string(), 0x100)) == Slot::Screen("screen-1".into()));
+        assert!(slot_for(&("screen-1".to_string(), 0x12)) == Slot::Screen("screen-1".into()));
+        // The Night light slider is told apart by its caller, not by this.
+        assert!(slot_for(&night_key()) != Slot::All);
     }
 }

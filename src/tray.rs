@@ -1,9 +1,11 @@
 //! How the settings panel and the tray app find each other.
 
-use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+use crate::process;
+use std::path::PathBuf;
+use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM};
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use windows::core::{BOOL, PCWSTR, w};
 
 pub const CLASS: PCWSTR = w!("SeamTray");
 pub const WM_APP_LINEUP: u32 = WM_APP + 3;
@@ -29,11 +31,44 @@ pub fn raise_open_panel() -> bool {
     }
 }
 
-/// Whether the Seam window is on screen: not minimized or hidden.
-pub fn panel_visible() -> bool {
+/// What `panel_visible` is looking for.
+struct Looking {
+    /// `seam-settings.exe` from the folder this one runs from, lower case.
+    image: String,
+    found: bool,
+}
+
+unsafe extern "system" fn is_panel(window: HWND, data: LPARAM) -> BOOL {
     unsafe {
-        FindWindowW(None, w!("Seam")).is_ok_and(|panel| IsWindowVisible(panel).as_bool() && !IsIconic(panel).as_bool())
+        let looking = &mut *(data.0 as *mut Looking);
+        let mut title = [0u16; 8];
+        let len = GetWindowTextW(window, &mut title).max(0) as usize;
+        if String::from_utf16_lossy(&title[..len]) != PANEL_TITLE || !IsWindowVisible(window).as_bool() {
+            return BOOL(1);
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(window, Some(&mut pid));
+        // A folder called "seam" in Explorer has the same title, so the window's program has to be Seam's.
+        let ours = process::image_path(pid).is_some_and(|p| p.to_string_lossy().to_lowercase() == looking.image);
+        if ours && !IsIconic(window).as_bool() {
+            looking.found = true;
+            return BOOL(0);
+        }
+        BOOL(1)
     }
+}
+
+/// Whether the Seam window is on screen: not minimized or hidden, and one of Seam's own, not another
+/// program's window of the same title.
+pub fn panel_visible() -> bool {
+    let dir: Option<PathBuf> = std::env::current_exe().ok().and_then(|exe| exe.parent().map(|d| d.to_path_buf()));
+    let Some(dir) = dir else { return false };
+    let image = dir.join("seam-settings.exe").to_string_lossy().to_lowercase();
+    let mut looking = Looking { image, found: false };
+    unsafe {
+        let _ = EnumWindows(Some(is_panel), LPARAM(&mut looking as *mut Looking as isize));
+    }
+    looking.found
 }
 
 /// Whether the Seam window can be left to say it: it is connected, and someone can see it.

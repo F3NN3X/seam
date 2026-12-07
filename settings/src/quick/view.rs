@@ -16,8 +16,6 @@ use seam::quickpanel;
 
 /// The width of a Select in a row.
 const SELECT_WIDTH: f32 = 168.;
-/// One line of the mouse wheel, in pixels, for a pointer that scrolls by pixels.
-const WHEEL_LINE: f32 = 40.;
 
 /// A group of rows under a section label, split by hairlines.
 fn group(title: &'static str, rows: Vec<AnyElement>, p: Palette) -> AnyElement {
@@ -95,7 +93,7 @@ impl Quick {
         let wheel = {
             let key = key.clone();
             cx.listener(move |this, event: &ScrollEvent, window, cx| {
-                let lines = f32::from(event.delta.pixel_delta(px(WHEEL_LINE)).y) / WHEEL_LINE;
+                let lines = model::notches(event.delta);
                 let now = this.levels.value(&key).unwrap_or(0);
                 let next = model::wheel_level(now, lines);
                 if next != now {
@@ -198,6 +196,7 @@ impl Quick {
         let mut rows = Vec::new();
         if model::all_screens_level(&self.rows).is_some() {
             rows.push(self.level_row("All screens", all_key(), "Brightness of all screens", window, cx));
+            rows.extend(self.caption(Slot::All, p));
         }
         for row in self.rows.clone() {
             rows.extend(self.screen_rows(&row, window, cx));

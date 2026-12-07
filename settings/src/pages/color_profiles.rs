@@ -303,8 +303,9 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     }
     let Some(list) = panel.colors.lists.get(&screen.id).cloned() else { return body };
     let view = cx.entity();
-    let mut shown: Vec<&ProfileView> = list.profiles.iter().filter(|p| !p.hdr).collect();
-    shown.sort_by_key(|p| !p.default);
+    // In the tray's order, which doesn't follow the default: a row that moved on Make default would put
+    // the next row's Make default under the pointer.
+    let shown: Vec<&ProfileView> = list.profiles.iter().filter(|p| !p.hdr).collect();
     if shown.is_empty() {
         let add = ui::primary("color-add-empty", "Add profile").on_click({
             let id = screen.id.clone();

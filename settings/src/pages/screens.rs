@@ -1,6 +1,7 @@
 //! Screens: what Windows has set on each screen, and the controls to change it. A change that
 //! can leave a screen black waits to be kept, and the tray puts it back after 15 s.
 
+use super::color_profiles;
 use super::levels::{self, BRIGHTNESS};
 use super::monitor_controls;
 use super::screen_chips::{chips, chosen};
@@ -12,6 +13,7 @@ use gpui_kit::component::dialog::{Dialog, DialogFooter};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable, WindowExt};
 use gpui_kit::*;
+use seam::display::color::{ColorList, ProfileView};
 use seam::display::{BrightnessState, DisplayState, How, ScreenView, seconds_left};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -73,6 +75,9 @@ fn learn(panel: &mut Panel, state: DisplayState, window: &mut Window, cx: &mut C
     }
     if panel.page == Page::MonitorControls {
         monitor_controls::ensure(panel, window, cx);
+    }
+    if matches!(panel.page, Page::Screens | Page::ColorProfiles) {
+        color_profiles::ensure(panel, window, cx);
     }
     if changed {
         cx.notify();
@@ -397,7 +402,13 @@ fn display_rows(
     ]
 }
 
-fn color_rows(screen: &ScreenView, view: &Entity<Panel>, window: &mut Window, cx: &mut Context<Panel>) -> Vec<Row> {
+fn color_rows(
+    screen: &ScreenView,
+    colors: Option<&ColorList>,
+    view: &Entity<Panel>,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> Vec<Row> {
     let p = palette(cx);
     let control = match screen.hdr {
         Some(now) => {
@@ -410,7 +421,24 @@ fn color_rows(screen: &ScreenView, view: &Entity<Panel>, window: &mut Window, cx
         }
         None => value("Not supported", p).into_any_element(),
     };
-    vec![row("HDR", None, control, p)]
+    let profiles: Vec<&ProfileView> =
+        colors.map(|c| c.profiles.iter().filter(|p| !p.hdr).collect()).unwrap_or_default();
+    let profile = if profiles.is_empty() {
+        value("Windows default", p).into_any_element()
+    } else {
+        let mut options: Vec<Choice> = profiles.iter().map(|p| Choice::new(p.file.clone(), p.name.clone())).collect();
+        options.push(Choice::new("", "Windows default").unlisted());
+        let now = profiles.iter().find(|p| p.default).map_or("", |p| p.file.as_str());
+        let (view, id) = (view.clone(), screen.id.clone());
+        ui::select("screen-color-profile", "Color profile", options, now, SELECT_WIDTH, cx, move |key, window, cx| {
+            let id = id.clone();
+            view.update(cx, |panel, cx| color_profiles::make_default(panel, &id, key, false, window, cx));
+        })
+    };
+    vec![
+        row("HDR", None, control, p),
+        row("Color profile", Some("Add and manage profiles in Color profiles".into()), profile, p),
+    ]
 }
 
 /// The Brightness section: one slider, for the screens that have something to set.
@@ -459,9 +487,10 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         return body.child(ui::description("Start Seam to see the screens", p));
     };
     let view = cx.entity();
-    let chips = chips("screens-pick", panel, at, |_, _, _| {}, window, cx);
+    let chips = chips("screens-pick", panel, at, color_profiles::ensure, window, cx);
     let only = panel.display.iter().filter(|s| s.active).count() <= 1;
     let screen = panel.display[at].clone();
+    let colors = panel.colors.lists.get(&screen.id).cloned();
     let display = div().flex().flex_col().flex_1().min_w_0().child(section(
         "Display",
         card(display_rows(&screen, only && screen.active, &view, window, cx), p),
@@ -476,7 +505,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
             .gap(px(ui::SECTION_GAP))
             .flex_1()
             .min_w_0()
-            .child(section("Color", card(color_rows(&screen, &view, window, cx), p), p))
+            .child(section("Color", card(color_rows(&screen, colors.as_ref(), &view, window, cx), p), p))
             .children(brightness)
     });
     body.child(chips).child(div().flex().items_start().gap(px(ui::SECTION_GAP)).child(display).children(color))

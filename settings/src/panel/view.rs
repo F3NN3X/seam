@@ -88,6 +88,10 @@ impl Panel {
         if page == Page::MonitorControls {
             pages::monitor_controls::load(self, false, window, cx);
         }
+        if matches!(page, Page::Screens | Page::ColorProfiles) {
+            pages::color_profiles::forget(self);
+            pages::color_profiles::ensure(self, window, cx);
+        }
         let _ = std::fs::write(last_page_file(), page.title());
         self.ask_status(cx);
         if let Some(title) = reveal {
@@ -467,7 +471,7 @@ impl Render for Panel {
             Page::Displays => pages::displays::render(self, window, cx).into_any_element(),
             Page::Screens => pages::screens::render(self, window, cx).into_any_element(),
             Page::MonitorControls => pages::monitor_controls::render(self, window, cx).into_any_element(),
-            Page::ColorProfiles => pages::color_profiles::render(self, cx).into_any_element(),
+            Page::ColorProfiles => pages::color_profiles::render(self, window, cx).into_any_element(),
             Page::Zones => pages::zones::render(self, window, cx).into_any_element(),
             Page::Windows => pages::windows::render(self, window, cx).into_any_element(),
             Page::Workspaces => pages::workspaces::render(self, window, cx).into_any_element(),

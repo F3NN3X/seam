@@ -153,6 +153,8 @@ pub struct Panel {
     pub levels: pages::levels::Levels,
     /// What the Monitor controls page has read from the screen it shows.
     pub controls: pages::monitor_controls::Controls,
+    /// The color profiles of each screen, as the tray last said. Not saved.
+    pub colors: pages::color_profiles::Colors,
     /// The screen the Screens page shows, by id. `None` shows the main screen. Not saved.
     pub display_screen: Option<String>,
     /// When the tray puts the screens back, while a change waits to be kept. Not saved.
@@ -361,6 +363,7 @@ impl Panel {
             brightness: Vec::new(),
             levels: Default::default(),
             controls: Default::default(),
+            colors: Default::default(),
             display_screen: None,
             display_until: None,
             display_keep: None,

@@ -217,6 +217,13 @@ const switchInput = (p) => {
   return { ...base, h: 30, svg: base.svg + arrows };
 };
 
+/** A crescent over the right screen: the colors go warm for the evening. */
+const nightLight = (p) => {
+  const base = mark(p);
+  const moon = `<path d="M26 4.5 A5.5 5.5 0 1 0 30 12.5 A4.5 4.5 0 0 1 26 4.5 Z" fill="${p.line}"/>`;
+  return { ...base, svg: base.svg + moon };
+};
+
 const place = (glyph, scale, cx, cy) =>
   `<g transform="translate(${cx - (glyph.w * scale) / 2} ${cy - (glyph.h * scale) / 2}) scale(${scale})">${glyph.svg}</g>`;
 
@@ -268,6 +275,7 @@ const actions = {
   "focus-only": { draw: focusOnly, states: ["lit"] },
   spotlight: { draw: spotlight, states: ["idle", "lit"] },
   "switch-input": { draw: switchInput, states: ["lit"] },
+  "night-light": { draw: nightLight, states: ["lit"] },
 };
 
 for (const [name, { draw, states, lit: look = lit }] of Object.entries(actions)) {

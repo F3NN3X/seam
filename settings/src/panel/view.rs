@@ -79,7 +79,8 @@ impl Panel {
         if page == Page::Displays {
             self.ease_on = seam::ease::is_on();
         }
-        if page == Page::Screens || page == Page::MonitorControls {
+        // Workspaces number the screens their display settings are saved for as Screens does.
+        if matches!(page, Page::Screens | Page::MonitorControls | Page::Workspaces) {
             pages::screens::refresh(self, window, cx);
         }
         if page == Page::Screens {

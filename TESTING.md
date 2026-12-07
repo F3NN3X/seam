@@ -264,6 +264,25 @@ Open **Screens** under Displays. Do these on a desk where a wrong mode is easy t
 - [ ] **One at a time.** While the dialog is open, `display.set` with a new resolution answers "Keep or undo the last change first".
 - [ ] **Pointer and windows.** After each change the pointer still crosses between screens where they meet, and the borders and zones follow the new size.
 
+## Brightness and Monitor controls
+
+Needs an external screen that answers over DDC/CI, and ideally a laptop and a screen with DDC/CI turned off in its menu. Seam never changes a screen's settings on its own: these checks move them, so note the values first.
+
+- [ ] **DDC/CI slider.** On **Screens**, pick an external screen. A **Brightness** card says "Over DDC/CI". Drag the slider: the screen follows while you drag, the pointer never stutters, and what you let go at is what the screen's own menu shows.
+- [ ] **Built-in screen.** On a laptop, pick its screen. The card says "Built-in screen" and the slider changes its brightness.
+- [ ] **Software dimming.** Turn DDC/CI off in a screen's menu and press **Read controls again** on **Monitor controls**, then open **Screens**. The card says "Software dimming, this screen doesn't answer over DDC/CI", and the slider darkens the screen with a veil. Clicks go through it, it is never fully black at 0%, and it is gone when you quit Seam. Turn DDC/CI back on, restart Seam: the veil is gone and the slider drives the screen.
+- [ ] **A screen that's off.** A screen turned off in Windows has no **Brightness** card.
+- [ ] **Monitor controls.** Open **Monitor controls**. The same chips as Screens pick the screen, and "Reading the screen's controls" shows while it reads, without freezing the window. **Picture**, **Sound**, **Input** and **Other controls** list only what the screen lists: contrast, color preset, sharpness and the gains as sliders and a Select, volume, **Mute** as a switch, **Input** as a Select of names such as "DisplayPort 1". Each change shows on the screen. Close and open the page: the list comes back at once, because Seam kept it.
+- [ ] **Read controls again.** Press it: the list is read off the screen again and the page follows. Turn DDC/CI off in the menu and press it: the Note reads "This screen doesn't answer over DDC/CI. Turn on DDC/CI in its on-screen menu, then read controls again".
+- [ ] **Block DDC/CI.** On a screen, switch on **Block DDC/CI on this screen**. Only **Advanced** stays on the page, the **Brightness** card on Screens turns to software dimming, and Seam sends the screen nothing: check with a screen that hangs when asked. Switch it off and the controls are back.
+- [ ] **Brightness code.** In **Advanced**, pick another **Brightness code** among those listed. The slider on Screens now sets that code. Pick 0x10 again.
+- [ ] **Brightness range.** Move **Lowest** and **Highest**: they stay apart, and the slider on Screens then runs from the lowest to the highest the screen takes. The values are in `config.json` under `screens`.
+- [ ] **Add a control.** Press **Add code**, type `0x87` and press **Add control**: a **Sharpness** row shows, whether or not the screen lists it. Type `zz` or `0x02` instead: a notice says why and the dialog stays. **Don't add** closes it.
+- [ ] **Turn displays off.** Set a key for **Turn displays off** on Shortcuts. Press it with the keys still held: every screen goes to sleep a moment after you let go, and a key or the mouse wakes them. `displays.off` from the API does the same.
+- [ ] **Brightness shortcuts.** Set keys for **Raise brightness** and **Lower brightness**. Each press moves every screen that takes it by 10% (`brightness_step` in `config.json`), stops at 0 and 100, and the slider on Screens shows it when you open the page.
+- [ ] **The API.** `brightness.get` lists each screen with its level and `ddc`, `builtin`, `software` or `none`. `brightness.set` with and without an `id`, and `brightness.step`, work from another app while "Let other apps control Seam" is on, and answer "Assistants can't do that" for an assistant. `ddc.set` with a value a setting doesn't list answers "The screen doesn't list that value for this setting".
+- [ ] **Old settings.** A `config.json` with no `screens` and no `brightness_step` loads as it was, and the step is 10.
+
 ## Inactive screens
 
 Use the 4-screen desk.

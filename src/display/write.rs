@@ -3,7 +3,7 @@
 
 use super::ccd::{Config, DpiGet, GET_DPI_SCALE, hdr_info, header, info, is_active, query, scale_info, source_mode};
 use super::modes::{devmode, gdi_modes, gdi_name};
-use super::rules::{after_main, can_turn_off, change_error, config_error, pick_rate, turned_size};
+use super::rules::{after_main, as_listed, can_turn_off, change_error, config_error, pick_rate, turned_size};
 use super::{Change, Saved, forget_modes, scale_step};
 use crate::monitors::target_info;
 use std::collections::{HashMap, HashSet, hash_map::Entry};
@@ -268,6 +268,7 @@ fn set_mode(id: &str, (width, height, hz): (u32, u32, u32), save: bool) -> Resul
     let at = in_use(id)?;
     let (gdi, now) = gdi_now(&at.1)?;
     let (list, _) = gdi_modes(id, &gdi, (now.dmPelsWidth, now.dmPelsHeight));
+    let (width, height) = as_listed((width, height), |(w, h)| list.iter().any(|r| (r.width, r.height) == (w, h)));
     let rates = list.iter().find(|r| (r.width, r.height) == (width, height)).map(|r| r.rates.as_slice());
     let hz = pick_rate(hz, rates.unwrap_or_default());
     if (now.dmPelsWidth, now.dmPelsHeight, now.dmDisplayFrequency) == (width, height, hz) {

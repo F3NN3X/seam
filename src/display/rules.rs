@@ -14,6 +14,13 @@ pub fn turned_size(from: u32, to: u32, (width, height): (u32, u32)) -> (u32, u32
     if (from / 90 + to / 90) % 2 == 1 { (height, width) } else { (width, height) }
 }
 
+/// A size as the driver lists it. The page can name a turned screen's size the other way round
+/// from GDI (3440 × 1440 for a screen GDI lists as 1440 × 3440), and GDI refuses the size it
+/// doesn't list, so it is turned when only the other way is listed.
+pub fn as_listed((width, height): (u32, u32), listed: impl Fn((u32, u32)) -> bool) -> (u32, u32) {
+    if !listed((width, height)) && listed((height, width)) { (height, width) } else { (width, height) }
+}
+
 /// A source's position once the screen at `origin` is main: Windows takes the screen at 0,0 as
 /// main, so every screen moves by the same amount.
 pub fn after_main(position: (i32, i32), origin: (i32, i32)) -> (i32, i32) {
@@ -90,5 +97,14 @@ mod tests {
         assert_eq!(change_error(-1), "Windows refused the change (code -1)");
         assert_eq!(config_error(87), "Windows doesn't accept that arrangement of screens");
         assert_eq!(config_error(9999), "Windows refused the change (code 9999)");
+    }
+
+    #[test]
+    fn a_size_is_turned_only_when_the_driver_lists_it_the_other_way() {
+        let gdi = [(1440, 3440), (1440, 2560)];
+        let listed = |size| gdi.contains(&size);
+        assert_eq!(as_listed((3440, 1440), listed), (1440, 3440));
+        assert_eq!(as_listed((1440, 3440), listed), (1440, 3440));
+        assert_eq!(as_listed((1920, 1080), listed), (1920, 1080));
     }
 }

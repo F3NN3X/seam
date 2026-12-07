@@ -281,6 +281,8 @@ Needs an external screen that answers over DDC/CI, and ideally a laptop and a sc
 - [ ] **Turn displays off.** Set a key for **Turn displays off** on Shortcuts. Press it with the keys still held: every screen goes to sleep a moment after you let go, and a key or the mouse wakes them. `displays.off` from the API does the same.
 - [ ] **Brightness shortcuts.** Set keys for **Raise brightness** and **Lower brightness**. Each press moves every screen that takes it by 10% (`brightness_step` in `config.json`), stops at 0 and 100, and the slider on Screens shows it when you open the page.
 - [ ] **The API.** `brightness.get` lists each screen with its level and `ddc`, `builtin`, `software` or `none`. `brightness.set` with and without an `id`, and `brightness.step`, work from another app while "Let other apps control Seam" is on, and answer "Assistants can't do that" for an assistant. `ddc.set` with a value a setting doesn't list answers "The screen doesn't list that value for this setting".
+- [ ] **Brightness step.** On Shortcuts, **Brightness step** sits under **Lower brightness** with 5%, 10% and 20%. Pick 20%: the keys move the screens by 20%.
+- [ ] **Controls without a name.** On **Other controls**, only controls with a name show. A screen that lists others has a last row **Show controls without a name**, off by default: switch it on and "Code 0x.." rows show, switch it off and they go. A code added with **Add code** shows either way. A setting with a list of values shows "Setting 1", "Setting 2" for values with no name, never hex.
 - [ ] **Old settings.** A `config.json` with no `screens` and no `brightness_step` loads as it was, and the step is 10.
 
 ## Inactive screens

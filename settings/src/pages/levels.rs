@@ -104,6 +104,12 @@ fn call(panel: &Panel, key: Key, value: u32, window: &mut Window, cx: &mut Conte
     panel.call(method, params, window, cx, move |panel, result, window, cx| {
         if let Err(e) = result {
             window.push_notification(refusal(title, &error_text(&e)), cx);
+            // The slider shows what it was moved to, which the screen didn't take: look again.
+            if code == BRIGHTNESS {
+                super::screens::refresh_brightness(panel, window, cx);
+            } else {
+                super::monitor_controls::load(panel, false, window, cx);
+            }
         }
         match panel.levels.sending.remove(&key).flatten() {
             Some(next) if next != value => {

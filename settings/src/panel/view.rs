@@ -82,6 +82,9 @@ impl Panel {
         if page == Page::Screens || page == Page::MonitorControls {
             pages::screens::refresh(self, window, cx);
         }
+        if page == Page::Screens {
+            pages::screens::refresh_brightness(self, window, cx);
+        }
         if page == Page::MonitorControls {
             pages::monitor_controls::load(self, false, window, cx);
         }

@@ -2,7 +2,7 @@
 //! thread of its own, for a few seconds at most.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{OnceLock, mpsc};
+use std::sync::{Mutex, PoisonError, mpsc};
 use std::time::Duration;
 use windows::Win32::System::Com::{
     CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, EOAC_NONE,
@@ -15,25 +15,58 @@ use windows::core::{BSTR, PCWSTR, w};
 /// What is asked of the WMI thread. It answers false when the connection seems lost.
 type Job = Box<dyn FnOnce(&IWbemServices) -> bool + Send>;
 
-static THREAD: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+static THREAD: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
 /// The longest wait for an answer from WMI, in seconds. The caller holds the DDC/CI bus, so a wait
 /// that never ended would freeze every screen.
 static WAIT: AtomicU64 = AtomicU64::new(5);
 /// A job didn't answer in time and hasn't returned yet: calls fail at once, instead of each waiting
 /// out the delay.
 static STUCK: AtomicBool = AtomicBool::new(false);
+/// Jobs the thread has finished, so a caller that gave up can tell whether its job ended since.
+static FINISHED: AtomicU64 = AtomicU64::new(0);
 
 fn wait() -> Duration {
     Duration::from_secs(WAIT.load(Ordering::Relaxed))
 }
 
 /// The answer of a job given to another thread, waited for at most `wait`. With no answer `stuck`
-/// is raised, and the thread lowers it when the job gives control back.
-fn answer<T>(rx: &mpsc::Receiver<Option<T>>, wait: Duration, stuck: &AtomicBool) -> Option<T> {
+/// is raised, and the thread lowers it when the job gives control back. `finished` counts the jobs
+/// the thread has ended and `seen` is its count when this one was given: a job that ended while the
+/// caller was giving up leaves no flag raised.
+fn answer<T>(
+    rx: &mpsc::Receiver<Option<T>>,
+    wait: Duration,
+    stuck: &AtomicBool,
+    (finished, seen): (&AtomicU64, u64),
+) -> Option<T> {
     rx.recv_timeout(wait).unwrap_or_else(|_| {
         stuck.store(true, Ordering::SeqCst);
+        if finished.load(Ordering::SeqCst) != seen {
+            stuck.store(false, Ordering::SeqCst);
+        }
         None
     })
+}
+
+/// Start the thread that keeps the connection.
+fn spawn() -> mpsc::Sender<Job> {
+    let (tx, rx) = mpsc::channel::<Job>();
+    std::thread::spawn(move || {
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let mut svc: Option<IWbemServices> = None;
+        for job in rx {
+            if svc.is_none() {
+                svc = connect();
+            }
+            // A failure: the connection is opened again at the next call.
+            if !svc.as_ref().is_some_and(job) {
+                svc = None;
+            }
+            FINISHED.fetch_add(1, Ordering::SeqCst);
+            STUCK.store(false, Ordering::SeqCst);
+        }
+    });
+    tx
 }
 
 /// The WMI instance name a built-in screen's device path starts:
@@ -70,24 +103,6 @@ fn connect() -> Option<IWbemServices> {
 /// Run `f` on the one COM thread that keeps the connection: opening it again for every step of a
 /// slider cost a thread, COM's set-up and a connection each time. `None` when WMI doesn't answer.
 fn ask<T: Send + 'static>(f: impl FnOnce(&IWbemServices) -> Option<T> + Send + 'static) -> Option<T> {
-    let tx = THREAD.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Job>();
-        std::thread::spawn(move || {
-            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            let mut svc: Option<IWbemServices> = None;
-            for job in rx {
-                if svc.is_none() {
-                    svc = connect();
-                }
-                // A failure: the connection is opened again at the next call.
-                if !svc.as_ref().is_some_and(job) {
-                    svc = None;
-                }
-                STUCK.store(false, Ordering::SeqCst);
-            }
-        });
-        tx
-    });
     let (reply, answered) = mpsc::channel();
     let job: Job = Box::new(move |svc| {
         let r = f(svc);
@@ -98,8 +113,18 @@ fn ask<T: Send + 'static>(f: impl FnOnce(&IWbemServices) -> Option<T> + Send + '
     if STUCK.load(Ordering::SeqCst) {
         return None;
     }
-    tx.send(job).ok()?;
-    answer(&answered, wait(), &STUCK)
+    let seen = FINISHED.load(Ordering::SeqCst);
+    {
+        let mut thread = THREAD.lock().unwrap_or_else(PoisonError::into_inner);
+        let tx = thread.get_or_insert_with(spawn);
+        // A thread that died is started again, once.
+        if let Err(mpsc::SendError(job)) = tx.send(job) {
+            let tx = spawn();
+            tx.send(job).ok()?;
+            *thread = Some(tx);
+        }
+    }
+    answer(&answered, wait(), &STUCK, (&FINISHED, seen))
 }
 
 /// The WMI object of the screen whose instance name starts with `id`.
@@ -169,12 +194,18 @@ mod tests {
         let wait = Duration::from_millis(50);
         let (tx, rx) = mpsc::channel();
         tx.send(Some(7)).unwrap();
-        assert_eq!(answer(&rx, wait, &stuck), Some(7));
+        let finished = AtomicU64::new(0);
+        assert_eq!(answer(&rx, wait, &stuck, (&finished, 0)), Some(7));
         assert!(!stuck.load(Ordering::SeqCst));
         // No answer in time: nothing, and the thread is marked stuck.
         let started = std::time::Instant::now();
-        assert_eq!(answer::<u32>(&rx, wait, &stuck), None);
+        assert_eq!(answer::<u32>(&rx, wait, &stuck, (&finished, 0)), None);
         assert!(stuck.load(Ordering::SeqCst) && started.elapsed() < Duration::from_secs(1));
+        // A job that ended while the caller gave up leaves the flag down.
+        stuck.store(false, Ordering::SeqCst);
+        finished.store(1, Ordering::SeqCst);
+        assert_eq!(answer::<u32>(&rx, wait, &stuck, (&finished, 0)), None);
+        assert!(!stuck.load(Ordering::SeqCst));
     }
 
     #[test]

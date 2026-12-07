@@ -3,11 +3,12 @@
 use crate::panel::Panel;
 use crate::theme::palette;
 use crate::theme::tokens::{self, text_style};
-use crate::ui::{self, Row, card, keycaps, row_with, section};
+use crate::ui::{self, Choice, Row, card, keycaps, row_with, section};
 use catalog::{Group, Item, Section};
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
+use serde_json::json;
 
 mod catalog;
 mod clash;
@@ -101,8 +102,46 @@ pub fn shortcut_row(
 
 /// A row for each of `items`.
 fn rows(panel: &Panel, items: &[&Item], cx: &mut Context<Panel>) -> Vec<Row> {
-    let row = |i: &&Item| shortcut_row(panel, i.title.clone(), i.action.clone(), i.combo.as_ref(), (i.slot, None), cx);
-    items.iter().map(row).collect()
+    let mut list = Vec::new();
+    for item in items {
+        list.push(shortcut_row(
+            panel,
+            item.title.clone(),
+            item.action.clone(),
+            item.combo.as_ref(),
+            (item.slot, None),
+            cx,
+        ));
+        // How far the two brightness keys move the screens goes right under them.
+        if item.action == "brightness_down" {
+            list.push(brightness_step(panel, cx));
+        }
+    }
+    list
+}
+
+/// "Brightness step": how much each brightness key changes it.
+fn brightness_step(panel: &Panel, cx: &mut Context<Panel>) -> Row {
+    let p = palette(cx);
+    let view = cx.entity();
+    let step = panel.config.brightness_step;
+    let mut options: Vec<Choice> = [5, 10, 20].map(|n| Choice::new(n.to_string(), format!("{n}%"))).into();
+    if ![5, 10, 20].contains(&step) {
+        options.push(Choice::new(step.to_string(), format!("{step}%")).muted().unlisted());
+    }
+    let pick = ui::select(
+        "brightness-step",
+        "Brightness step",
+        options,
+        &step.to_string(),
+        120.,
+        cx,
+        move |key, window, cx| {
+            let Ok(step) = key.parse::<u32>() else { return };
+            view.update(cx, |panel, cx| panel.patch(json!({ "brightness_step": step }), window, cx));
+        },
+    );
+    ui::row("Brightness step", Some("How much each key changes it".into()), pick, p)
 }
 
 /// "In use" and "All" with how many each lists, and the filter.

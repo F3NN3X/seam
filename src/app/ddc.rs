@@ -9,6 +9,7 @@ use super::*;
 use seam::display::brightness::{Engine, Screens};
 use seam::display::vcp::{self, SYSTEM_CODES};
 use seam::display::{BrightnessState, CapsView, ControlView, PrefsChange, ScreenPrefs, ValuesView, ddc, identity};
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 use std::sync::mpsc::Receiver;
 
@@ -19,7 +20,7 @@ pub(super) enum Work {
     Set { id: Option<String>, level: u32 },
     Step { up: bool, step: u32 },
     Caps { id: String, refresh: bool },
-    Values { id: String },
+    Values { id: String, all: bool },
     Code { id: String, code: u8, value: u32 },
 }
 
@@ -72,18 +73,47 @@ fn superseded(work: &[&Work]) -> Vec<bool> {
     (0..work.len()).map(|i| work[i + 1..].iter().any(|later| replaces(later, work[i]))).collect()
 }
 
+/// Steps that follow each other become one, with their net change: a held key queues many, and
+/// they would go on running after it is let go. Every step but the last of a run is dropped.
+fn merge_steps(batch: &mut [Work]) -> Vec<bool> {
+    let mut dropped = vec![false; batch.len()];
+    let mut i = 0;
+    while i < batch.len() {
+        let mut end = i;
+        let mut net = 0i64;
+        while let Some(Work::Step { up, step }) = batch.get(end) {
+            net += if *up { i64::from(*step) } else { -i64::from(*step) };
+            end += 1;
+        }
+        if end - i > 1 {
+            dropped[i..end - 1].fill(true);
+            batch[end - 1] = Work::Step { up: net >= 0, step: net.unsigned_abs().min(100) as u32 };
+        }
+        i = end.max(i + 1);
+    }
+    dropped
+}
+
 /// The worker: waits for a request, takes the ones queued behind it, and does them in turn.
 fn run(owner: isize, queue: Receiver<Job>) {
     let mut engine = Engine::default();
+    // Screens that answered a request for their codes with none: not asked again until told to.
+    let mut no_codes = BTreeSet::new();
     while let Ok(first) = queue.recv() {
         let mut batch = vec![first];
         batch.extend(queue.try_iter());
-        let stale = superseded(&batch.iter().map(|job| &job.work).collect::<Vec<_>>());
+        let mut works: Vec<Work> = batch.iter().map(|job| job.work.clone()).collect();
+        let merged = merge_steps(&mut works);
+        for (job, work) in batch.iter_mut().zip(&works) {
+            job.work.clone_from(work);
+        }
+        let stale = superseded(&works.iter().collect::<Vec<_>>());
+        let stale = stale.into_iter().zip(merged).map(|(a, b)| a || b);
         for (job, stale) in batch.into_iter().zip(stale) {
             let done = if stale {
                 Finished { reply: job.reply, result: Ok(json!({ "ok": true, "superseded": true })), caps: None }
             } else {
-                work(&mut engine, job)
+                work(&mut engine, &mut no_codes, job)
             };
             finished_queue().push(done);
             unsafe {
@@ -100,7 +130,7 @@ fn failed(reply: Sender<Reply>, why: impl Into<String>) -> Finished {
 }
 
 /// Do one request.
-fn work(engine: &mut Engine, job: Job) -> Finished {
+fn work(engine: &mut Engine, no_codes: &mut BTreeSet<String>, job: Job) -> Finished {
     let Job { work, ctx, reply } = job;
     let (screens, keys) = ctx.screens();
     let prefs = |id: &str| screens.get(id).cloned();
@@ -116,20 +146,27 @@ fn work(engine: &mut Engine, job: Job) -> Finished {
         Work::Caps { id, refresh } => {
             let Some(prefs) = prefs(&id) else { return failed(reply, NOT_CONNECTED) };
             // Reading takes seconds, so what was read is kept until it is asked for again.
-            if !refresh && !prefs.caps.is_empty() {
+            if !refresh && (!prefs.caps.is_empty() || no_codes.contains(&id)) {
                 return done(Ok(json!(CapsView { id, answers: !prefs.blocked, caps: prefs.caps })));
             }
-            let (answers, caps) = match ddc::caps(&id, &prefs) {
-                Ok(caps) => (true, caps),
-                Err(ddc::DdcError::NoCaps | ddc::DdcError::NoReply | ddc::DdcError::Refused) => (true, BTreeMap::new()),
-                Err(_) => (false, prefs.caps.clone()),
+            // A list that failed to read doesn't replace the one kept.
+            let (answers, caps, kept) = match ddc::caps(&id, &prefs) {
+                Ok(caps) => {
+                    no_codes.remove(&id);
+                    (true, caps.clone(), Some((keys[&id].clone(), caps)))
+                }
+                Err(ddc::DdcError::NoCaps) => {
+                    no_codes.insert(id.clone());
+                    (true, prefs.caps.clone(), None)
+                }
+                Err(ddc::DdcError::NoReply | ddc::DdcError::Refused) => (true, prefs.caps.clone(), None),
+                Err(_) => (false, prefs.caps.clone(), None),
             };
-            let kept = answers.then(|| (keys[&id].clone(), caps.clone()));
             Finished { reply, result: Ok(json!(CapsView { id, answers, caps })), caps: kept }
         }
-        Work::Values { id } => {
+        Work::Values { id, all } => {
             let Some(prefs) = prefs(&id) else { return failed(reply, NOT_CONNECTED) };
-            let codes = vcp::shown_codes(&prefs.caps, &prefs.extra_codes, prefs.brightness_code());
+            let codes = vcp::shown_codes(&prefs.caps, &prefs.extra_codes, prefs.brightness_code(), all);
             done(ddc::values(&id, &prefs, &codes).map_err(|e| e.to_string()).map(|read| {
                 let values = read
                     .into_iter()
@@ -154,7 +191,8 @@ const NOT_CONNECTED: &str = "That screen isn't connected";
 
 /// Send one code. A setting with a list takes one of its values, any other a %.
 fn set_code(id: &str, prefs: &ScreenPrefs, code: u8, value: u32) -> Result<(), String> {
-    if SYSTEM_CODES.contains(&code) {
+    // Power would put the screen to sleep in a way only its own button undoes.
+    if SYSTEM_CODES.contains(&code) || code == vcp::VCP_POWER {
         return Err("Seam doesn't send that code".into());
     }
     if prefs.discrete(code) {
@@ -189,7 +227,7 @@ pub(super) fn finished(app: &mut App) {
     let done = std::mem::take(&mut *finished_queue());
     for Finished { reply, result, caps } in done {
         if let Some((key, caps)) = caps
-            && app.cfg.screens.get(&key).map(|p| &p.caps) != Some(&caps)
+            && app.cfg.screens.get(&key).is_none_or(|p| p.caps != caps)
         {
             app.cfg.screens.entry(key).or_default().caps = caps;
             app.cfg.repair_screens();
@@ -291,5 +329,21 @@ mod tests {
         assert!(set_code("m", &prefs, 0x60, 0x12).is_err());
         assert!(set_code("m", &prefs, 0x12, 101).is_err());
         assert!(set_code("m", &prefs, 0x02, 1).is_err());
+        // Power is refused, listed or not.
+        let power = ScreenPrefs { caps: BTreeMap::from([(0xD6, vec![1, 5])]), ..ScreenPrefs::default() };
+        assert!(set_code("m", &power, 0xD6, 5).is_err() && set_code("m", &prefs, 0xD6, 50).is_err());
+    }
+
+    #[test]
+    fn steps_that_follow_each_other_become_their_net_change() {
+        let step = |up| Work::Step { up, step: 10 };
+        let mut batch = [step(true), step(true), step(false), set(Some("a"), 5), step(false), step(false)];
+        assert_eq!(merge_steps(&mut batch), [true, true, false, false, true, false]);
+        assert_eq!(batch[2], Work::Step { up: true, step: 10 });
+        assert_eq!(batch[5], Work::Step { up: false, step: 20 });
+        // A lone step stays as it is.
+        let mut one = [step(false)];
+        assert_eq!(merge_steps(&mut one), [false]);
+        assert_eq!(one[0], Work::Step { up: false, step: 10 });
     }
 }

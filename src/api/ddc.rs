@@ -41,6 +41,15 @@ pub(super) fn caps(p: &Value) -> Result<Command, RpcError> {
     Ok(Command::DdcCaps { id: id_param(p)?, refresh })
 }
 
+/// `ddc.values`: the screen's `id`, and `all` to include the codes that have no name.
+pub(super) fn values(p: &Value) -> Result<Command, RpcError> {
+    let all = match p.get("all") {
+        None | Some(Value::Null) => false,
+        Some(v) => v.as_bool().ok_or_else(|| bad("all must be true or false"))?,
+    };
+    Ok(Command::DdcValues { id: id_param(p)?, all })
+}
+
 /// `ddc.set`: the screen's `id`, a `code` from 0 to 255 and a `value` from 0 to 65535.
 pub(super) fn set(p: &Value) -> Result<Command, RpcError> {
     let id = id_param(p)?;
@@ -167,12 +176,17 @@ mod tests {
             ask("ddc.caps", r#"{"id":"m","refresh":true}"#, PANEL),
             Ok(Command::DdcCaps { id: "m".into(), refresh: true })
         );
-        assert_eq!(ask("ddc.values", r#"{"id":"m"}"#, PANEL), Ok(Command::DdcValues { id: "m".into() }));
+        assert_eq!(ask("ddc.values", r#"{"id":"m"}"#, PANEL), Ok(Command::DdcValues { id: "m".into(), all: false }));
+        assert_eq!(
+            ask("ddc.values", r#"{"id":"m","all":true}"#, PANEL),
+            Ok(Command::DdcValues { id: "m".into(), all: true })
+        );
         for (method, params) in [
             ("ddc.caps", "{}"),
             ("ddc.caps", r#"{"id":"m","refresh":"yes"}"#),
             ("ddc.values", "{}"),
             ("ddc.values", r#"{"id":3}"#),
+            ("ddc.values", r#"{"id":"m","all":1}"#),
         ] {
             assert_eq!(ask(method, params, PANEL), Err(INVALID_PARAMS), "{method} {params}");
         }

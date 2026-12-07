@@ -181,7 +181,7 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             return ask_screens(app, ddc::Work::Step { up, step }, reply);
         }
         Command::DdcCaps { id, refresh } => return ask_screens(app, ddc::Work::Caps { id, refresh }, reply),
-        Command::DdcValues { id } => return ask_screens(app, ddc::Work::Values { id }, reply),
+        Command::DdcValues { id, all } => return ask_screens(app, ddc::Work::Values { id, all }, reply),
         Command::DdcSet { id, code, value } => return ask_screens(app, ddc::Work::Code { id, code, value }, reply),
         Command::DisplaysOff => {
             ddc::displays_off();

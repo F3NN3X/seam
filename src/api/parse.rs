@@ -192,7 +192,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "brightness.set" => ddc::brightness_set(p)?,
         "brightness.step" => ddc::brightness_step(p)?,
         "ddc.caps" => ddc::caps(p)?,
-        "ddc.values" => Command::DdcValues { id: id_param(p)? },
+        "ddc.values" => ddc::values(p)?,
         "ddc.set" => ddc::set(p)?,
         "displays.off" => Command::DisplaysOff,
         "screen.prefs" => ddc::prefs(p)?,

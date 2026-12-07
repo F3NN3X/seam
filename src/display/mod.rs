@@ -32,7 +32,8 @@ pub use ccd::screens;
 pub use modes::forget_modes;
 pub use prefs::{PrefsChange, ScreenPrefs};
 pub use vcp::{
-    BrightnessState, BrightnessView, CapsView, ControlView, Group, How, Range, ValuesView, code_name, value_name,
+    BrightnessState, BrightnessView, CapsView, ControlView, Group, How, Range, ValuesView, code_name, known_name,
+    known_value_name, value_name,
 };
 #[cfg(windows)]
 pub use write::{Applied, Snapshot, apply, persist, restore, snapshot};

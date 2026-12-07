@@ -325,6 +325,8 @@ pub enum Command {
     /// `ddc.values`: the value of each code a screen lists.
     DdcValues {
         id: String,
+        /// Also the codes that have no name.
+        all: bool,
     },
     /// `ddc.set`: one code of one screen. A code with a list takes a value from it, any other a %.
     DdcSet {

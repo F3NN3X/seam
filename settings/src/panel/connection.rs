@@ -84,6 +84,9 @@ impl Panel {
                     pages::workspaces::refresh_wallpaper(this, cx);
                     // A change may be waiting to be kept from before this window opened.
                     pages::screens::refresh(this, window, cx);
+                    if this.page == Page::Screens {
+                        pages::screens::refresh_brightness(this, window, cx);
+                    }
                     if let Some(id) = this.close_ask.take() {
                         this.show(Page::Workspaces, None, window, cx);
                         pages::workspaces::ask_to_close(this, &id, window, cx);
@@ -130,6 +133,9 @@ impl Panel {
                             "display.outcome" => {
                                 pages::screens::outcome(&event.data, window, cx);
                                 pages::screens::refresh(this, window, cx);
+                                if this.page == Page::Screens {
+                                    pages::screens::refresh_brightness(this, window, cx);
+                                }
                             }
                             "workspace.switching" => this.switching(&event.data, window, cx),
                             "workspace.switched" => this.switched(&event.data, window, cx),

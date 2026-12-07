@@ -21,9 +21,6 @@ use std::time::{Duration, Instant};
 /// Load what Windows has set from the tray. The panel draws what it has until the answer comes.
 pub fn refresh(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
     let Some(client) = panel.client.clone() else { return };
-    if panel.page == Page::Screens {
-        refresh_brightness(panel, window, cx);
-    }
     let asked = panel.display_seq;
     let answer =
         cx.background_executor().spawn(async move { client.lock().ok()?.call("display.state", json!({})).ok() });

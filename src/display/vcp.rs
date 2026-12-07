@@ -198,9 +198,9 @@ pub fn read_codes(codes: &[u8], mut read: impl FnMut(u8) -> Option<Vcp>) -> Vec<
     out
 }
 
-/// What a code is called on the Monitor controls page.
-pub fn code_name(code: u8) -> String {
-    match code {
+/// What a code is called on the Monitor controls page, when it has a name.
+pub fn known_name(code: u8) -> Option<&'static str> {
+    Some(match code {
         0x0c => "Color temperature",
         0x10 => "Brightness",
         0x12 => "Contrast",
@@ -224,10 +224,13 @@ pub fn code_name(code: u8) -> String {
         0xcc => "Menu language",
         0xd6 => "Power",
         0xdc => "Display mode",
-        c if c >= 0xe0 => return format!("Maker setting {}", hex(c)),
-        c => return format!("Code {}", hex(c)),
-    }
-    .into()
+        _ => return None,
+    })
+}
+
+/// What a code is called, or `Code 0x99` when it has no name.
+pub fn code_name(code: u8) -> String {
+    known_name(code).map_or_else(|| format!("Code {}", hex(code)), String::from)
 }
 
 /// `0x0F`.
@@ -235,8 +238,8 @@ pub fn hex(code: u8) -> String {
     format!("0x{code:02X}")
 }
 
-/// What one value of a code with a list is called.
-pub fn value_name(code: u8, v: u8) -> String {
+/// What one value of a code with a list is called, when it has a name.
+pub fn known_value_name(code: u8, v: u8) -> Option<String> {
     let named = match (code, v) {
         (0x60, 0x01) => "VGA 1",
         (0x60, 0x02) => "VGA 2",
@@ -297,10 +300,15 @@ pub fn value_name(code: u8, v: u8) -> String {
         (0xdc, 0x06) => "Sport",
         (0xdc, 0x07) => "Professional",
         // MCCS gamma is (v + 100) / 100, from 1.0 to 3.55.
-        (0x72, v) => return format!("{}", f64::from(u32::from(v) + 100) / 100.0),
-        _ => return hex(v),
+        (0x72, v) => return Some(format!("{}", f64::from(u32::from(v) + 100) / 100.0)),
+        _ => return None,
     };
-    named.into()
+    Some(named.into())
+}
+
+/// What one value of a code with a list is called: `0x99` when it has no name.
+pub fn value_name(code: u8, v: u8) -> String {
+    known_value_name(code, v).unwrap_or_else(|| hex(v))
 }
 
 /// Where the Monitor controls page puts a code.
@@ -339,15 +347,17 @@ pub fn brightness_code(chosen: Option<u8>, caps: &BTreeMap<u8, Vec<u8>>) -> u8 {
     })
 }
 
-/// The codes the Monitor controls page shows for a screen: those it lists and those added by hand,
-/// without the system codes, the brightness code and power (which turns the screen off), in the
-/// order the page shows them.
-pub fn shown_codes(caps: &BTreeMap<u8, Vec<u8>>, extra: &[u8], brightness: u8) -> Vec<u8> {
+/// The codes the Monitor controls page can show for a screen: those it lists and those added by
+/// hand, without the system codes, the brightness code and power (which turns the screen off), in
+/// the order the page shows them. A code with no name is left out unless it was added by hand or
+/// `unnamed` asks for it.
+pub fn shown_codes(caps: &BTreeMap<u8, Vec<u8>>, extra: &[u8], brightness: u8, unnamed: bool) -> Vec<u8> {
     let mut codes: Vec<u8> = caps
         .keys()
         .copied()
         .chain(extra.iter().copied())
         .filter(|c| !SYSTEM_CODES.contains(c) && *c != brightness && *c != VCP_POWER)
+        .filter(|c| unnamed || known_name(*c).is_some() || extra.contains(c))
         .collect();
     codes.sort_by_key(|c| {
         let (group, at) = Group::of(*c);
@@ -443,23 +453,27 @@ mod tests {
     #[test]
     fn the_page_shows_what_a_screen_lists_in_its_order() {
         let caps = parse_caps("vcp(02 10 12 14(05 08) 16 60(0F 11) 62 8D D6(01 05) E2 F0)");
-        let shown = shown_codes(&caps, &[0x87, 0x12], 0x10);
-        // No system code (0x02), no brightness, no power; hand-added codes in, once.
-        assert_eq!(shown, [0x12, 0x14, 0x87, 0x16, 0x62, 0x8D, 0x60, 0xE2, 0xF0]);
+        let shown = shown_codes(&caps, &[0x87, 0x12], 0x10, false);
+        // No system code (0x02), no brightness, no power, none without a name; hand-added codes in, once.
+        assert_eq!(shown, [0x12, 0x14, 0x87, 0x16, 0x62, 0x8D, 0x60]);
         // With 0x13 as the brightness code, 0x10 is a control like any other.
-        assert!(shown_codes(&caps, &[], 0x13).contains(&0x10));
+        assert!(shown_codes(&caps, &[], 0x13, false).contains(&0x10));
+        // A code with no name needs adding by hand, or asking for.
+        assert_eq!(shown_codes(&caps, &[0xE2], 0x10, false).last(), Some(&0xE2));
+        assert_eq!(shown_codes(&caps, &[], 0x10, true)[6..], [0xE2, 0xF0]);
     }
 
     #[test]
     fn codes_have_names() {
         assert_eq!(
             (code_name(0x12), code_name(0x99), code_name(0xE2)),
-            ("Contrast".into(), "Code 0x99".into(), "Maker setting 0xE2".into())
+            ("Contrast".into(), "Code 0x99".into(), "Code 0xE2".into())
         );
         assert_eq!(
             (value_name(0x60, 0x0F), value_name(0x60, 0x99), value_name(0x72, 20)),
             ("DisplayPort 1".into(), "0x99".into(), "1.2".into())
         );
         assert_eq!(value_name(0x8D, 1), "Muted");
+        assert!(known_name(0xE2).is_none() && known_value_name(0x60, 0x99).is_none());
     }
 }

@@ -217,6 +217,12 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "display.revert" => Command::DisplayRevert,
         "display.undo" => Command::DisplayUndo,
         "display.reset" => Command::DisplayReset,
+        "display.preset.list" => Command::DisplayPresetList,
+        "display.preset.save" => Command::DisplayPresetSave { name: name_param(p)? },
+        "display.preset.update" => Command::DisplayPresetUpdate { id: id_param(p)? },
+        "display.preset.rename" => Command::DisplayPresetRename { id: id_param(p)?, name: name_param(p)? },
+        "display.preset.delete" => Command::DisplayPresetDelete { id: id_param(p)? },
+        "display.preset.apply" => Command::DisplayPresetApply { id: id_param(p)? },
         "brightness.get" => Command::BrightnessGet,
         "brightness.set" => ddc::brightness_set(p)?,
         "brightness.step" => ddc::brightness_step(p)?,
@@ -763,6 +769,12 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::DisplayRevert
         | Command::DisplayUndo
         | Command::DisplayReset
+        | Command::DisplayPresetList
+        | Command::DisplayPresetSave { .. }
+        | Command::DisplayPresetUpdate { .. }
+        | Command::DisplayPresetRename { .. }
+        | Command::DisplayPresetDelete { .. }
+        | Command::DisplayPresetApply { .. }
         | Command::BrightnessGet
         | Command::DdcCaps { .. }
         | Command::DdcValues { .. }
@@ -979,6 +991,49 @@ mod tests {
             assert_eq!(parse_request(&request, panel).map(|(_, c)| c), Ok(command.clone()));
             assert_eq!(parse_request(&request, own).map(|(_, c)| c), Ok(command));
             assert_eq!(parse_request(&request, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+        }
+    }
+
+    #[test]
+    fn display_presets_parse_and_belong_to_the_seam_window_and_seam_alone() {
+        let panel = Peer { panel: true, api_enabled: true, ..Peer::default() };
+        let anyone = Peer { api_enabled: true, ..Peer::default() };
+        let own = Peer { own_image: true, ..Peer::default() };
+        let assistant = Peer { mcp: true, mcp_on: true, api_enabled: true, assistants_edit: true, ..Peer::default() };
+        let line =
+            |method: &str, params: &str| format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
+        let id = || "ws_1".to_string();
+        let cases = [
+            ("display.preset.list", "{}", Command::DisplayPresetList),
+            ("display.preset.save", r#"{"name":" Night "}"#, Command::DisplayPresetSave { name: "Night".into() }),
+            ("display.preset.update", r#"{"id":"ws_1"}"#, Command::DisplayPresetUpdate { id: id() }),
+            (
+                "display.preset.rename",
+                r#"{"id":"ws_1","name":"Day"}"#,
+                Command::DisplayPresetRename { id: id(), name: "Day".into() },
+            ),
+            ("display.preset.delete", r#"{"id":"ws_1"}"#, Command::DisplayPresetDelete { id: id() }),
+            ("display.preset.apply", r#"{"id":"ws_1"}"#, Command::DisplayPresetApply { id: id() }),
+        ];
+        for (method, params, command) in cases {
+            let request = line(method, params);
+            assert_eq!(parse_request(&request, panel).map(|(_, c)| c), Ok(command.clone()), "{method}");
+            assert_eq!(parse_request(&request, own).map(|(_, c)| c), Ok(command), "{method}");
+            assert_eq!(parse_request(&request, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN), "{method}");
+            assert_eq!(parse_request(&request, assistant).map_err(|(_, e)| e.code), Err(FORBIDDEN), "{method}");
+        }
+        let bad = [
+            ("display.preset.save", "{}"),
+            ("display.preset.save", r#"{"name":"  "}"#),
+            ("display.preset.update", "{}"),
+            ("display.preset.rename", r#"{"id":"ws_1"}"#),
+            ("display.preset.rename", r#"{"name":"Day"}"#),
+            ("display.preset.delete", r#"{"id":3}"#),
+            ("display.preset.apply", "{}"),
+        ];
+        for (method, params) in bad {
+            let refused = parse_request(&line(method, params), panel).map_err(|(_, e)| e.code);
+            assert_eq!(refused, Err(INVALID_PARAMS), "{method} {params}");
         }
     }
 
@@ -1422,6 +1477,8 @@ mod tests {
             ("workspace.capture_preview", r#"{"into":"ws_1"}"#),
             ("workspace.capture_display", r#"{"id":"ws_1"}"#),
             ("workspace.set_default", r#"{"id":"ws_1"}"#),
+            ("display.preset.list", "{}"),
+            ("display.preset.apply", r#"{"id":"ws_1"}"#),
             ("window.fit", "{}"),
             ("window.stack_cycle", r#"{"dir":"next"}"#),
             ("window.stack", r#"{"on":true}"#),

@@ -343,6 +343,29 @@ pub enum Command {
     DisplayUndo,
     /// `display.reset`: put the screens back, from the tray, whatever state they are in.
     DisplayReset,
+    /// `display.preset.list`: this desk's display presets.
+    DisplayPresetList,
+    /// `display.preset.save`: a new preset of the screens as they are now, with the default checklist.
+    DisplayPresetSave {
+        name: String,
+    },
+    /// `display.preset.update`: read the screens again into a preset.
+    DisplayPresetUpdate {
+        id: String,
+    },
+    /// `display.preset.rename`
+    DisplayPresetRename {
+        id: String,
+        name: String,
+    },
+    /// `display.preset.delete`
+    DisplayPresetDelete {
+        id: String,
+    },
+    /// `display.preset.apply`: put a preset on the screens, with no window moved.
+    DisplayPresetApply {
+        id: String,
+    },
     /// `brightness.get`: each screen's brightness and how it is set.
     BrightnessGet,
     /// `brightness.set`: one screen's brightness, or with no `id` every screen's, in % from 0 to 100.

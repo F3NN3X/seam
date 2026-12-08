@@ -105,7 +105,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 use workspaces::{Ask, Closing, Minimized, closed, start_close, start_close_here, undo_minimize};
 use workspaces::{OnScreen, Via, copy_from_desk, move_workspace, step, step_add};
-use workspaces::{WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled};
+use workspaces::{WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled, presets};
 use workspaces::{Which, create_workspace, edit_workspace, start_add_window, start_group, window_planned};
 use workspaces::{
     apply_hotkeys, aside, capture_job, captured, choose_in_use, desk_workspaces, detected_in_use, drift_checked,
@@ -277,6 +277,10 @@ const HOTKEY_WORKSPACE: i32 = 100;
 /// workspaces', which stop below it, so the two ranges never meet.
 const HOTKEY_INPUT: i32 = 10_000;
 const INPUT_KEYS: usize = 64;
+/// One hotkey id per display preset on the desk, from here up to `PRESET_KEYS` of them, above the
+/// screens' input keys.
+const HOTKEY_PRESET: i32 = 11_000;
+const PRESET_KEYS: usize = seam::workspace::preset::MAX_PRESETS;
 const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 
 const ID_LINEUP: usize = 1;
@@ -309,6 +313,8 @@ const ID_INPUT: usize = 10_000;
 const ID_NIGHT_LIGHT: usize = 20_000;
 /// Put the screens back, below Night light.
 const ID_RESET_SCREENS: usize = 20_001;
+/// Menu ids of the presets in the Display presets submenu, from here up, `PRESET_KEYS` at most.
+const ID_PRESET: usize = 21_000;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -545,6 +545,12 @@ impl Asker {
         Asker { ctx, owner: app.hwnd.0 as isize }
     }
 
+    /// One that knows no screens and posts to no window, for a test of what is built around it.
+    #[cfg(test)]
+    pub(in crate::app) fn idle() -> Asker {
+        Asker { ctx: Ctx { ids: Vec::new(), by_key: BTreeMap::new() }, owner: 0 }
+    }
+
     /// The tray's window, which a thread posts to when it is done.
     pub(super) fn owner(&self) -> isize {
         self.owner

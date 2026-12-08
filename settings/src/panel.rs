@@ -196,6 +196,11 @@ pub struct Panel {
     /// The name field should take focus when it next draws.
     pub focus_name: bool,
     pub name_input: Entity<InputState>,
+    /// The name field on Screens is open for a new display preset or to rename one.
+    pub preset_naming: Option<pages::screens::presets::Naming>,
+    /// The preset name field should take focus when it next draws.
+    pub focus_preset_name: bool,
+    pub preset_input: Entity<InputState>,
     /// The workspace editor's open row, delay slider and app picker.
     pub editing: pages::workspace_editor::Editing,
     /// How the shown workspace's apps are doing, by workspace id, and the id being asked about.
@@ -323,6 +328,7 @@ impl Panel {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings and actions"));
         let command_list = cx.new(|cx| CommandState::new(window, cx));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Workspace name"));
+        let preset_input = cx.new(|cx| InputState::new(window, cx).placeholder("Preset name"));
         let shortcut_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Find a shortcut or a key"));
         let focus_picker = cx.new(|cx| ColorPickerState::new(window, cx));
         let pin_picker = cx.new(|cx| ColorPickerState::new(window, cx));
@@ -348,7 +354,7 @@ impl Panel {
         subscriptions.push(pages::workspaces::gap_subscription(&screen_gap, window, cx));
         subscriptions.extend(pages::zones::margins::subscriptions(&margins, window, cx));
         subscriptions.extend(field_subscriptions(
-            &name_input,
+            (&name_input, &preset_input),
             &focus_picker,
             &pin_picker,
             &search,
@@ -401,6 +407,9 @@ impl Panel {
             naming: false,
             focus_name: false,
             name_input,
+            preset_naming: None,
+            focus_preset_name: false,
+            preset_input,
             editing,
             status: None,
             asking_status: None,
@@ -518,7 +527,7 @@ fn slider_subscriptions(
 
 /// The name, colour and search fields.
 fn field_subscriptions(
-    name_input: &Entity<InputState>,
+    (name_input, preset_input): (&Entity<InputState>, &Entity<InputState>),
     focus_picker: &Entity<ColorPickerState>,
     pin_picker: &Entity<ColorPickerState>,
     search: &Entity<InputState>,
@@ -535,6 +544,11 @@ fn field_subscriptions(
         cx.subscribe_in(name_input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
                 pages::workspaces::finish_naming(this, window, cx);
+            }
+        }),
+        cx.subscribe_in(preset_input, window, |this, _, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                pages::screens::presets::finish_naming(this, window, cx);
             }
         }),
         cx.subscribe_in(focus_picker, window, |this, _, event: &ColorPickerEvent, window, cx| {

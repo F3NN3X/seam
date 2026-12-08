@@ -53,6 +53,7 @@ fn every_field_set() -> Value {
         "wallpaper": { "screens": { "m": { "path": "C:\\a.jpg" } } },
         "workspace_wallpapers": { "w": { "screens": { "m": { "path": "C:\\b.jpg", "fit": "tile" } } } },
         "screen_gap_mm": 4,
+        "display_presets": [{ "id": "ws_1", "name": "Night", "settings": { "screens": { "M/1": { "hdr": true } } } }],
     }))
     .unwrap();
     let config = Config {
@@ -134,6 +135,20 @@ fn screen_in_use_is_local() {
     let mine = json!({ "desks": { "sig": { "screen_in_use": { "m": { "workspace": "mine" } } } } });
     let theirs = json!({ "desks": { "sig": { "screen_in_use": { "m": { "workspace": "evil" } } } } });
     assert_eq!(join(&theirs, &mine)["desks"]["sig"]["screen_in_use"]["m"]["workspace"], "mine");
+}
+
+#[test]
+fn display_presets_stay_on_this_pc() {
+    let (shared, local) = split(&every_field_set());
+    assert!(shared["desks"]["sig"].get("display_presets").is_none());
+    assert_eq!(local["desks"]["sig"]["display_presets"][0]["settings"]["screens"]["M/1"]["hdr"], true);
+    // A file from the folder can't set this PC's screens either, and joining keeps this PC's.
+    let theirs = json!({ "desks": { "sig": { "display_presets": [{ "id": "evil", "name": "Evil" }] } } });
+    let mine = json!({ "desks": { "sig": { "display_presets": [{ "id": "mine", "name": "Mine" }] } } });
+    assert_eq!(join(&theirs, &mine)["desks"]["sig"]["display_presets"][0]["id"], "mine");
+    let mut taken = theirs.clone();
+    guard(&mut taken, &BTreeSet::new());
+    assert!(taken["desks"]["sig"].get("display_presets").is_none());
 }
 
 #[test]

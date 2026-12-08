@@ -151,6 +151,23 @@ unsafe fn add_input_menu(menu: HMENU, screens: &[ddc::Paired]) {
     }
 }
 
+/// "Display presets": a submenu of the desk's presets with their shortcuts, none while it has none.
+/// Ids run on from `ID_PRESET`.
+unsafe fn add_preset_menu(menu: HMENU, desk_presets: &[seam::workspace::preset::DisplayPreset]) {
+    if desk_presets.is_empty() {
+        return;
+    }
+    unsafe {
+        let Ok(sub) = CreatePopupMenu() else { return };
+        for (id, preset) in (ID_PRESET..).zip(desk_presets.iter().take(PRESET_KEYS)) {
+            add_text(sub, MF_STRING, id, &with_hint(&preset.name.replace('&', "&&"), hint(&preset.hotkey)));
+        }
+        if AppendMenuW(menu, MF_POPUP, sub.0 as usize, w!("Display presets")).is_err() {
+            let _ = DestroyMenu(sub);
+        }
+    }
+}
+
 /// Night light, checked while it is on, with its shortcut. None while Windows has no Night light to turn.
 unsafe fn add_night_menu(menu: HMENU, night: Option<seam::display::nightlight::Night>, keys: &seam::config::Hotkeys) {
     let Some(night) = night else { return };
@@ -198,6 +215,8 @@ pub(in crate::app) fn show_menu(app: &mut App) {
         // The list the menu shows is the one a click is read against, if screens change meanwhile.
         let inputs = ddc::paired_screens(app);
         add_input_menu(menu, &inputs);
+        let desk_presets = presets::desk_presets(app);
+        add_preset_menu(menu, &desk_presets);
         add_night_menu(menu, night::seen(), &app.cfg.hotkeys);
         add_text(menu, MF_STRING, ID_RESET_SCREENS, &with_hint("Reset screens", hint(&app.cfg.hotkeys.reset_screens)));
         // What Windows says now is read off the tray thread, for the next time the menu opens.
@@ -257,6 +276,11 @@ pub(in crate::app) fn show_menu(app: &mut App) {
             }
             ID_NIGHT_LIGHT => ddc::night_from_key(app),
             ID_RESET_SCREENS => displays::reset_from_key(app.hwnd),
+            id if (ID_PRESET..ID_PRESET + PRESET_KEYS).contains(&id) => {
+                if let Some(preset) = desk_presets.get(id - ID_PRESET) {
+                    presets::apply_from_key(app, &preset.id);
+                }
+            }
             id if ddc::is_input_menu(id) => {
                 if let Some(screen) = inputs.get(id - ID_INPUT) {
                     ddc::switch_from_key(app, &screen.key);

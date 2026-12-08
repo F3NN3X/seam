@@ -1,6 +1,6 @@
 //! Every shortcut the page lists, with its place on the page and in "Not set yet".
 
-use crate::pages::workspaces;
+use crate::pages::{screens, workspaces};
 use crate::panel::Panel;
 use seam::config::Hotkeys;
 
@@ -22,6 +22,8 @@ const WINDOW_TITLES: [&str; 12] = [
 
 /// Slots of the screens' input rows, past the other Displays rows.
 const INPUT_SLOT: usize = 2000;
+/// Slots of the display presets' rows, past the screens' input rows.
+const PRESET_SLOT: usize = 3000;
 
 /// The keys "Use suggested keys" tries first for an action, before any free one.
 const PREFERRED: &[(&str, &str)] = &[
@@ -128,8 +130,8 @@ impl Group {
 #[derive(Clone)]
 pub struct Item {
     pub title: String,
-    /// The key of `hotkeys` in the config, or `workspace:` and the workspace's id, or `input:` and
-    /// the key of the screen whose inputs it switches.
+    /// The key of `hotkeys` in the config, or `workspace:` and the workspace's id, or `preset:` and
+    /// the display preset's id, or `input:` and the key of the screen whose inputs it switches.
     pub action: String,
     pub combo: Option<String>,
     /// Numbers the row, so its buttons get ids of their own.
@@ -185,6 +187,11 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     for (n, (screen, prefs)) in paired.enumerate() {
         let title = format!("Switch screen {}'s input", screen.number);
         add(&title, &format!("input:{}", screen.key), prefs.input_hotkey.as_ref(), INPUT_SLOT + n, displays);
+    }
+    // One for each display preset on this desk, with no key until one is set.
+    for (n, preset) in screens::presets::on_desk(panel).iter().enumerate() {
+        let title = screens::presets::shortcut_title(&preset.name);
+        add(&title, &format!("preset:{}", preset.id), preset.hotkey.as_ref(), PRESET_SLOT + n, displays);
     }
     windows(keys, &mut add);
     let zones = (Section::Zones, Group::Zones);

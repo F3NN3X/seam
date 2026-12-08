@@ -612,6 +612,11 @@ pub struct Desk {
     /// screens meet (brief L, Q1). Left out while 0, and an older Seam drops it. Kept on this PC.
     #[serde(skip_serializing_if = "is_zero", deserialize_with = "lenient_gap")]
     pub screen_gap_mm: u32,
+    /// The desk's display presets: named sets of the screens' display settings, applied from the
+    /// tray, a shortcut or the Seam window. Left out while empty, and an older Seam drops them.
+    /// Kept on this PC, like a workspace's display settings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub display_presets: Vec<crate::workspace::preset::DisplayPreset>,
 }
 
 /// The widest "Space between screens", in mm.

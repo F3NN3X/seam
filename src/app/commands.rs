@@ -224,6 +224,21 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             }
             return;
         }
+        Command::DisplayPresetList => presets::list(app),
+        Command::DisplayPresetSave { name } => match presets::save(app, name, reply.clone()) {
+            Some(refusal) => refusal,
+            None => return,
+        },
+        Command::DisplayPresetUpdate { id } => match presets::update(app, &id, reply.clone()) {
+            Some(refusal) => refusal,
+            None => return,
+        },
+        Command::DisplayPresetRename { id, name } => presets::rename(app, &id, &name),
+        Command::DisplayPresetDelete { id } => presets::delete(app, &id),
+        Command::DisplayPresetApply { id } => match presets::apply(app, &id, panel, Some(reply.clone()), false) {
+            Some(refusal) => refusal,
+            None => return,
+        },
         Command::BrightnessGet => return ask_screens(app, ddc::Work::Get, reply),
         Command::BrightnessSet { id, level } => return ask_screens(app, ddc::Work::Set { id, level }, reply),
         Command::BrightnessStep { up } => {

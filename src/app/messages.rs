@@ -686,6 +686,14 @@ unsafe fn on_hotkey(id: i32) {
                     }
                 });
             }
+            slot if (HOTKEY_PRESET..HOTKEY_PRESET + PRESET_KEYS as i32).contains(&slot) => {
+                with_app(|a| {
+                    let action = a.bound.iter().find(|(id, ..)| *id == slot).map(|(_, action, _)| action.clone());
+                    if let Some(id) = action.as_deref().and_then(|action| action.strip_prefix("preset:")) {
+                        presets::apply_from_key(a, id);
+                    }
+                });
+            }
             slot if ddc::is_workspace_key(slot) => {
                 with_app(|a| {
                     let action = a.bound.iter().find(|(id, ..)| *id == slot).map(|(_, action, _)| action.clone());

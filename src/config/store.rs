@@ -274,6 +274,8 @@ impl Config {
                 crate::workspace::display::without_display(&crate::workspace::clean_imported_items(&typed))
             };
             desk.workspaces = clean(&desk.workspaces);
+            // They name this PC's screens by serial number, as a workspace's display settings do.
+            desk.display_presets.clear();
             // The last session never saves them, so one in a file is dropped too.
             if let Some(session) = desk.last_session.take() {
                 desk.last_session = crate::workspace::without_items(&clean(&[session])).pop();

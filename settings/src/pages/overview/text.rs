@@ -263,8 +263,9 @@ pub fn remap_row(state: &State, enabled: bool) -> RemapRow {
         }
         about
     };
-    // Nothing to pause while Seam waits, or while no border is lined up to remap.
-    let idle = aside || (state.remap == Remap::OffNoBorders && !state.paused);
+    // Nothing to pause while Seam waits, or while no border is lined up to remap. While all of Seam is
+    // paused the button's action would turn the remap setting off, not resume, so it isn't offered.
+    let idle = aside || state.paused || state.remap == Remap::OffNoBorders;
     let button = (!idle).then_some(if enabled { "Pause remap" } else { "Resume remap" });
     RemapRow { status, about, button, page: if aside { Page::Windows } else { Page::Displays } }
 }
@@ -528,7 +529,8 @@ mod tests {
         assert_eq!((paused.status.word, paused.button), ("Paused", Some("Resume remap")));
         let mut whole = desk(Remap::On, &lined);
         whole.paused = true;
-        assert_eq!(remap_row(&whole, true).status.word, "Paused");
+        let whole = remap_row(&whole, true);
+        assert_eq!((whole.status.word, whole.button), ("Paused", None));
         let bare = remap_row(&desk(Remap::OffNoBorders, &[BorderState::NotLinedUp]), true);
         assert_eq!((bare.status.word, bare.button), ("Not lined up", None));
         assert_eq!(bare.about, "Office desk, 2 screens, 1 not lined up");

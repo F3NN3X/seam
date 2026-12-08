@@ -361,7 +361,7 @@ impl Saver {
                 let backups = seam::config::backup::health();
                 let went_on = latest.save_turn(|saved| sync::saved(hwnd, saved, generation)) && held;
                 if went_on || seam::config::backup::health() != backups {
-                    sync::post(hwnd);
+                    backups_changed(hwnd);
                 }
             }
         });
@@ -637,6 +637,11 @@ fn arm_hook(app: &App) {
     hook::enable(false);
     let resist = app.cfg.pointer.edge_resistance_px > 0 && app.mons.len() > 1;
     hook::enable(remapping(app) && (!app.links.is_empty() || resist));
+}
+
+/// How backups have gone changed, so the state is published again. Callable from any thread.
+pub fn backups_changed(hwnd: isize) {
+    sync::post(hwnd);
 }
 
 fn unix_now() -> u64 {

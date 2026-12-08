@@ -182,6 +182,10 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     let header = ui::page_header("Overview", "What Seam is doing now, and what needs you", None, p, cx);
     let page = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
     let Some(state) = panel.state.clone() else {
+        // Still connecting: the header alone, until the first try has an answer.
+        if !panel.link_tried {
+            return page;
+        }
         let start =
             ui::primary("start-overview", "Start").on_click(cx.listener(|_, _, _, cx| crate::restart_panel(cx)));
         return page.child(ui::note("Seam isn't running. Start it to see this page", Some(start), p));

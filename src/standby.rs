@@ -180,16 +180,21 @@ pub fn check() -> bool {
         Seen::Keep => changed,
         Seen::Full(why) => {
             follow(Some(foreground));
+            let before = WATCHED.load(Ordering::SeqCst);
             // A window that is already gone has nothing to follow, and isn't full screen.
             if !watch(Some(foreground)) {
                 return leave() || changed;
             }
             let entered = !FULL_SCREEN.swap(true, Ordering::SeqCst);
-            if entered {
+            // Another full-screen app taking over from one is a change too: the name follows the window.
+            let other_app = before != foreground.0 as isize;
+            if entered || other_app {
                 *FULL_APP.lock().unwrap_or_else(|e| e.into_inner()) = winutil::app_name(foreground);
+            }
+            if entered {
                 log::info!("full-screen app in front ({why}): Seam steps aside, {}", describe(foreground));
             }
-            changed || entered
+            changed || entered || other_app
         }
         Seen::Not => {
             follow(Some(foreground));

@@ -55,6 +55,7 @@ impl Panel {
                 let Ok((client, events, state, config)) = session else {
                     let linked = this.update(cx, |this, cx| {
                         this.client = None;
+                        this.link_tried = true;
                         this.levels.clear_sending();
                         this.moving = false;
                         this.set_state(None);
@@ -76,6 +77,7 @@ impl Panel {
                         return false;
                     }
                     this.was_linked = true;
+                    this.link_tried = true;
                     this.client = Some(client.clone());
                     this.levels.clear_sending();
                     this.moving = false;
@@ -136,6 +138,10 @@ impl Panel {
                                 || this.display_until.is_some())
                         {
                             pages::screens::refresh(this, window, cx);
+                        }
+                        // Night light has no event of its own, so Overview looks again with each state.
+                        if event.kind == "state.changed" && this.page == Page::Overview {
+                            pages::night_and_timing::read_night(this, window, cx);
                         }
                         match event.kind.as_str() {
                             "display.outcome" => {

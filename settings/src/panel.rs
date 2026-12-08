@@ -292,6 +292,8 @@ pub struct Panel {
     pub saves_warned: bool,
     /// The tray was reachable earlier, so a reconnect means a new tray.
     was_linked: bool,
+    /// The first try to reach the tray has ended, whether or not it got through.
+    pub link_tried: bool,
     /// First-run setup, while its dialog is the one the window opened.
     setup: Option<Rc<setup::Setup>>,
     _link: Task<()>,
@@ -456,6 +458,7 @@ impl Panel {
             all_backups: false,
             saves_warned: false,
             was_linked: false,
+            link_tried: false,
             setup: None,
             _link: Task::ready(()),
             _subscriptions: subscriptions,

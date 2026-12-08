@@ -459,3 +459,17 @@ fn a_failed_backup_is_remembered_until_the_next_one_is_written() {
     assert!(now.failed.is_some() && now.last_good.is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn creating_a_backup_notes_a_missing_file_and_then_a_good_one() {
+    let health = Mutex::new(Health::default());
+    let dir = scratch("create-health");
+    let config = dir.join("config.json");
+    assert!(create_in_with(&health, &dir, &config, None, (Reason::Manual, None), at(8, 0, 0)).is_err());
+    assert_eq!(health.lock().unwrap().failed.as_ref().map(|f| f.reason), Some(Reason::Manual));
+    std::fs::write(&config, "{}").unwrap();
+    let good = create_in_with(&health, &dir, &config, None, (Reason::Manual, None), at(8, 1, 0)).unwrap();
+    let now = health.lock().unwrap().clone();
+    assert_eq!((now.failed, now.last_good), (None, Some(good.made_at)));
+    let _ = std::fs::remove_dir_all(&dir);
+}

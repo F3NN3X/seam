@@ -368,11 +368,23 @@ fn create_in(
     made: (Reason, Option<&str>),
     at: Stamp,
 ) -> Result<Backup, String> {
+    create_in_with(&HEALTH, dir, config, shared, made, at)
+}
+
+/// `create_in`, noting how it went in `health`.
+fn create_in_with(
+    health: &Mutex<Health>,
+    dir: &Path,
+    config: &Path,
+    shared: Option<&Value>,
+    made: (Reason, Option<&str>),
+    at: Stamp,
+) -> Result<Backup, String> {
     let made_by = made.0;
     let result = on_disk(config).map_err(|e| e.to_string()).and_then(|(value, original)| {
         write_in(dir, Kept { config: &value, original: original.as_deref() }, shared, made, at)
     });
-    noted(result, made_by, at)
+    noted_in(health, result, made_by, at)
 }
 
 /// A backup that couldn't be made, for the Seam window to say so.
@@ -439,12 +451,14 @@ pub(super) fn keep_unreadable(dir: &Path, kept: Kept<'_>) -> Result<(), String> 
     if kept_before {
         return Ok(());
     }
-    write_in(dir, kept, None, (Reason::Unreadable, None), Stamp::now()).map(|_| ())
+    let at = Stamp::now();
+    noted(write_in(dir, kept, None, (Reason::Unreadable, None), at), Reason::Unreadable, at).map(|_| ())
 }
 
 /// Keep the file as it was before a newer Seam moved it forward.
 pub(super) fn keep_schema(dir: &Path, config: &Value) {
-    if let Err(e) = write_in(dir, Kept::json(config), None, (Reason::Schema, None), Stamp::now()) {
+    let at = Stamp::now();
+    if let Err(e) = noted(write_in(dir, Kept::json(config), None, (Reason::Schema, None), at), Reason::Schema, at) {
         log::info!("backup before the settings upgrade not written: {e}");
     }
 }

@@ -361,6 +361,7 @@ impl Panel {
             return;
         }
         self.asking_status = Some(id.clone());
+        self.asking_after = (self.edits_answered == self.edits_sent).then_some(self.edits_sent);
         let params = json!({ "id": id });
         let answer = cx.background_executor().spawn(async move {
             let mut client = client.lock().ok()?;
@@ -379,6 +380,7 @@ impl Panel {
                 let changed = this.status != next || this.last_switch != last;
                 this.last_switch = last;
                 this.status = next;
+                this.status_after = this.asking_after.take();
                 if std::mem::take(&mut this.status_again) {
                     this.ask_status(cx);
                 }

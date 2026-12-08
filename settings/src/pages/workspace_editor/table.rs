@@ -403,19 +403,10 @@ fn tooltip_text(title: &str, window_title: Option<&str>, path: &str) -> String {
     }
 }
 
-/// Whether a row in this state has a window that Show window can bring to the front.
+/// Whether a row in this state has a window that Show window can bring to the front. A row on
+/// another screen or workspace sits out of the matching, so no window is found for it.
 fn has_window(state: Option<RowState>) -> bool {
-    matches!(
-        state,
-        Some(
-            RowState::InPlace
-                | RowState::Moved
-                | RowState::Minimized
-                | RowState::CantMove
-                | RowState::OtherScreen
-                | RowState::OtherWorkspace
-        )
-    )
+    matches!(state, Some(RowState::InPlace | RowState::Moved | RowState::Minimized | RowState::CantMove))
 }
 
 /// The app's name, and under it where it runs from, how many windows, and whether a switch starts it.
@@ -684,10 +675,10 @@ mod tests {
     #[test]
     fn show_window_is_for_rows_with_a_window() {
         use RowState::*;
-        for state in [InPlace, Moved, Minimized, CantMove, OtherScreen, OtherWorkspace] {
+        for state in [InPlace, Moved, Minimized, CantMove] {
             assert!(has_window(Some(state)), "{state:?}");
         }
-        for state in [NotRunning, Background, Off] {
+        for state in [NotRunning, Background, Off, OtherScreen, OtherWorkspace] {
             assert!(!has_window(Some(state)), "{state:?}");
         }
         assert!(!has_window(None));

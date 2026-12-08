@@ -6,7 +6,8 @@ use crate::pages::app_picker;
 use crate::pages::workspaces::all;
 use crate::panel::{error_text, refusal};
 use gpui_kit::component::notification::Notification;
-use serde_json::json;
+use seam::api::CallError;
+use serde_json::{Value, json};
 use std::rc::Rc;
 
 // ---- Saving
@@ -30,18 +31,37 @@ type Then = Box<dyn FnOnce(&mut Panel, &mut Window, &mut Context<Panel>)>;
 fn send(panel: &mut Panel, ws: Workspace, then: Option<Then>, window: &mut Window, cx: &mut Context<Panel>) {
     show_locally(panel, &ws);
     cx.notify();
+    // The row states the tray gave are for the rows as they were.
+    panel.edits_sent += 1;
+    let sent_as = panel.edits_sent;
     // `zones` is sent even when empty, or the tray keeps the layouts it has.
     let mut sent = workspace::to_value(&ws);
     sent["zones"] = json!(ws.zones);
     let params = json!({ "id": ws.id, "workspace": sent });
-    panel.call("workspace.update", params, window, cx, move |panel, result, window, cx| match (result, then) {
+    panel.call("workspace.update", params, window, cx, move |panel, result, window, cx| {
+        panel.edits_answered = panel.edits_answered.max(sent_as);
+        answered(panel, result, then, window, cx);
+        // The rows' states are asked again for the rows as they are now.
+        panel.ask_status(cx);
+    });
+}
+
+/// The tray answered an edit: a refusal puts the file's back, else what was to follow runs.
+fn answered(
+    panel: &mut Panel,
+    result: Result<Value, CallError>,
+    then: Option<Then>,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) {
+    match (result, then) {
         (Err(e), _) => {
             window.push_notification(refusal("Workspace left as it was", &error_text(&e)), cx);
             panel.reload_config(window, cx);
         }
         (Ok(_), Some(then)) => then(panel, window, cx),
         (Ok(_), None) => panel.reload_config(window, cx),
-    });
+    }
 }
 
 /// Change one workspace of this desk. It shows at once and the tray has the last
@@ -282,8 +302,12 @@ pub fn not_open_rows(states: &[Option<RowState>]) -> Vec<usize> {
     states.iter().enumerate().filter(|(_, state)| closed(state)).map(|(i, _)| i).collect()
 }
 
-/// The rows of the workspace that aren't open, as the tray last said.
+/// The rows of the workspace that aren't open, as the tray last said. None while an edit is on its
+/// way or its states haven't been asked again since, as they may name other rows.
 pub fn not_open_in(panel: &Panel, ws: &Workspace) -> Vec<usize> {
+    if panel.status_after != Some(panel.edits_sent) {
+        return Vec::new();
+    }
     let states: Vec<Option<RowState>> = (0..ws.windows.len()).map(|i| row_state(panel, ws, i)).collect();
     not_open_rows(&states)
 }

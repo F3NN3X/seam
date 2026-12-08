@@ -199,6 +199,13 @@ pub struct Panel {
     pub status: Option<(String, Vec<RowStatus>)>,
     pub asking_status: Option<String>,
     status_again: bool,
+    /// Workspace edits sent to the tray, and how many of them it has answered.
+    pub edits_sent: u64,
+    pub edits_answered: u64,
+    /// The edits `status` was asked after, when all sent had been answered: it is current while
+    /// that is still `edits_sent`.
+    pub status_after: Option<u64>,
+    asking_after: Option<u64>,
     /// What the tray and the disk say about the screens' pictures (brief K).
     pub wallpaper: pages::workspaces::WallpaperView,
     /// The topic the Help page shows, as an index into `help::TOPICS`. `None` shows the topic grid.
@@ -394,6 +401,10 @@ impl Panel {
             status: None,
             asking_status: None,
             status_again: false,
+            edits_sent: 0,
+            edits_answered: 0,
+            status_after: None,
+            asking_after: None,
             wallpaper: Default::default(),
             help_topic: None,
             focus_picker,

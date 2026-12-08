@@ -592,10 +592,24 @@ pub fn install_main(version: &str) -> i32 {
     i32::from(install(version).is_err())
 }
 
+/// A backup before the installer failed. This headless run has no log, so it goes in the state file,
+/// where About shows it, as an install's failure does.
+fn not_backed_up(why: &str) {
+    let error = format!("Your settings couldn't be backed up before the update: {why}");
+    let _ = updates::write(&UpdateFile { error: Some(error), ..updates::read() });
+}
+
+fn error_text(e: &CallError) -> String {
+    match e {
+        CallError::Rpc(e) => e.message.clone(),
+        CallError::Io(e) => e.to_string(),
+    }
+}
+
 /// `seam-settings.exe --quit-tray`, for the installer. Exits 0 when Seam quit or
 /// wasn't running, 1 when it didn't close in time, 2 when it couldn't be asked
 /// while it is still running. The installer is updating Seam, so the settings are backed up first,
-/// as far as that can be: the installer runs either way, so a backup that fails is only logged.
+/// as far as that can be: the installer runs either way, so a backup that fails is only noted.
 pub fn quit_main() -> i32 {
     let update = json!({ "reason": "update" });
     let Ok(mut tray) = Client::connect("seam-settings", None) else {
@@ -605,12 +619,12 @@ pub fn quit_main() -> i32 {
         if Config::path().exists()
             && let Err(e) = backup::create(Reason::Update, None)
         {
-            log::info!("backup before the installer not written: {e}");
+            not_backed_up(&e);
         }
         return 0;
     };
     if let Err(e) = tray.call("backup.create", update) {
-        log::info!("backup before the installer not written: {e:?}");
+        not_backed_up(&error_text(&e));
     }
     let pid = tray.call("app.info", Value::Null).ok().and_then(|i| i["pid"].as_u64());
     let Some(pid) = pid.and_then(|pid| u32::try_from(pid).ok()) else { return 2 };

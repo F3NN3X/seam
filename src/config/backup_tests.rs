@@ -121,6 +121,8 @@ fn an_id_is_a_plain_name_in_the_folder() {
         "Com1.json",
         "LPT9.backup.json",
         "aux .json",
+        "COM¹.json",
+        "lpt³.json",
     ];
     for id in refused {
         assert!(path_of(&dir, id).is_err(), "{id:?}");
@@ -245,10 +247,45 @@ fn a_write_takes_its_name_first_and_stale_temp_files_go() {
         (dir.join("2026-12-07_090000_daily.4242.json.tmp"), dir.join("2026-12-08_090000_daily.42.json.tmp"));
     std::fs::write(&old, b"half").unwrap();
     std::fs::write(&new, b"half").unwrap();
+    // So does an empty name a crash left taken, but not a fresh one, and never a file with something in it.
+    let (old_claim, new_claim, old_junk) =
+        (dir.join("2026-12-07_090000_manual.json"), dir.join("2026-12-08_090000_manual.json"), dir.join("notes.json"));
+    std::fs::write(&old_claim, b"").unwrap();
+    std::fs::write(&new_claim, b"").unwrap();
+    std::fs::write(&old_junk, b"mine").unwrap();
     let two_days_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 24 * 60 * 60);
-    std::fs::File::options().write(true).open(&old).unwrap().set_modified(two_days_ago).unwrap();
+    for file in [&old, &old_claim, &old_junk] {
+        std::fs::File::options().write(true).open(file).unwrap().set_modified(two_days_ago).unwrap();
+    }
     prune_locked(&dir);
     assert!(!old.exists() && new.exists());
+    assert!(!old_claim.exists() && new_claim.exists() && old_junk.exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_file_that_didnt_load_is_kept_once_and_the_oldest_copy_always_stays() {
+    let dir = scratch("unreadable-cap");
+    let (first, second) = (json!({ "a": 1 }), json!({ "a": 2 }));
+    keep_unreadable(&dir, Kept::json(&first)).unwrap();
+    keep_unreadable(&dir, Kept::json(&second)).unwrap();
+    // Going back to the first file, as switching between two Seams does, keeps no third copy.
+    keep_unreadable(&dir, Kept::json(&first)).unwrap();
+    keep_unreadable(&dir, Kept::bytes(b"not json")).unwrap();
+    keep_unreadable(&dir, Kept::bytes(b"not json")).unwrap();
+    assert_eq!(list_in(&dir).len(), 3);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let dir = scratch("unreadable-cap");
+    for second in 0..55 {
+        made(&dir, &json!({ "n": second }), Reason::Unreadable, at(8, 0, second));
+    }
+    let left = ids(&dir);
+    assert_eq!(left.len(), 51);
+    assert_eq!(left.last().map(String::as_str), Some("2026-12-08_114700_unreadable.json"));
+    assert_eq!(left.first().map(String::as_str), Some("2026-12-08_114754_unreadable.json"));
+    assert!(!left.iter().any(|id| id == "2026-12-08_114704_unreadable.json"));
+    assert!(left.iter().any(|id| id == "2026-12-08_114705_unreadable.json"));
     let _ = std::fs::remove_dir_all(dir);
 }
 

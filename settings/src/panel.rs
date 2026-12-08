@@ -278,6 +278,8 @@ pub struct Panel {
     pub asking_backups: bool,
     /// "Show all" under Backups: every backup, not only the newest.
     pub all_backups: bool,
+    /// General said on this visit that changes aren't being saved.
+    pub saves_warned: bool,
     /// The tray was reachable earlier, so a reconnect means a new tray.
     was_linked: bool,
     /// First-run setup, while its dialog is the one the window opened.
@@ -439,6 +441,7 @@ impl Panel {
             backups: None,
             asking_backups: false,
             all_backups: false,
+            saves_warned: false,
             was_linked: false,
             setup: None,
             _link: Task::ready(()),

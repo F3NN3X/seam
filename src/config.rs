@@ -543,6 +543,9 @@ impl Default for SignIn {
 }
 
 /// One set of screens and everything that belongs to it.
+///
+/// Keep it a plain derived struct, with no `flatten` or `alias`: `config::lenient` reads its field
+/// names from serde to find the keys a newer Seam added.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Desk {
@@ -771,6 +774,10 @@ impl Desk {
     }
 }
 
+/// Everything in `config.json`.
+///
+/// Keep it a plain derived struct, with no `flatten` or `alias`: `config::lenient` reads its field
+/// names from serde to find the keys a newer Seam added.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {

@@ -80,6 +80,7 @@ impl Panel {
         if page == Page::General {
             self.backups = None;
             self.all_backups = false;
+            self.saves_warned = false;
         }
         if page == Page::Displays {
             self.ease_on = seam::ease::is_on();

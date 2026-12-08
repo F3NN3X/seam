@@ -874,7 +874,7 @@ pub const TOPICS: &[Topic] = &[
                 "Whenever you click **Back up now**",
             ]),
             Text(
-                "Seam keeps the last 20 made before a change and the last 7 daily ones. The ones you make stay until you delete them, and the ones of settings that didn't load always stay.",
+                "Seam keeps the last 20 made before a change and the last 7 daily ones. The ones you make stay until you delete them, and of settings that didn't load the newest 50 and the first one stay.",
             ),
             Text(
                 "**Restore this backup…** in a backup's menu puts those settings back. Your current settings are backed up first. A backup from an older Seam is brought up to date, and one from a newer Seam leaves out the settings this version doesn't know. With your settings in a folder, your other PCs get the restored settings too.",

@@ -66,7 +66,7 @@ fn inbox() -> std::sync::MutexGuard<'static, Inbox> {
     INBOX.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn post(hwnd: isize) {
+pub(super) fn post(hwnd: isize) {
     unsafe {
         let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_APP_SYNC, WPARAM(0), LPARAM(0));
     }

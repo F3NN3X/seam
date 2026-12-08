@@ -1,11 +1,55 @@
 //! Where the file lives, and reading, importing and saving it.
 
 use super::*;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
 
-/// Set when the start-up load couldn't keep any copy of a file that didn't load whole: a save would
-/// lose what this Seam can't read, so none happens this session.
-static SAVES_HELD: AtomicBool = AtomicBool::new(false);
+/// Files a load couldn't keep any copy of although they didn't load whole, with their bytes: a save
+/// would lose what this Seam can't read, so none happens until a copy is kept. By path, as a test's
+/// file is never the real one.
+static HELD: Mutex<Vec<(PathBuf, Vec<u8>)>> = Mutex::new(Vec::new());
+
+fn held() -> MutexGuard<'static, Vec<(PathBuf, Vec<u8>)>> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn hold(p: &Path, bytes: &[u8]) {
+    let mut held = held();
+    held.retain(|(path, _)| path != p);
+    held.push((p.to_path_buf(), bytes.to_vec()));
+}
+
+pub(super) fn is_held(p: &Path) -> bool {
+    held().iter().any(|(path, _)| path == p)
+}
+
+/// The most copies kept beside `config.json` when the backups folder can't be written.
+const MAX_BESIDE: usize = 10;
+
+/// A copy of a file that didn't load whole: in the backups folder, or beside it when that can't be
+/// written. Where it went, or why it went nowhere.
+fn keep_copy(p: &Path, bytes: &[u8]) -> Result<String, String> {
+    let value = serde_json::from_slice::<serde_json::Value>(bytes).ok();
+    let kept = value.as_ref().map_or(backup::Kept::bytes(bytes), backup::Kept::json);
+    let Err(first) = backup::keep_unreadable(&p.with_file_name(backup::DIR), kept) else {
+        return Ok("the backups folder".to_string());
+    };
+    keep_beside(p, bytes).map(|to| to.display().to_string()).map_err(|e| format!("{first}, and beside it: {e}"))
+}
+
+/// Whether saves to `p` may go on: none is held, or a copy kept now lets them.
+fn may_save(p: &Path) -> bool {
+    let Some(bytes) = held().iter().find(|(path, _)| path == p).map(|(_, bytes)| bytes.clone()) else {
+        return true;
+    };
+    match keep_copy(p, &bytes) {
+        Ok(kept) => {
+            log::info!("config.json is kept in {kept} now, so saving goes on");
+            held().retain(|(path, _)| path != p);
+            true
+        }
+        Err(_) => false,
+    }
+}
 
 /// What the tray's start-up load came to.
 pub(super) struct Loaded {
@@ -22,15 +66,16 @@ impl Loaded {
     }
 }
 
-/// `config.json.<what>`, then `config.json.<what>.2` and on, for a copy that never replaces another.
-fn numbered<'a>(p: &'a Path, what: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+/// `config.json.<what>`, then `config.json.<what>.2` and on up to `most`, for a copy that never replaces another.
+fn numbered<'a>(p: &'a Path, what: &'a str, most: usize) -> impl Iterator<Item = PathBuf> + 'a {
     let first = p.with_extension(format!("json.{what}"));
-    std::iter::once(first).chain((2..100).map(move |n| p.with_extension(format!("json.{what}.{n}"))))
+    std::iter::once(first).chain((2..=most).map(move |n| p.with_extension(format!("json.{what}.{n}"))))
 }
 
 /// A copy of the file beside it, under a name nothing has, for when the backups folder can't be written.
+/// At most `MAX_BESIDE` of them: past that saves are held.
 fn keep_beside(p: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    for name in numbered(p, "unreadable") {
+    for name in numbered(p, "unreadable", MAX_BESIDE) {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&name) {
             Ok(mut file) => {
                 std::io::Write::write_all(&mut file, bytes)?;
@@ -58,13 +103,15 @@ impl Config {
 
     /// The tray's start-up load, with what to log about it once the log is on. Only the tray loads
     /// this way: a file that didn't load whole is backed up first, and one that isn't JSON is set aside.
-    /// When no copy of such a file could be kept, nothing is saved for the rest of the session.
+    /// When no copy of such a file could be kept, nothing is saved until one is (see `save_turn`).
     pub fn load() -> (Config, Vec<String>) {
         let loaded = Self::load_noted(&Self::path());
-        if loaded.hold_saves {
-            SAVES_HELD.store(true, Ordering::Relaxed);
-        }
         (loaded.config, loaded.notes)
+    }
+
+    /// Saves are held because no copy of a file that didn't load whole could be kept yet.
+    pub fn saves_held() -> bool {
+        is_held(&Self::path())
     }
 
     #[cfg(test)]
@@ -73,6 +120,7 @@ impl Config {
     }
 
     pub(super) fn load_noted(p: &Path) -> Loaded {
+        held().retain(|(path, _)| path != p);
         let Ok(bytes) = std::fs::read(p) else { return Loaded::clean(Config::default()) };
         let backups = p.with_file_name(backup::DIR);
         let parsed = match lenient::parse(&bytes) {
@@ -91,10 +139,11 @@ impl Config {
             match keep_beside(p, &bytes) {
                 Ok(kept) => loaded.notes.push(format!("config.json was kept as {} instead", kept.display())),
                 Err(e) => {
-                    loaded.notes.push(format!(
-                        "no copy of config.json kept ({e}), so nothing is saved until Seam starts again"
-                    ));
+                    loaded
+                        .notes
+                        .push(format!("no copy of config.json kept ({e}), so nothing is saved until one can be"));
                     loaded.hold_saves = true;
+                    hold(p, &bytes);
                 }
             }
         }
@@ -116,7 +165,7 @@ impl Config {
         if let Err(e) = &backed_up {
             loaded.notes.push(format!("backup of config.json not written: {e}"));
         }
-        let free = numbered(p, "corrupt").find(|name| std::fs::symlink_metadata(name).is_err());
+        let free = numbered(p, "corrupt", 99).find(|name| std::fs::symlink_metadata(name).is_err());
         let moved = free.ok_or_else(|| std::io::Error::other("no free name")).and_then(|to| {
             std::fs::rename(p, &to)?;
             Ok(to)
@@ -128,8 +177,9 @@ impl Config {
             Err(e) => loaded.notes.push(format!("config.json isn't a config and couldn't be set aside ({e}): {why}")),
         }
         if backed_up.is_err() && moved.is_err() {
-            loaded.notes.push("no copy of config.json kept, so nothing is saved until Seam starts again".to_string());
+            loaded.notes.push("no copy of config.json kept, so nothing is saved until one can be".to_string());
             loaded.hold_saves = true;
+            hold(p, bytes);
         }
         let folder = serde_json::from_slice::<serde_json::Value>(bytes)
             .ok()
@@ -227,15 +277,32 @@ impl Config {
         Ok(c)
     }
 
-    /// Write `config.json`, unless the start-up load holds saves (see `load`).
+    /// Write `config.json`, unless saves are held (see `load`).
     pub fn save(&self) {
-        if SAVES_HELD.load(Ordering::Relaxed) {
-            return;
-        }
         self.save_to(&Self::path());
     }
 
+    /// The save thread's turn: the daily backup, the save, then `pushed`, which writes the settings
+    /// folder. None of it while saves are held, and each turn first tries again to keep a copy of the file
+    /// that held them. False when the turn was held.
+    pub fn save_turn(&self, pushed: impl FnOnce(&Config)) -> bool {
+        self.save_turn_at(&Self::path(), backup::daily, pushed)
+    }
+
+    pub(super) fn save_turn_at(&self, p: &Path, daily: impl FnOnce(), pushed: impl FnOnce(&Config)) -> bool {
+        if !may_save(p) {
+            return false;
+        }
+        daily();
+        self.save_to(p);
+        pushed(self);
+        true
+    }
+
     pub(super) fn save_to(&self, p: &Path) {
+        if is_held(p) {
+            return;
+        }
         if let Some(dir) = p.parent() {
             let _ = std::fs::create_dir_all(dir);
         }

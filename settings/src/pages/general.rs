@@ -182,6 +182,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     );
     let files = files_section(panel, debug_log, p, cx);
     let backups = backups::section(panel, p, cx);
+    backups::warn_if_held(panel, window, cx);
     let header = ui::page_title(
         "General",
         "How Seam starts, works with other apps, and where it keeps its files",

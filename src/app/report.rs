@@ -133,6 +133,7 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
         stacks: snap::stacks().into_iter().filter_map(stack).collect(),
         tiling: tiling::tiling_state(app),
         config_sync: state::ConfigSync { state: seam::config::folder::state() },
+        saves_held: Config::saves_held(),
     };
     Snapshot { state, config: serde_json::to_value(&app.cfg).unwrap_or_default() }
 }

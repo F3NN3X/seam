@@ -165,6 +165,19 @@ fn menu(i: usize, backup: &Backup, title: &str, cx: &mut Context<Panel>) -> AnyE
         .into_any_element()
 }
 
+/// Once a visit, while the tray holds saves: nothing changed here is kept.
+pub(super) fn warn_if_held(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    if panel.saves_warned || !panel.state.as_ref().is_some_and(|s| s.saves_held) {
+        return;
+    }
+    panel.saves_warned = true;
+    // After this frame: a notice can't be added while the window draws.
+    window.defer(cx, |window, cx| {
+        let why = "Changes aren't being saved because Seam couldn't keep a copy of your old settings";
+        window.push_notification(refusal("Settings not saved", why), cx);
+    });
+}
+
 /// A line in the card that isn't a setting, such as the empty state.
 fn line(child: impl IntoElement) -> AnyElement {
     div()

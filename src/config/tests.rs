@@ -354,16 +354,135 @@ fn a_file_that_didnt_load_is_kept_beside_it_when_the_backups_folder_cant_be_writ
 fn saves_are_held_when_no_copy_of_a_file_that_didnt_load_can_be_kept() {
     let p = scratch("no-copy", br#"{"version": 2, "tray_click": "something_new"}"#);
     std::fs::write(p.with_file_name(backup::DIR), b"").unwrap();
-    // Every name beside it is taken.
+    // All ten names beside it are taken.
     std::fs::write(p.with_extension("json.unreadable"), b"older").unwrap();
-    for n in 2..100 {
+    for n in 2..=10 {
         std::fs::write(p.with_extension(format!("json.unreadable.{n}")), b"older").unwrap();
     }
     let loaded = Config::load_noted(&p);
-    assert!(loaded.hold_saves);
+    assert!(loaded.hold_saves && store::is_held(&p));
     assert!(loaded.notes.iter().any(|n| n.contains("nothing is saved")), "{:?}", loaded.notes);
     assert_eq!(std::fs::read(p.with_extension("json.unreadable")).unwrap(), b"older");
+    assert!(!p.with_extension("json.unreadable.11").exists());
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+/// A config.json that didn't load, with no backups folder and no free name beside it: saves are held.
+fn held_file(name: &str) -> (PathBuf, Vec<u8>) {
+    let bytes = br#"{"version": 2, "tray_click": "something_new", "enabled": false}"#.to_vec();
+    let p = scratch(name, &bytes);
+    std::fs::write(p.with_file_name(backup::DIR), b"").unwrap();
+    std::fs::write(p.with_extension("json.unreadable"), b"older").unwrap();
+    for n in 2..=10 {
+        std::fs::write(p.with_extension(format!("json.unreadable.{n}")), b"older").unwrap();
+    }
+    assert!(Config::load_noted(&p).hold_saves);
+    (p, bytes)
+}
+
+#[test]
+fn a_held_save_writes_nothing_and_doesnt_push() {
+    let (p, bytes) = held_file("held-save");
+    Config::default().save_to(&p);
+    assert_eq!(std::fs::read(&p).unwrap(), bytes);
+    let (daily, pushed) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    let saved = Config::default().save_turn_at(&p, || daily.set(true), |_| pushed.set(true));
+    assert!(!saved && !daily.get() && !pushed.get());
+    assert_eq!(std::fs::read(&p).unwrap(), bytes);
+    assert!(store::is_held(&p));
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn a_held_save_goes_on_once_a_copy_can_be_kept() {
+    let (p, bytes) = held_file("held-retry");
+    // The backups folder can be written again.
+    std::fs::remove_file(p.with_file_name(backup::DIR)).unwrap();
+    let (daily, pushed) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    let next = Config { lineup_measure: true, ..Config::default() };
+    assert!(next.save_turn_at(&p, || daily.set(true), |saved| pushed.set(saved.lineup_measure)));
+    assert!(daily.get() && pushed.get() && !store::is_held(&p));
+    // The file as it was is in the backup, and the save went through.
+    let kept: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(backed_up(&p, "unreadable"), kept);
+    assert!(Config::load_from(&p).lineup_measure);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+// The check for keys a newer Seam added reads the field names from serde. A config with optional
+// fields set in every part has to come back with none of its keys taken for a newer Seam's.
+#[test]
+fn a_config_with_every_part_set_has_no_unknown_keys() {
+    use crate::config::{ScreenInUse, Wallpaper, WallpaperSet};
+    let picture = Wallpaper { path: r"C:\a.png".into(), fit: Fit::Fit };
+    let pictures = WallpaperSet { screens: BTreeMap::from([("m".into(), picture.clone())]), span: Some(picture) };
+    let desk = Desk {
+        name: "Home".into(),
+        last_seen: 1,
+        borders: vec![border("m", "n", Side::Right, 1.0, 0.0)],
+        lined_up_at: Some(1),
+        zones: BTreeMap::from([("m".into(), json!({ "id": "two" }))]),
+        workspaces: vec![json!({ "id": "w", "name": "Work", "windows": [] })],
+        last_session: Some(json!({ "id": "s", "windows": [] })),
+        sign_in: Some(SignIn { mode: SignInMode::Workspace, workspace: Some("w".into()), ask: false }),
+        active_workspace: Some("w".into()),
+        previous_workspace: Some("v".into()),
+        default_workspace: Some("w".into()),
+        tiling: BTreeMap::from([(
+            "m".into(),
+            TileScreen { family: crate::tiling::Family::Scrolling, desktops: vec!["d".into()] },
+        )]),
+        margins: BTreeMap::from([("m".into(), crate::margins::Margins { top: 1, right: 2, bottom: 3, left: 4 })]),
+        screens: vec![DeskScreen {
+            id: "m".into(),
+            number: 1,
+            name: "Screen".into(),
+            rect: [0, 0, 10, 10],
+            primary: true,
+            mm: Some([0.0, 0.0, 600.0, 340.0]),
+        }],
+        screen_in_use: BTreeMap::from([(
+            "m".into(),
+            ScreenInUse { workspace: Some("w".into()), previous: Some("v".into()) },
+        )]),
+        wallpaper: pictures.clone(),
+        workspace_wallpapers: BTreeMap::from([("w".into(), pictures)]),
+        screen_gap_mm: 5,
+    };
+    let screen = ScreenPrefs {
+        blocked: true,
+        brightness_code: Some(0x10),
+        inputs: Some((15, 17)),
+        input_hotkey: Some("Ctrl+Alt+I".into()),
+        quick_codes: vec![0x12],
+        extra_codes: vec![0x13],
+        ..ScreenPrefs::default()
+    };
+    let config = Config {
+        setup_done: true,
+        tray_click: TrayClick::QuickPanel,
+        workspaces_update_closed: Some(ClosedApps::TurnOff),
+        workspaces_offer_restore: true,
+        workspaces_switch_label: false,
+        wallpapers_enabled: true,
+        custom_layouts: vec![json!({ "id": "l", "name": "Mine" })],
+        app_rules: vec![json!({ "exe": "x.exe" })],
+        restore_apps_saved: Some(1),
+        brightness_schedule: crate::display::Schedule { on: true, smooth: true, ..Default::default() },
+        screens: BTreeMap::from([("s".into(), screen)]),
+        desks: BTreeMap::from([("m|n".into(), desk)]),
+        seen: vec!["m|n".into()],
+        config_folder: Some(r"D:\Sync".into()),
+        ..Config::default()
+    };
+    let file = serde_json::to_value(&config).unwrap();
+    // The parts really are in the file.
+    assert!(file["desks"]["m|n"].as_object().unwrap().len() >= 18, "{file}");
+    assert!(file["screens"]["s"].as_object().unwrap().len() >= 6, "{file}");
+    let p = scratch("every-part", file.to_string().as_bytes());
+    let loaded = Config::load_noted(&p);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    assert!(loaded.notes.is_empty(), "{:?}", loaded.notes);
 }
 
 #[test]

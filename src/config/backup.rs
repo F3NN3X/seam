@@ -13,9 +13,11 @@ const FORMAT: u32 = 1;
 /// Daily backups kept.
 const KEEP_DAILY: usize = 7;
 /// Backups made before an update, import or restore, or on a schema change, kept together. One made
-/// by hand, one of a file that didn't load and one with a reason a newer Seam gave are never deleted
-/// by Seam.
+/// by hand and one with a reason a newer Seam gave are never deleted by Seam.
 const KEEP_AUTOMATIC: usize = 20;
+/// Backups of a file that didn't load kept, and the oldest of them besides, which may be the only copy
+/// of what a newer Seam wrote before this one first saved over it.
+const KEEP_UNREADABLE: usize = 50;
 /// The biggest backup read: a local copy and the shared part, each up to what the folder may hold.
 const MAX_READ: usize = 4 * sync::MAX_READ;
 /// A temp file left this long by a write that never finished is deleted.
@@ -251,8 +253,12 @@ fn is_link(path: &Path) -> bool {
 /// A name Windows keeps for a device, whatever comes after it: `CON.json` opens the console.
 fn reserved(id: &str) -> bool {
     let stem = id.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    let numbered =
-        |prefix: &str| stem.strip_prefix(prefix).is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()));
+    // A digit, or the superscript ¹, ² or ³, which Windows reserves too.
+    let numbered = |prefix: &str| {
+        let digit = |c: char| c.is_ascii_digit() || "¹²³".contains(c);
+        let rest = stem.strip_prefix(prefix).unwrap_or_default();
+        rest.chars().count() == 1 && rest.chars().all(digit)
+    };
     matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
 }
 
@@ -376,14 +382,14 @@ pub fn create_from(config: &Value, reason: Reason, to_version: Option<&str>) -> 
     write_in(&dir(), Kept::json(config), shared_now().as_ref(), (reason, to_version), Stamp::now())
 }
 
-/// Keep a file that didn't load whole, unless the newest such backup already holds the same.
+/// Keep a file that didn't load whole, unless a backup of one already holds the same.
 pub(super) fn keep_unreadable(dir: &Path, kept: Kept<'_>) -> Result<(), String> {
-    let newest = list_in(dir).into_iter().find(|b| b.reason == Reason::Unreadable);
     let original = kept.original.map(base64);
-    let same = newest.and_then(|b| read_file(dir, &b.id).ok()).is_some_and(|file| {
+    let kept_before = list_in(dir).into_iter().filter(|b| b.reason == Reason::Unreadable).any(|b| {
+        let Ok(file) = read_file(dir, &b.id) else { return false };
         file.get("config") == Some(kept.config) && file.get("original").and_then(Value::as_str) == original.as_deref()
     });
-    if same {
+    if kept_before {
         return Ok(());
     }
     write_in(dir, kept, None, (Reason::Unreadable, None), Stamp::now()).map(|_| ())
@@ -503,25 +509,31 @@ pub fn delete(id: &str) -> Result<(), String> {
     delete_in(&dir(), id)
 }
 
-/// Keep the newest daily backups and the newest automatic ones, and drop the temp files of writes that
-/// never finished. One made by hand, one of a file that didn't load and one a newer Seam made for a
-/// reason this one doesn't know stay.
+/// Keep the newest daily backups, the newest automatic ones, and the newest of a file that didn't load
+/// with the oldest of those, and drop what writes that never finished left. One made by hand and one a
+/// newer Seam made for a reason this one doesn't know stay.
 fn prune_locked(dir: &Path) {
     let all = list_in(dir);
     let daily = all.iter().filter(|b| b.reason == Reason::Daily).skip(KEEP_DAILY);
     let automatic = all.iter().filter(|b| b.reason.automatic()).skip(KEEP_AUTOMATIC);
-    for old in daily.chain(automatic) {
+    let unreadable: Vec<&Backup> = all.iter().filter(|b| b.reason == Reason::Unreadable).collect();
+    // The newest ones and the oldest one stay.
+    let between = unreadable.len().saturating_sub(KEEP_UNREADABLE + 1);
+    let unreadable = unreadable.into_iter().skip(KEEP_UNREADABLE).take(between);
+    for old in daily.chain(automatic).chain(unreadable) {
         if let Ok(path) = path_of(dir, &old.id)
             && let Err(e) = std::fs::remove_file(path)
         {
             log::info!("old backup {} not deleted: {e}", old.id);
         }
     }
+    // A temp file, or an empty name a write took and never filled, left a day ago by a crash.
     let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
     let stale = entries.filter(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
-        let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok());
-        name.ends_with(".json.tmp") && e.file_type().is_ok_and(|t| t.is_file()) && old.is_some_and(|o| o > STALE_TMP)
+        let Some(meta) = e.metadata().ok().filter(|_| e.file_type().is_ok_and(|t| t.is_file())) else { return false };
+        let old = meta.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|o| o > STALE_TMP);
+        old && (name.ends_with(".json.tmp") || (name.ends_with(".json") && meta.len() == 0))
     });
     for tmp in stale {
         let _ = std::fs::remove_file(tmp.path());

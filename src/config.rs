@@ -169,6 +169,9 @@ pub struct Hotkeys {
     /// "Turn Night light on or off": Windows' Night light, whichever way it is now.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub night_light: Option<String>,
+    /// "Reset screens": a change waiting to be kept goes back at once, or else the screens go back
+    /// to what Windows has saved. Set by default, so it is there when a screen has gone black.
+    pub reset_screens: Option<String>,
 }
 
 impl Default for Hotkeys {
@@ -240,6 +243,7 @@ impl Default for Hotkeys {
             brightness_down: None,
             displays_off: None,
             night_light: None,
+            reset_screens: Some("Ctrl+Win+Shift+R".into()),
         }
     }
 }

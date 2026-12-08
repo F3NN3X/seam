@@ -12,6 +12,8 @@
 //! the first risky write and cleared once the change is kept or put back, lets the next start put
 //! the screens back instead.
 
+mod reset;
+
 use super::*;
 use seam::display::marker::{self, AtStart, Marker};
 use seam::display::{self, Applied, Change, DisplayState, PendingView, REVERT_AFTER, Saved, Snapshot};
@@ -43,6 +45,7 @@ enum What {
     Revert,
     TimedOut,
     Undo,
+    Reset,
 }
 
 /// What a worker wrote.
@@ -50,6 +53,8 @@ enum Wrote {
     Nothing,
     One(Applied),
     Set(Box<SetDone>),
+    /// A reset is done: whether it put back a change that waited.
+    Reset(bool),
 }
 
 /// What a workspace's display settings did on the screens.
@@ -451,6 +456,25 @@ pub(super) fn written(hwnd: HWND) {
             sh.undo = None;
             Ok(json!({ "ok": true }))
         }
+        (What::Reset, Some(Ok(wrote))) => {
+            if matches!(wrote, Wrote::Reset(true)) {
+                event = Some(json!({ "outcome": "reverted", "by": "reset" }));
+            }
+            sh.pending = None;
+            sh.undo = None;
+            // The screens are as Windows saved them, whatever was left changed before.
+            sh.stranded = false;
+            disarm(hwnd);
+            log::info!("display reset: done");
+            reset::done(hwnd);
+            Ok(json!({ "ok": true }))
+        }
+        (What::Reset, result) => {
+            let why = result.and_then(Result::err).unwrap_or_else(|| "The reset of the screens stopped".into());
+            log::info!("display reset: failed: {why}");
+            reset::done(hwnd);
+            refused(why)
+        }
         (what @ (What::Revert | What::TimedOut), result) => {
             let why = result.and_then(Result::err).unwrap_or_else(|| "The change to the screens stopped".into());
             log::info!("display: the screens were not put back: {why}");
@@ -537,6 +561,8 @@ pub(super) fn revert(app: &App, reply: Sender<Reply>) -> Option<Reply> {
     log::info!("display: reverting");
     put_back(app.hwnd, What::Revert, Some(reply))
 }
+
+pub(super) use reset::{announce as announce_reset, reset, reset_from_key};
 
 /// `display.undo`: the last change that didn't wait to be kept goes back. `None` when a worker
 /// took it and will answer.

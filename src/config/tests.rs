@@ -1234,3 +1234,24 @@ fn the_screens_a_quick_panel_shows_come_from_an_old_file_unchanged() {
     let patched = c.patched(&json!({ "screens": { "GBT3214/1": { "quick_codes": [18, 2, 18] } } })).unwrap();
     assert_eq!(patched.screens["GBT3214/1"].quick_codes, vec![0x12]);
 }
+
+#[test]
+fn reset_screens_is_on_by_default_and_clashes_with_no_other_default() {
+    let keys = Hotkeys::default();
+    assert_eq!(keys.reset_screens.as_deref(), Some("Ctrl+Win+Shift+R"));
+    let combo = crate::hotkey::parse("Ctrl+Win+Shift+R").unwrap();
+    let all = serde_json::to_value(&keys).unwrap();
+    let taken = all.as_object().unwrap().iter().filter(|(name, _)| *name != "reset_screens");
+    let mut clash = taken.filter_map(|(_, v)| crate::hotkey::parse(v.as_str()?)).filter(|other| *other == combo);
+    assert!(clash.next().is_none());
+}
+
+#[test]
+fn an_old_config_gets_reset_screens_and_a_cleared_one_stays_cleared() {
+    let old: Config = serde_json::from_str(r#"{"hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
+    assert_eq!(old.hotkeys.reset_screens.as_deref(), Some("Ctrl+Win+Shift+R"));
+    let mut cleared = Config::default();
+    cleared.hotkeys.reset_screens = None;
+    let saved = serde_json::to_string(&cleared).unwrap();
+    assert_eq!(serde_json::from_str::<Config>(&saved).unwrap().hotkeys.reset_screens, None);
+}

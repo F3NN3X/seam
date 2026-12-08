@@ -199,6 +199,7 @@ pub(in crate::app) fn show_menu(app: &mut App) {
         let inputs = ddc::paired_screens(app);
         add_input_menu(menu, &inputs);
         add_night_menu(menu, night::seen(), &app.cfg.hotkeys);
+        add_text(menu, MF_STRING, ID_RESET_SCREENS, &with_hint("Reset screens", hint(&app.cfg.hotkeys.reset_screens)));
         // What Windows says now is read off the tray thread, for the next time the menu opens.
         let (reply, _) = std::sync::mpsc::channel();
         let _ = ddc::ask(app, ddc::Work::NightState, reply);
@@ -255,6 +256,7 @@ pub(in crate::app) fn show_menu(app: &mut App) {
                 start_tile(app, At::Screen(id - ID_TILE_SCREEN + 1), None);
             }
             ID_NIGHT_LIGHT => ddc::night_from_key(app),
+            ID_RESET_SCREENS => displays::reset_from_key(app.hwnd),
             id if ddc::is_input_menu(id) => {
                 if let Some(screen) = inputs.get(id - ID_INPUT) {
                     ddc::switch_from_key(app, &screen.key);

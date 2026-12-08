@@ -216,6 +216,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "display.keep" => Command::DisplayKeep,
         "display.revert" => Command::DisplayRevert,
         "display.undo" => Command::DisplayUndo,
+        "display.reset" => Command::DisplayReset,
         "brightness.get" => Command::BrightnessGet,
         "brightness.set" => ddc::brightness_set(p)?,
         "brightness.step" => ddc::brightness_step(p)?,
@@ -761,6 +762,7 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::DisplayKeep
         | Command::DisplayRevert
         | Command::DisplayUndo
+        | Command::DisplayReset
         | Command::BrightnessGet
         | Command::DdcCaps { .. }
         | Command::DdcValues { .. }
@@ -971,6 +973,7 @@ mod tests {
             ("display.keep", Command::DisplayKeep),
             ("display.revert", Command::DisplayRevert),
             ("display.undo", Command::DisplayUndo),
+            ("display.reset", Command::DisplayReset),
         ] {
             let request = line(method, "{}");
             assert_eq!(parse_request(&request, panel).map(|(_, c)| c), Ok(command.clone()));

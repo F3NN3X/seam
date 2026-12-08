@@ -178,6 +178,7 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     add("Lower brightness", "brightness_down", keys.brightness_down.as_ref(), 952, displays);
     add("Turn displays off", "displays_off", keys.displays_off.as_ref(), 953, displays);
     add("Turn Night light on or off", "night_light", keys.night_light.as_ref(), 954, displays);
+    add("Reset screens", "reset_screens", keys.reset_screens.as_ref(), 955, displays);
     // One for each connected screen that keeps a pair of inputs, set on Monitor controls too.
     let paired = panel.display.iter().filter(|s| s.active);
     let paired = paired.filter_map(|s| Some((s, panel.config.screens.get(&s.key).filter(|p| p.inputs.is_some())?)));

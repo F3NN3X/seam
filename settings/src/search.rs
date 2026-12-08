@@ -598,6 +598,12 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Shortcuts,
+        "Reset screens",
+        "Put back the change waiting to be kept, or else what Windows has saved",
+        "hotkey keyboard emergency black screen display resolution undo revert restore",
+    ),
+    entry(
+        Page::Shortcuts,
         "Switch screen's input",
         "One row for each screen that keeps a pair of inputs, set on Monitor controls",
         "hotkey keyboard input hdmi displayport kvm source switch screen monitor ddc",

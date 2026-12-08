@@ -17,6 +17,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 with_app(|a| tray_click(a, wparam));
                 LRESULT(0)
             }
+            // Needs no `App`, so a menu that is open doesn't drop the key that gets a screen back.
+            WM_HOTKEY if wparam.0 as i32 == HOTKEY_RESET_SCREENS => {
+                displays::reset_from_key(hwnd);
+                LRESULT(0)
+            }
             WM_HOTKEY => {
                 on_hotkey(wparam.0 as i32);
                 LRESULT(0)
@@ -226,6 +231,18 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 // A workspace's display settings may be on the screens now.
                 if with_app(|a| display_settled(a, false)).is_none() {
                     SetTimer(Some(hwnd), TIMER_DISPLAY_SET, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_APP_RESET => {
+                if with_app(displays::announce_reset).is_none() {
+                    SetTimer(Some(hwnd), TIMER_RESET_NOTE, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_RESET_NOTE => {
+                if with_app(displays::announce_reset).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_RESET_NOTE);
                 }
                 LRESULT(0)
             }

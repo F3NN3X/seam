@@ -25,6 +25,10 @@ pub(super) fn refresh(app: &mut App) {
     app.sig = sig;
     app.new_desk_shown = false;
     if arrived {
+        // Seam's own start isn't a return. The burst of changes that follows must not clear it.
+        app.return_put_back = plugged.then(|| app.cfg.workspaces_restore_on_return.then(Instant::now)).flatten();
+    }
+    if arrived {
         desk::note_active(&mut app.cfg, &app.sig, &app.mons, unix_now());
         persist(app);
         // Workspaces and their shortcuts belong to the desk.

@@ -176,6 +176,20 @@ fn offer_restore_row(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>
     row(title, Some(about.into()), toggle, p)
 }
 
+/// "Put windows back when screens return": this PC's own, on unless it is turned off.
+fn restore_on_return_row(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) -> Row {
+    let p = crate::theme::palette(cx);
+    let view = cx.entity();
+    let title = "Put windows back when screens return";
+    let on = panel.config.workspaces_restore_on_return;
+    let toggle = switch("restore-on-return", title, on, window, cx, move |on, window, cx| {
+        view.update(cx, |panel, cx| panel.patch(json!({ "workspaces_restore_on_return": on }), window, cx));
+    });
+    let about =
+        "After a remote or streaming session, or when you dock again, the workspace's windows go back where they were";
+    row(title, Some(about.into()), toggle, p)
+}
+
 /// "Show the workspace name when I switch" (D770): on unless it is turned off.
 fn switch_label_row(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) -> Row {
     let p = crate::theme::palette(cx);
@@ -239,6 +253,7 @@ pub(super) fn all_section(panel: &Panel, p: Palette, window: &mut Window, cx: &m
         auto_apply_row(panel, window, cx),
         switch_label_row(panel, window, cx),
         offer_restore_row(panel, window, cx),
+        restore_on_return_row(panel, window, cx),
         places_row(panel, window, cx),
         closed_row(panel, window, cx),
     ];

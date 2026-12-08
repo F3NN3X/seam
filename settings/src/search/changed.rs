@@ -38,6 +38,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Windows, "Another window manager handles my windows", &["/windows/other_wm"]),
     (Page::Workspaces, "Put apps in place when they open", &["/auto_apply"]),
     (Page::Workspaces, "Offer to restore after screens change", &["/workspaces_offer_restore"]),
+    (Page::Workspaces, "Put windows back when screens return", &["/workspaces_restore_on_return"]),
     (Page::Workspaces, "Show the workspace name when I switch", &["/workspaces_switch_label"]),
     (Page::Workspaces, "Apps that aren't open", &["/workspaces_update_closed"]),
     (Page::Shortcuts, "Line up screens", &["/hotkeys/line_up"]),
@@ -135,6 +136,7 @@ fn normalised(config: &Config) -> Value {
     let mut value = serde_json::to_value(config).unwrap_or_default();
     if let Some(fields) = value.as_object_mut() {
         fields.entry("workspaces_offer_restore").or_insert(Value::Bool(false));
+        fields.entry("workspaces_restore_on_return").or_insert(Value::Bool(true));
         fields.entry("workspaces_switch_label").or_insert(Value::Bool(true));
         // The schedule is left out of the file while it is the default.
         fields

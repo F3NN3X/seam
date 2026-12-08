@@ -3,7 +3,7 @@
 
 use super::*;
 use seam::config::SignInMode;
-use seam::workspace::OfferFacts;
+use seam::workspace::{AfterScreens, OfferFacts};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The screens changed and their refresh hasn't run. Set before the app is taken, so it holds
@@ -26,7 +26,7 @@ pub(super) fn balloon_faded(app: &mut App) {
 /// The screens changed or the PC woke, and the refresh has run: look once they've settled.
 /// Keep windows in their zones goes first, so its end starts the look. A later change arms it again.
 pub(super) fn arm_restore_offer(app: &mut App) {
-    if !app.cfg.workspaces_offer_restore {
+    if !app.cfg.workspaces_offer_restore && !return_pending(app) {
         return;
     }
     app.restore_armed = true;
@@ -34,6 +34,11 @@ pub(super) fn arm_restore_offer(app: &mut App) {
     let waits = app.cfg.zones.refit && !app.refit_done;
     let after = if waits { RESTORE_OFFER_FALLBACK_MS } else { RESTORE_OFFER_AFTER_MS };
     unsafe { SetTimer(Some(app.hwnd), TIMER_RESTORE_OFFER, after, None) };
+}
+
+/// A desk arrived a short while ago, and its windows are still to be put back without asking.
+fn return_pending(app: &App) -> bool {
+    app.return_put_back.is_some_and(|at| at.elapsed() < RETURN_PUT_BACK_FOR)
 }
 
 /// The screens changed again: whatever was waiting to look is dropped, and the refresh that
@@ -111,8 +116,24 @@ pub(super) fn restore_checked(app: &mut App, moved: &[String]) {
         standing_by: standby::paused() || standby::reason().is_some(),
         new_desk_balloon: app.new_desk_shown,
     };
-    if !workspace::should_offer(facts) {
-        return;
+    match workspace::after_screens(facts, return_pending(app)) {
+        AfterScreens::Nothing => return,
+        AfterScreens::PutBack => {
+            // One put-back for each return.
+            app.return_put_back = None;
+            let in_use = in_use_ids(app);
+            let still: Vec<String> = moved.iter().filter(|id| in_use.contains(id)).cloned().collect();
+            if still.is_empty() || standby::paused() {
+                return;
+            }
+            log::info!("restore after screens returned: putting back {} workspace(s)", still.len());
+            app.put_back_queue = still.into_iter().map(|id| (id, true)).collect();
+            if let Some(Err(e)) = next_put_back(app) {
+                log::info!("restore after screens returned: {}", e.message);
+            }
+            return;
+        }
+        AfterScreens::Offer => {}
     }
     let list = desk_workspaces(app);
     let named: Vec<&Workspace> = moved.iter().filter_map(|id| list.iter().find(|w| w.id == *id)).collect();

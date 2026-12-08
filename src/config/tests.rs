@@ -917,6 +917,25 @@ fn offer_restore_defaults_off_and_is_skipped_when_off() {
 }
 
 #[test]
+fn restore_on_return_defaults_on_and_is_skipped_while_on() {
+    assert!(Config::default().workspaces_restore_on_return);
+    let saved = serde_json::to_value(Config::default()).unwrap();
+    assert!(saved.get("workspaces_restore_on_return").is_none());
+    let older: Config = serde_json::from_value(json!({})).unwrap();
+    assert!(older.workspaces_restore_on_return);
+}
+
+#[test]
+fn restore_on_return_off_round_trips() {
+    let off: Config = serde_json::from_value(json!({ "workspaces_restore_on_return": false })).unwrap();
+    assert!(!off.workspaces_restore_on_return);
+    let saved = serde_json::to_value(&off).unwrap();
+    assert_eq!(saved["workspaces_restore_on_return"], false);
+    let back: Config = serde_json::from_value(saved).unwrap();
+    assert!(!back.workspaces_restore_on_return);
+}
+
+#[test]
 fn an_older_file_has_no_step_keys() {
     let c: Config = serde_json::from_str(r#"{"hotkeys": {"line_up": "Ctrl+Alt+L"}}"#).unwrap();
     let h = c.hotkeys;

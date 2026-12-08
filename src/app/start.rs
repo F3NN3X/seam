@@ -187,6 +187,7 @@ unsafe fn new_app(hwnd: HWND, cfg: Config) -> App {
             screens_changed_at: None,
             refit_done: false,
             restore_check: None,
+            return_put_back: None,
             new_desk_shown: false,
             sync_warned: false,
             sign_in_run: None,

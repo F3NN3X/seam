@@ -178,7 +178,11 @@ fn start_job(app: &mut App, mut job: DisplayJob) {
     match displays::apply_set(app, move || run_set(&writes)) {
         None => app.display_job = Some(job),
         Some(refusal) => {
-            let why = refusal.err().map_or_else(String::new, |e| e.message);
+            let why = refusal.err().map_or_else(|| "Windows didn't say why".to_string(), |e| e.message);
+            // Said outright: a stopped change or a levels thread that didn't start has the same item.
+            if let Some(applying) = job.preset.as_mut() {
+                applying.refuse(why.clone());
+            }
             let report = Report { skipped: vec![stopped_item(why)], ..Report::default() };
             job.outcome = Some(displays::SetOutcome { report, changed: false });
             job.levels = Levels::Done(Report::default());

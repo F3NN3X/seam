@@ -18,11 +18,18 @@ pub(super) struct Applying {
     reply: Option<Sender<Reply>>,
     /// Nobody else says what it did, so the tray does, in a balloon.
     say: bool,
+    /// Why the job was refused before it began (a change waits to be kept, the worker is busy,
+    /// Seam is quitting), so nothing was applied.
+    refused: Option<String>,
 }
 
 impl Applying {
     pub(super) fn new(reply: Option<Sender<Reply>>, say: bool) -> Self {
-        Applying { reply, say }
+        Applying { reply, say, refused: None }
+    }
+
+    pub(super) fn refuse(&mut self, why: String) {
+        self.refused = Some(why);
     }
 
     /// The Seam window waits for the answer.
@@ -30,6 +37,9 @@ impl Applying {
         self.reply.is_some()
     }
 }
+
+/// The title of every notice for a preset that wasn't applied.
+const NOT_APPLIED: &str = "Preset not applied";
 
 const NO_SUCH: &str = "no such display preset on this desk";
 
@@ -167,29 +177,53 @@ pub(in crate::app) fn apply(
 pub(in crate::app) fn apply_from_key(app: &mut App, id: &str) {
     if let Some(Err(e)) = apply(app, id, false, None, true) {
         log::info!("display preset: {}", e.message);
-        notify(app, "Apply display preset", &e.message, BalloonAction::None);
+        notify(app, NOT_APPLIED, &e.message, BalloonAction::None);
     }
 }
 
 /// The screens are set: answer whoever waits, and say it when nobody else does.
 pub(super) fn finished(app: &mut App, name: &str, report: &Report, applying: Applying) {
-    let Applying { reply, say } = applying;
-    // The job was refused before it began (a change waits to be kept, the worker is busy, Seam is
-    // quitting), so nothing was applied.
-    if let Some(why) = presets::refusal(report) {
-        if let Some(reply) = reply {
-            let _ = reply.send(refused(why.clone()));
-        }
-        if say {
-            notify(app, "Preset not applied", &why, BalloonAction::None);
-        }
-        return;
-    }
+    let Applying { reply, say, refused: why } = applying;
+    let notice = match &why {
+        Some(why) => (NOT_APPLIED.to_string(), why.clone()),
+        None => presets::applied(name, report),
+    };
     if let Some(reply) = reply {
-        let _ = reply.send(Ok(json!({ "ok": true, "name": name, "display": report })));
+        let _ = reply.send(answer(name, report, why));
     }
     if say {
-        let (title, body) = presets::applied(name, report);
-        notify(app, &title, &body, BalloonAction::None);
+        notify(app, &notice.0, &notice.1, BalloonAction::None);
+    }
+}
+
+/// What a call that waited for the apply is told: the refusal when the job never began, else what
+/// was done. Decided by what the job said, never by what its report looks like.
+fn answer(name: &str, report: &Report, refusal: Option<String>) -> Reply {
+    match refusal {
+        Some(why) => Err(RpcError::new(api::REFUSED, why)),
+        None => Ok(json!({ "ok": true, "name": name, "display": report })),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_job_that_said_it_was_refused_is_answered_as_refused() {
+        // The same item a refused job has: no screen, no key.
+        let stopped = Item { screen: None, key: String::new(), what: "screens".into(), why: Some("Stopped".into()) };
+        let report = Report { skipped: vec![stopped], ..Report::default() };
+        // A change to the screens that stopped midway has it too, and did run.
+        let ran = answer("Night", &report, None).unwrap();
+        assert_eq!(ran["ok"], true);
+        assert_eq!(ran["display"]["skipped"][0]["what"], "screens");
+        let refused = answer("Night", &report, Some("Keep or undo the last change first".into())).unwrap_err();
+        assert_eq!((refused.code, refused.message.as_str()), (api::REFUSED, "Keep or undo the last change first"));
+        // A refusal says what it is, and the job takes it from the worker's reason.
+        let mut applying = Applying::new(None, false);
+        assert!(applying.refused.is_none());
+        applying.refuse("Seam is quitting".into());
+        assert_eq!(applying.refused.as_deref(), Some("Seam is quitting"));
     }
 }

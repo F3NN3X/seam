@@ -69,20 +69,6 @@ pub fn updated(
     })
 }
 
-/// A preset the screens read could not set at all: the job was refused (a change waiting to be
-/// kept, a busy worker, Seam quitting), which its report has as its one skipped item with no
-/// screen and no key. The reason, or `None` for a report of an apply that ran.
-pub fn refusal(report: &Report) -> Option<String> {
-    match report.skipped.as_slice() {
-        [only]
-            if report.set.is_empty() && report.pending.is_empty() && only.screen.is_none() && only.key.is_empty() =>
-        {
-            Some(only.why.clone().unwrap_or_else(|| "Windows didn't say why".into()))
-        }
-        _ => None,
-    }
-}
-
 /// The name `id` takes when renamed to `name`: one not in use by another preset.
 pub fn renamed_to(list: &[DisplayPreset], id: &str, name: &str) -> String {
     let others: Vec<String> = list.iter().filter(|p| p.id != id).map(|p| p.name.clone()).collect();
@@ -273,21 +259,6 @@ mod tests {
         assert_eq!(next[0].settings.screens["HERE/1"].scale, Some(150));
         assert_eq!((next[0].settings.saved_at, &next[1]), (77, &list[1]));
         assert!(updated(&list, "c", &read, 77).is_none());
-    }
-
-    #[test]
-    fn a_refused_job_is_told_from_an_apply_that_ran() {
-        let stopped = item(None, "screens", Some("Keep or undo the last change first"));
-        let report = Report { skipped: vec![stopped.clone()], ..Report::default() };
-        assert_eq!(refusal(&report).as_deref(), Some("Keep or undo the last change first"));
-        // A screen that isn't connected has a key, so an apply that skipped only it did run.
-        let away = Item { key: "M/1".into(), ..item(None, "screen", Some("That screen isn't connected")) };
-        assert_eq!(refusal(&Report { skipped: vec![away], ..Report::default() }), None);
-        // Something set, or a second skipped item, means it ran.
-        let set = Report { set: vec![item(Some(1), "HDR", None)], skipped: vec![stopped.clone()], ..Report::default() };
-        assert_eq!(refusal(&set), None);
-        assert_eq!(refusal(&Report { skipped: vec![stopped.clone(), stopped], ..Report::default() }), None);
-        assert_eq!(refusal(&Report::default()), None);
     }
 
     #[test]

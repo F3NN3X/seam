@@ -78,7 +78,12 @@ fn keep_beside(p: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     for name in numbered(p, "unreadable", MAX_BESIDE) {
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&name) {
             Ok(mut file) => {
-                std::io::Write::write_all(&mut file, bytes)?;
+                // A short copy would take a name and hold nothing, so it goes.
+                if let Err(e) = std::io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all()) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&name);
+                    return Err(e);
+                }
                 return Ok(name);
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}

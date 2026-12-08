@@ -594,9 +594,11 @@ pub fn install_main(version: &str) -> i32 {
 
 /// A backup before the installer failed. This headless run has no log, so it goes in the state file,
 /// where About shows it, as an install's failure does.
+/// Logged, not put in the update file: the installer goes ahead, so the update didn't fail.
 fn not_backed_up(why: &str) {
-    let error = format!("Your settings couldn't be backed up before the update: {why}");
-    let _ = updates::write(&UpdateFile { error: Some(error), ..updates::read() });
+    log::apply(Config::load_read_only().debug_log);
+    seam::log::info!("installer update: the settings couldn't be backed up first: {why}");
+    log::flush();
 }
 
 fn error_text(e: &CallError) -> String {

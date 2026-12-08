@@ -4,9 +4,15 @@
 
 use super::display::{DisplaySettings, Item, Keep, Report, SavedScreen};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 /// The most presets a desk keeps: each can have a shortcut, and the tray has 64 ids for them.
 pub const MAX_PRESETS: usize = 64;
+
+/// What a preset saves: every line of the checklist but the monitor controls, which are slow to
+/// read and write over DDC/CI.
+pub const PRESET_KEEPS: [Keep; 7] =
+    [Keep::Primary, Keep::Mode, Keep::Rotation, Keep::Scale, Keep::Hdr, Keep::ColorProfile, Keep::Brightness];
 
 /// One preset of a desk.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -45,6 +51,36 @@ pub fn changed(
     let mut next = list.to_vec();
     change(&mut next[at]);
     Some(next)
+}
+
+/// `list` with the preset `id` read again: what was captured replaces what was saved for those
+/// screens, screens that aren't connected stay, and the checklist is `PRESET_KEEPS`. `None` when
+/// it has no such preset.
+pub fn updated(
+    list: &[DisplayPreset],
+    id: &str,
+    screens: &BTreeMap<String, SavedScreen>,
+    saved_at: u64,
+) -> Option<Vec<DisplayPreset>> {
+    changed(list, id, |p| {
+        p.settings.keeps = PRESET_KEEPS.to_vec();
+        p.settings.screens.extend(screens.clone());
+        p.settings.saved_at = saved_at;
+    })
+}
+
+/// A preset the screens read could not set at all: the job was refused (a change waiting to be
+/// kept, a busy worker, Seam quitting), which its report has as its one skipped item with no
+/// screen and no key. The reason, or `None` for a report of an apply that ran.
+pub fn refusal(report: &Report) -> Option<String> {
+    match report.skipped.as_slice() {
+        [only]
+            if report.set.is_empty() && report.pending.is_empty() && only.screen.is_none() && only.key.is_empty() =>
+        {
+            Some(only.why.clone().unwrap_or_else(|| "Windows didn't say why".into()))
+        }
+        _ => None,
+    }
 }
 
 /// The name `id` takes when renamed to `name`: one not in use by another preset.
@@ -212,6 +248,46 @@ mod tests {
 
     fn item(screen: Option<u32>, what: &str, why: Option<&str>) -> Item {
         Item { screen, key: String::new(), what: what.into(), why: why.map(Into::into) }
+    }
+
+    #[test]
+    fn a_preset_saves_everything_but_the_monitor_controls() {
+        assert!(!PRESET_KEEPS.contains(&Keep::Controls));
+        assert!(super::super::display::ALL_KEEPS.iter().all(|k| *k == Keep::Controls || PRESET_KEEPS.contains(k)));
+        // Orientation is saved, and it waits to be kept like the mode does.
+        assert!(PRESET_KEEPS.contains(&Keep::Rotation) && crate::display::Change::Rotation(90).risky());
+    }
+
+    #[test]
+    fn an_update_merges_into_the_preset_and_keeps_screens_that_are_away() {
+        let away = saved(|s| s.hdr = Some(true));
+        let mut old = preset("a", "One");
+        old.settings.keeps = vec![Keep::Mode];
+        old.settings.screens.insert("AWAY/1".into(), away.clone());
+        old.settings.screens.insert("HERE/1".into(), saved(|s| s.hdr = Some(false)));
+        let list = vec![old, preset("b", "Two")];
+        let read = BTreeMap::from([("HERE/1".to_string(), saved(|s| s.scale = Some(150)))]);
+        let next = updated(&list, "a", &read, 77).unwrap();
+        assert_eq!(next[0].settings.keeps, PRESET_KEEPS.to_vec());
+        assert_eq!(next[0].settings.screens["AWAY/1"], away);
+        assert_eq!(next[0].settings.screens["HERE/1"].scale, Some(150));
+        assert_eq!((next[0].settings.saved_at, &next[1]), (77, &list[1]));
+        assert!(updated(&list, "c", &read, 77).is_none());
+    }
+
+    #[test]
+    fn a_refused_job_is_told_from_an_apply_that_ran() {
+        let stopped = item(None, "screens", Some("Keep or undo the last change first"));
+        let report = Report { skipped: vec![stopped.clone()], ..Report::default() };
+        assert_eq!(refusal(&report).as_deref(), Some("Keep or undo the last change first"));
+        // A screen that isn't connected has a key, so an apply that skipped only it did run.
+        let away = Item { key: "M/1".into(), ..item(None, "screen", Some("That screen isn't connected")) };
+        assert_eq!(refusal(&Report { skipped: vec![away], ..Report::default() }), None);
+        // Something set, or a second skipped item, means it ran.
+        let set = Report { set: vec![item(Some(1), "HDR", None)], skipped: vec![stopped.clone()], ..Report::default() };
+        assert_eq!(refusal(&set), None);
+        assert_eq!(refusal(&Report { skipped: vec![stopped.clone(), stopped], ..Report::default() }), None);
+        assert_eq!(refusal(&Report::default()), None);
     }
 
     #[test]

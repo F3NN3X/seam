@@ -776,6 +776,17 @@ mod tests {
     }
 
     #[test]
+    fn the_preset_ranges_overlap_no_other_shortcut_or_menu_range() {
+        let keys = HOTKEY_PRESET..HOTKEY_PRESET + PRESET_KEYS as i32;
+        assert!(keys.clone().all(|id| !is_workspace_key(id) && !is_input_key(id)));
+        assert!(keys.start >= HOTKEY_INPUT + INPUT_KEYS as i32);
+        let menu = ID_PRESET..ID_PRESET + PRESET_KEYS;
+        assert!(menu.clone().all(|id| !is_workspace_menu(id) && !is_input_menu(id)));
+        assert!(!menu.contains(&ID_NIGHT_LIGHT) && !menu.contains(&ID_RESET_SCREENS));
+        assert!(menu.start > ID_RESET_SCREENS);
+    }
+
+    #[test]
     fn a_change_made_in_seam_holds_the_screens_it_set_and_no_others() {
         let view = |id: &str, level| BrightnessView { id: id.into(), level, how: seam::display::How::Ddc };
         let views = [view("a", Some(30)), view("b", Some(30)), view("c", None)];

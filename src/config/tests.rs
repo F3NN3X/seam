@@ -1112,6 +1112,18 @@ fn display_presets_round_trip_and_an_older_file_has_none() {
 }
 
 #[test]
+fn an_imported_file_brings_no_display_presets() {
+    let file = json!({ "desks": { "sig": {
+        "name": "Home",
+        "workspaces": [{ "id": "w", "name": "Dev" }],
+        "display_presets": [{ "id": "ws_1", "name": "Night", "settings": { "screens": { "M/1": { "hdr": true } } } }]
+    } } });
+    let imported = Config::from_import(file.to_string().as_bytes()).unwrap();
+    assert!(imported.desks["sig"].display_presets.is_empty());
+    assert_eq!(imported.desks["sig"].workspaces.len(), 1);
+}
+
+#[test]
 fn span_round_trips() {
     let mut desk = Desk { screen_gap_mm: 6, ..Desk::default() };
     desk.wallpaper.span = Some(Wallpaper { path: r"C:\wide.jpg".into(), fit: Fit::Stretch });

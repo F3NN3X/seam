@@ -134,7 +134,9 @@ fn delete(panel: &mut Panel, id: &str, window: &mut Window, cx: &mut Context<Pan
         let undo = move |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| {
             let mut now = on_desk(panel);
             if !now.iter().any(|p| p.id == gone.id) {
-                now.insert(at.min(now.len()), gone.clone());
+                // A name taken since gets a number, as a new preset's does.
+                let name = preset::renamed_to(&now, &gone.id, &gone.name);
+                now.insert(at.min(now.len()), DisplayPreset { name, ..gone.clone() });
                 store(panel, &now, window, cx);
             }
         };

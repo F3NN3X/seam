@@ -101,7 +101,7 @@ static LEVELS: StdMutex<Option<Report>> = StdMutex::new(None);
 /// A workspace's display settings worker or capture finished.
 pub(in crate::app) const WM_APP_DISPLAY_SET: u32 = WM_APP + 52;
 
-const STILL_SETTING: &str = "The screens are still being set for the last switch";
+const STILL_SETTING: &str = "The screens are still being set";
 
 /// How long the color profile, brightness and monitor controls of a switch take at most. Past it
 /// Seam stops asking the screens and the switch goes on with what was done.

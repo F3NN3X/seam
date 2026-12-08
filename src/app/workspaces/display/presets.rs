@@ -3,8 +3,7 @@
 //! `seam::workspace::preset`'s and `display`'s to decide; this keeps the list and starts the job.
 
 use super::*;
-use seam::workspace::display::DEFAULT_KEEPS;
-use seam::workspace::preset::{self as presets, DisplayPreset, MAX_PRESETS};
+use seam::workspace::preset::{self as presets, DisplayPreset, MAX_PRESETS, PRESET_KEEPS};
 
 /// What a save of the screens makes of them.
 pub(super) enum Save {
@@ -53,19 +52,20 @@ pub(in crate::app) fn list(app: &App) -> Reply {
     Ok(json!({ "presets": desk_presets(app) }))
 }
 
-/// `display.preset.save`: the screens as they are now, with the default checklist. `None` when a
+/// `display.preset.save`: the screens as they are now, every line of the checklist but the monitor
+/// controls. `None` when a
 /// worker took it and will answer.
 pub(in crate::app) fn save(app: &App, name: String, reply: Sender<Reply>) -> Option<Reply> {
     if desk_presets(app).len() >= MAX_PRESETS {
         return Some(refused(format!("A desk keeps up to {MAX_PRESETS} presets")));
     }
-    read_into(app, &name, DEFAULT_KEEPS.to_vec(), Saves::Preset(Save::New(name.clone())), reply)
+    read_into(app, &name, PRESET_KEEPS.to_vec(), Saves::Preset(Save::New(name.clone())), reply)
 }
 
 /// `display.preset.update`: read what the preset keeps off the screens again.
 pub(in crate::app) fn update(app: &App, id: &str, reply: Sender<Reply>) -> Option<Reply> {
     let Some(preset) = desk_presets(app).into_iter().find(|p| p.id == id) else { return Some(not_found()) };
-    read_into(app, &preset.name, preset.settings.keeps, Saves::Preset(Save::Update(id.to_string())), reply)
+    read_into(app, &preset.name, PRESET_KEEPS.to_vec(), Saves::Preset(Save::Update(id.to_string())), reply)
 }
 
 /// `display.preset.rename`
@@ -108,17 +108,19 @@ pub(super) fn saved(
     let list = desk.display_presets.clone();
     let count = screens.len();
     let (next, kept) = match save {
+        Save::New(_) if list.len() >= MAX_PRESETS => {
+            let _ = reply.send(refused(format!("A desk keeps up to {MAX_PRESETS} presets")));
+            return;
+        }
         Save::New(name) => {
-            let settings = DisplaySettings { screens, saved_at: unix_now(), ..DisplaySettings::default() };
+            let keeps = PRESET_KEEPS.to_vec();
+            let settings = DisplaySettings { keeps, screens, saved_at: unix_now(), ..DisplaySettings::default() };
             let made = presets::new_preset(&list, &name, settings);
             let kept = (made.id.clone(), made.name.clone());
             (Some([list, vec![made]].concat()), kept)
         }
         Save::Update(id) => {
-            let next = presets::changed(&list, &id, |p| {
-                p.settings.screens.extend(screens);
-                p.settings.saved_at = unix_now();
-            });
+            let next = presets::updated(&list, &id, &screens, unix_now());
             let name = list.iter().find(|p| p.id == id).map(|p| p.name.clone()).unwrap_or_default();
             (next, (id, name))
         }
@@ -172,6 +174,17 @@ pub(in crate::app) fn apply_from_key(app: &mut App, id: &str) {
 /// The screens are set: answer whoever waits, and say it when nobody else does.
 pub(super) fn finished(app: &mut App, name: &str, report: &Report, applying: Applying) {
     let Applying { reply, say } = applying;
+    // The job was refused before it began (a change waits to be kept, the worker is busy, Seam is
+    // quitting), so nothing was applied.
+    if let Some(why) = presets::refusal(report) {
+        if let Some(reply) = reply {
+            let _ = reply.send(refused(why.clone()));
+        }
+        if say {
+            notify(app, "Preset not applied", &why, BalloonAction::None);
+        }
+        return;
+    }
     if let Some(reply) = reply {
         let _ = reply.send(Ok(json!({ "ok": true, "name": name, "display": report })));
     }

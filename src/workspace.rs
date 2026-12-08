@@ -634,6 +634,13 @@ pub fn drifted(rows: &[RowStatus]) -> bool {
     rows.iter().any(|r| matches!(r.state, RowState::Moved | RowState::Minimized))
 }
 
+/// How many windows aren't where the workspace puts them, and how many rows have an app that isn't open.
+/// They come from the rows `drifted` reads, so the two never disagree.
+pub fn counts(rows: &[RowStatus]) -> (usize, usize) {
+    let count = |states: &[RowState]| rows.iter().filter(|r| states.contains(&r.state)).count();
+    (count(&[RowState::Moved, RowState::Minimized]), count(&[RowState::NotRunning, RowState::Background]))
+}
+
 /// The workspace looks like the one in use: it has an app with a window, and every
 /// app with a window is where it puts it. One in the background counts as neither.
 pub fn all_in_place(rows: &[RowStatus]) -> bool {

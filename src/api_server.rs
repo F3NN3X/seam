@@ -373,17 +373,20 @@ impl Session {
             // Backups are files, so they're read and written here, off the tray thread.
             Command::BackupList => Ok(json!(backup::list())),
             Command::BackupCreate { reason, to_version } => {
-                backup::create_from(&read_snapshot(shared).config, reason, to_version.as_deref())
-                    .map(|made| json!(made))
-                    .map_err(|e| refused(format!("Your settings couldn't be backed up: {e}")))
+                let before = backup::health();
+                let made = backup::create_from(&read_snapshot(shared).config, reason, to_version.as_deref());
+                tell_backups(shared, &before);
+                made.map(|made| json!(made)).map_err(|e| refused(format!("Your settings couldn't be backed up: {e}")))
             }
             Command::BackupDelete { id } => backup::delete(&id).map(|()| json!({ "ok": true })).map_err(refused),
             Command::BackupRestore { id } => {
                 // The backup is read first, so one that can't be read changes nothing and keeps no copy.
                 let restored = backup::read(&id).map_err(refused)?;
                 let current = &read_snapshot(shared).config;
-                backup::create_from(current, backup::Reason::Restore, None)
-                    .map_err(|_| refused("Your current settings couldn't be backed up, so nothing was restored"))?;
+                let before = backup::health();
+                let kept = backup::create_from(current, backup::Reason::Restore, None);
+                tell_backups(shared, &before);
+                kept.map_err(|_| refused("Your current settings couldn't be backed up, so nothing was restored"))?;
                 let restored = serde_json::to_value(&restored).map_err(|e| refused(e.to_string()))?;
                 run_on_main_thread(shared, Command::ConfigRestored(restored), self.panel, &self.name, self.mcp)
             }
@@ -444,6 +447,13 @@ fn run_on_main_thread(shared: &Shared, command: Command, panel: bool, client: &s
     guard(&shared.queue).push_back(Queued { command, reply, panel, client: client.to_string(), assistant });
     wake_main_thread(shared);
     answer.recv_timeout(COMMAND_TIMEOUT).map_err(|_| RpcError::new(BUSY, "Seam didn't answer in time"))?
+}
+
+/// A backup changed how backups are doing, which the state carries: the main thread publishes it again.
+fn tell_backups(shared: &Shared, before: &backup::Health) {
+    if backup::health() != *before {
+        crate::app::backups_changed(shared.hwnd);
+    }
 }
 
 fn wake_main_thread(shared: &Shared) {

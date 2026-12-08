@@ -23,7 +23,6 @@ use seam::workspace::RowStatus;
 use serde_json::json;
 use std::cell::Cell;
 use std::collections::HashSet;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -44,6 +43,7 @@ const UNDO_FOR: Duration = Duration::from_secs(8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    Overview,
     Displays,
     Screens,
     MonitorControls,
@@ -61,6 +61,7 @@ pub enum Page {
 impl Page {
     pub fn title(self) -> &'static str {
         match self {
+            Page::Overview => "Overview",
             Page::Displays => "Displays",
             Page::Screens => "Screens",
             Page::MonitorControls => "Monitor controls",
@@ -79,6 +80,7 @@ impl Page {
     /// A sub-item has none.
     fn icon(self) -> Option<assets::IconName> {
         Some(match self {
+            Page::Overview => assets::IconName::LayoutDashboard,
             Page::Displays => assets::IconName::Monitor,
             Page::Zones => assets::IconName::LayoutGrid,
             Page::Windows => assets::IconName::AppWindow,
@@ -96,7 +98,7 @@ impl Page {
     }
 
     fn top_group() -> Vec<Page> {
-        vec![Page::Displays, Page::Zones, Page::Windows, Page::Workspaces]
+        vec![Page::Overview, Page::Displays, Page::Zones, Page::Windows, Page::Workspaces]
     }
 
     fn app_group() -> Vec<Page> {
@@ -118,8 +120,9 @@ impl Page {
     }
 }
 
-fn last_page_file() -> PathBuf {
-    Config::path().with_file_name("panel-page.txt")
+/// The page the window opens on: the one it was started for, else Overview.
+fn start_page(named: Option<Page>) -> Page {
+    named.unwrap_or(Page::Overview)
 }
 
 pub struct Panel {
@@ -289,6 +292,8 @@ pub struct Panel {
     pub saves_warned: bool,
     /// The tray was reachable earlier, so a reconnect means a new tray.
     was_linked: bool,
+    /// The first try to reach the tray has ended, whether or not it got through.
+    pub link_tried: bool,
     /// First-run setup, while its dialog is the one the window opened.
     setup: Option<Rc<setup::Setup>>,
     _link: Task<()>,
@@ -314,8 +319,7 @@ impl Panel {
 
     pub fn new(page: Option<Page>, token: String, window: &mut Window, cx: &mut Context<Self>) -> Panel {
         let began = std::time::Instant::now();
-        let saved = std::fs::read_to_string(last_page_file()).ok();
-        let page = page.or(saved.and_then(|s| Page::from_arg(s.trim()))).unwrap_or(Page::Displays);
+        let page = start_page(page);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings and actions"));
         let command_list = cx.new(|cx| CommandState::new(window, cx));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Workspace name"));
@@ -454,6 +458,7 @@ impl Panel {
             all_backups: false,
             saves_warned: false,
             was_linked: false,
+            link_tried: false,
             setup: None,
             _link: Task::ready(()),
             _subscriptions: subscriptions,
@@ -583,5 +588,24 @@ pub fn error_text(e: &CallError) -> String {
     match e {
         CallError::Rpc(e) => e.message.clone(),
         CallError::Io(_) => "Seam stopped answering".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Page, start_page};
+
+    #[test]
+    fn the_window_opens_on_overview_unless_it_was_started_for_a_page() {
+        assert_eq!(start_page(None), Page::Overview);
+        assert_eq!(start_page(Some(Page::Workspaces)), Page::Workspaces);
+        assert_eq!(start_page(Some(Page::Help)), Page::Help);
+    }
+
+    #[test]
+    fn overview_is_the_first_item_and_is_named_by_its_title() {
+        assert_eq!(Page::nav_order().first(), Some(&Page::Overview));
+        assert_eq!(Page::from_arg("overview"), Some(Page::Overview));
+        assert_eq!(Page::from_arg("Overview"), Some(Page::Overview));
     }
 }

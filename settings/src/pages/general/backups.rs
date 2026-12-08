@@ -39,7 +39,7 @@ fn back_up_now(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) 
 }
 
 /// "8 Dec 2026, 11:47", from the local time the backup was made at.
-fn when(made_at: &str) -> Option<String> {
+pub fn when(made_at: &str) -> Option<String> {
     let number = |range: std::ops::Range<usize>| made_at.get(range)?.parse::<u32>().ok();
     let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
     let (hour, minute) = (number(11..13)?, number(14..16)?);

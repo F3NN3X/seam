@@ -1452,3 +1452,25 @@ fn a_capture_that_finds_nothing_of_the_screen_changes_nothing() {
     let fresh = vec![on_screen(rule("calc.exe", None, "", ""), "s1")];
     assert!(review::not_open(&old, &fresh, &[], &HashSet::new(), &[]).is_empty());
 }
+
+#[test]
+fn counts_say_how_many_windows_moved_and_how_many_apps_are_not_open() {
+    let rows = |states: &[RowState]| -> Vec<RowStatus> {
+        states.iter().enumerate().map(|(rule_index, state)| RowStatus { rule_index, state: *state }).collect()
+    };
+    assert_eq!(counts(&[]), (0, 0));
+    let mixed = rows(&[
+        RowState::InPlace,
+        RowState::Moved,
+        RowState::Minimized,
+        RowState::NotRunning,
+        RowState::Background,
+        RowState::NotRunning,
+        RowState::CantMove,
+        RowState::Off,
+    ]);
+    assert_eq!(counts(&mixed), (2, 3));
+    // The moved count is what makes a workspace drifted.
+    assert!(drifted(&mixed));
+    assert!(!drifted(&rows(&[RowState::NotRunning, RowState::InPlace])));
+}

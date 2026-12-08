@@ -11,6 +11,11 @@ use gpui_kit::*;
 use serde_json::json;
 
 mod catalog;
+
+/// What the shortcut `action` is called on this page.
+pub fn title_of(panel: &Panel, action: &str) -> Option<String> {
+    catalog::items(panel).into_iter().find(|item| item.action == action).map(|item| item.title)
+}
 mod clash;
 mod record;
 

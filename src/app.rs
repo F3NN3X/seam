@@ -356,9 +356,12 @@ impl Saver {
                 }
                 // The daily backup, the save and the settings folder, unless saves are held for a file
                 // Seam couldn't keep a copy of. The Seam window is told once they go on again.
+                // A backup that failed, or that works again, is told the same way.
                 let held = Config::saves_held();
-                if latest.save_turn(|saved| sync::saved(hwnd, saved, generation)) && held {
-                    sync::post(hwnd);
+                let backups = seam::config::backup::health();
+                let went_on = latest.save_turn(|saved| sync::saved(hwnd, saved, generation)) && held;
+                if went_on || seam::config::backup::health() != backups {
+                    backups_changed(hwnd);
                 }
             }
         });
@@ -518,6 +521,8 @@ struct App {
     joining: VecDeque<(isize, String)>,
     /// Workspaces in use with a window moved or minimized, so Snap back has work to do, by id.
     drifted: BTreeMap<String, bool>,
+    /// For each workspace in use, its windows that moved and its rows whose app isn't open, as the worker last counted.
+    drift_counts: BTreeMap<String, (usize, usize)>,
     /// Workspaces "Put windows back" or a restore still has to put back, one switch at a time,
     /// each with whether it leaves other windows alone.
     put_back_queue: Vec<(String, bool)>,
@@ -632,6 +637,11 @@ fn arm_hook(app: &App) {
     hook::enable(false);
     let resist = app.cfg.pointer.edge_resistance_px > 0 && app.mons.len() > 1;
     hook::enable(remapping(app) && (!app.links.is_empty() || resist));
+}
+
+/// How backups have gone changed, so the state is published again. Callable from any thread.
+pub fn backups_changed(hwnd: isize) {
+    sync::post(hwnd);
 }
 
 fn unix_now() -> u64 {

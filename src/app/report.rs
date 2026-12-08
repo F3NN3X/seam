@@ -38,6 +38,7 @@ pub(super) fn refresh(app: &mut App) {
         app.joining.clear();
         app.put_back_queue.clear();
         app.drifted.clear();
+        app.drift_counts.clear();
         apply_hotkeys(app);
     }
     relink(app);
@@ -87,7 +88,8 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
     let named = |id: Option<&str>| {
         let w = list.iter().find(|w| Some(w.id.as_str()) == id)?;
         let drifted = app.drifted.get(&w.id).copied().unwrap_or(false);
-        Some(WorkspaceRef { id: w.id.clone(), name: w.name.clone(), drifted })
+        let (moved, not_open) = app.drift_counts.get(&w.id).map_or((None, None), |(m, n)| (Some(*m), Some(*n)));
+        Some(WorkspaceRef { id: w.id.clone(), name: w.name.clone(), drifted, moved, not_open })
     };
     let screens = app.mons.iter().enumerate().map(|(i, m)| Screen {
         number: i as u32 + 1,
@@ -107,6 +109,7 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
         let span_to = (s.to != s.from).then_some(s.to as u32 + 1);
         Some(StackRef { screen, zone: s.from as u32 + 1, span_to, windows: s.windows, top: s.top })
     };
+    let backup = seam::config::backup::health();
     let state = State {
         workspace,
         session,
@@ -138,6 +141,9 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
         tiling: tiling::tiling_state(app),
         config_sync: state::ConfigSync { state: seam::config::folder::state() },
         saves_held: Config::saves_held(),
+        stepped_aside_for: standby::full_screen_app(),
+        backup_failed: backup.failed,
+        last_backup: backup.last_good,
     };
     Snapshot { state, config: serde_json::to_value(&app.cfg).unwrap_or_default() }
 }

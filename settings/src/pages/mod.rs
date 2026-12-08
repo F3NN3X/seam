@@ -8,6 +8,7 @@ pub mod help;
 pub mod levels;
 pub mod monitor_controls;
 pub mod night_and_timing;
+pub mod overview;
 pub mod screen_chips;
 pub mod screen_editor;
 pub mod screens;

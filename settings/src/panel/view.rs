@@ -85,6 +85,11 @@ impl Panel {
         if page == Page::Displays {
             self.ease_on = seam::ease::is_on();
         }
+        // Overview shows the screens' modes and Night light, which the tray is asked for.
+        if page == Page::Overview {
+            pages::screens::refresh(self, window, cx);
+            pages::night_and_timing::read_night(self, window, cx);
+        }
         // Workspaces number the screens their display settings are saved for as Screens does.
         if matches!(page, Page::Screens | Page::MonitorControls | Page::Workspaces) {
             pages::screens::refresh(self, window, cx);
@@ -102,7 +107,6 @@ impl Panel {
         if page == Page::NightAndTiming {
             pages::night_and_timing::open(self, window, cx);
         }
-        let _ = std::fs::write(last_page_file(), page.title());
         self.ask_status(cx);
         if let Some(title) = reveal {
             // From the top, so a result that isn't a row of its own lands at the page's start.
@@ -274,14 +278,16 @@ impl Panel {
             Remap::OffNoBorders => ("Not lined up", p.text_muted, false),
         };
         let screens = state.screens.len();
-        let (page, detail) = if new_screen && !state.paused {
-            (Page::Displays, "The pointer may jump at its edges".to_string())
+        let detail = if new_screen && !state.paused {
+            "The pointer may jump at its edges".to_string()
         } else if state.stepped_aside && !state.paused {
-            (Page::Windows, "An app is full screen".to_string())
+            "An app is full screen".to_string()
         } else {
             let plural = if screens == 1 { "" } else { "s" };
-            (Page::Displays, format!("{} desk, {screens} screen{plural}", state.desk.name))
+            format!("{} desk, {screens} screen{plural}", state.desk.name)
         };
+        // Every state of the card opens Overview, which links on to the page that owns it.
+        let page = Page::Overview;
         let id = ElementId::Name("status-link".into());
         let focus = window.use_keyed_state(id.clone(), cx, |_, cx| cx.focus_handle()).read(cx).clone();
         let link = div()
@@ -478,6 +484,7 @@ impl Render for Panel {
             self.found();
         }
         let body = match self.page {
+            Page::Overview => pages::overview::render(self, window, cx).into_any_element(),
             Page::Displays => pages::displays::render(self, window, cx).into_any_element(),
             Page::Screens => pages::screens::render(self, window, cx).into_any_element(),
             Page::MonitorControls => pages::monitor_controls::render(self, window, cx).into_any_element(),

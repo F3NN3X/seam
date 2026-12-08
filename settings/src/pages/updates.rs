@@ -102,7 +102,7 @@ pub fn check_now(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>
 }
 
 /// Swap in the downloaded version. The new tray starts, so this window ends.
-fn install_now(panel: &mut Panel, version: String, window: &mut Window, cx: &mut Context<Panel>) {
+pub fn install_now(panel: &mut Panel, version: String, window: &mut Window, cx: &mut Context<Panel>) {
     if panel.update_ui.busy() {
         return;
     }

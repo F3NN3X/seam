@@ -10,6 +10,7 @@
 use crate::log;
 use seam::winutil;
 use std::cell::{Cell, RefCell};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -77,6 +78,8 @@ static WATCHED: AtomicIsize = AtomicIsize::new(0);
 /// The foreground window whose moves are followed, 0 for none.
 static FOLLOWED: AtomicIsize = AtomicIsize::new(0);
 /// The watched window closed or minimized, so it is no longer full screen.
+/// The name of the full-screen app Seam stepped aside for, while it has.
+static FULL_APP: Mutex<Option<String>> = Mutex::new(None);
 static GONE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
@@ -101,6 +104,14 @@ pub fn reason() -> Option<Standby> {
     } else {
         None
     }
+}
+
+/// The app Seam is stepped aside for, named as the rest of Seam names apps.
+pub fn full_screen_app() -> Option<String> {
+    if reason() != Some(Standby::FullScreen) {
+        return None;
+    }
+    FULL_APP.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 pub fn paused() -> bool {
@@ -169,15 +180,21 @@ pub fn check() -> bool {
         Seen::Keep => changed,
         Seen::Full(why) => {
             follow(Some(foreground));
+            let before = WATCHED.load(Ordering::SeqCst);
             // A window that is already gone has nothing to follow, and isn't full screen.
             if !watch(Some(foreground)) {
                 return leave() || changed;
             }
             let entered = !FULL_SCREEN.swap(true, Ordering::SeqCst);
+            // Another full-screen app taking over from one is a change too: the name follows the window.
+            let other_app = before != foreground.0 as isize;
+            if entered || other_app {
+                *FULL_APP.lock().unwrap_or_else(|e| e.into_inner()) = winutil::app_name(foreground);
+            }
             if entered {
                 log::info!("full-screen app in front ({why}): Seam steps aside, {}", describe(foreground));
             }
-            changed || entered
+            changed || entered || other_app
         }
         Seen::Not => {
             follow(Some(foreground));
@@ -198,6 +215,7 @@ fn leave() -> bool {
     watch(None);
     let changed = FULL_SCREEN.swap(false, Ordering::SeqCst);
     if changed {
+        *FULL_APP.lock().unwrap_or_else(|e| e.into_inner()) = None;
         log::info!("full-screen app gone: Seam resumes, window that went: {}", describe(gone));
     }
     changed

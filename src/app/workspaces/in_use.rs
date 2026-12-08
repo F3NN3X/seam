@@ -100,6 +100,7 @@ pub(in crate::app) fn sync_live(app: &mut App) {
     let ids = in_use_ids(app);
     let active: Vec<Workspace> = ids.iter().filter_map(|id| list.iter().find(|w| w.id == *id).cloned()).collect();
     app.drifted.retain(|id, _| active.iter().any(|w| w.id == *id));
+    app.drift_counts.retain(|id, _| active.iter().any(|w| w.id == *id));
     let auto_apply = app.cfg.auto_apply && aside(app).is_none() && !standby::paused();
     let lives = active.into_iter().map(|ws| live_of(app, ws)).collect();
     live::set_active(app.hwnd.0 as isize, lives, auto_apply);
@@ -407,6 +408,10 @@ pub(in crate::app) fn drift_checked(app: &mut App) {
         if in_use.contains(&drift.id) && drift.drifted != was {
             log::info!("workspace {}: {}", drift.id, if drift.drifted { "drifted" } else { "in place" });
             app.drifted.insert(drift.id.clone(), drift.drifted);
+            changed = true;
+        }
+        let counts = (drift.moved, drift.not_open);
+        if in_use.contains(&drift.id) && app.drift_counts.insert(drift.id.clone(), counts) != Some(counts) {
             changed = true;
         }
     }

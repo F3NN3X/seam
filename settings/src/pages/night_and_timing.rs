@@ -32,6 +32,9 @@ pub struct Timing {
     power: Option<ScreenOffView>,
     /// Why Night light couldn't be read, shown in its card.
     night_error: Option<String>,
+    /// A `night.state` read is on its way, and whether another was asked for meanwhile.
+    night_reading: bool,
+    night_again: bool,
     /// The minute of each step row, in the order drawn. Kept while the page is open, so a row stays where
     /// it is after its time changes, and sorted again the next time the page opens.
     order: Vec<u32>,
@@ -93,6 +96,36 @@ fn load(panel: &Panel, loud: bool, window: &mut Window, cx: &mut Context<Panel>)
         Err(e) if loud => window.push_notification(refusal("Screen timeout not read", &error_text(&e)), cx),
         Err(_) => {}
     });
+}
+
+/// Night light as the tray last said, for Overview.
+pub fn night(panel: &Panel) -> Option<NightView> {
+    panel.timing.night
+}
+
+/// Ask the tray for Night light alone, as Overview needs it. Without an answer it keeps what it has.
+/// One read at a time: state events can come ten a second, and each read waits on the tray's
+/// DDC worker, so one asked for meanwhile goes once the answer is in.
+pub fn read_night(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    if panel.timing.night_reading {
+        panel.timing.night_again = true;
+        return;
+    }
+    panel.timing.night_reading = true;
+    panel.call("night.state", json!({}), window, cx, |panel, result, window, cx| {
+        panel.timing.night_reading = false;
+        if let Ok(v) = result {
+            learn_night(panel, v, cx);
+        }
+        if std::mem::take(&mut panel.timing.night_again) {
+            read_night(panel, window, cx);
+        }
+    });
+}
+
+/// Turn Night light on if it is off, off if it is on, with the notice this page gives for a refusal.
+pub fn toggle_night(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    night_call(panel, "night.toggle", json!({}), window, cx);
 }
 
 fn learn_night(panel: &mut Panel, value: Value, cx: &mut Context<Panel>) {

@@ -420,7 +420,7 @@ fn in_use(panel: &Panel, ws: &Workspace) -> bool {
 }
 
 /// Move the windows of the workspace in use on `screen` back to where it puts them.
-fn put_back(panel: &mut Panel, screen: Option<u32>, count: usize, window: &mut Window, cx: &mut Context<Panel>) {
+pub fn put_back(panel: &mut Panel, screen: Option<u32>, count: usize, window: &mut Window, cx: &mut Context<Panel>) {
     let params = screen.map_or_else(|| json!({}), |screen| json!({ "screen": screen }));
     panel.call("workspace.snap_back", params, window, cx, move |_, result, window, cx| match result {
         Ok(_) => {

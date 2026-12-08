@@ -62,6 +62,10 @@ pub(super) fn settle_restore_offer(app: &mut App) {
     if noted.is_some_and(|at| at.elapsed() < REFIT_AFTER_CHANGE) {
         app.screens_changed_at = noted;
     }
+    // A return's changes can go on for a while: its wait counts from the last of them.
+    if return_pending(app) {
+        app.return_put_back = Some(Instant::now());
+    }
 }
 
 /// A re-fit run ended. It counts for this change only if it started after it, which is at least
@@ -116,11 +120,15 @@ pub(super) fn restore_checked(app: &mut App, moved: &[String]) {
         standing_by: standby::paused() || standby::reason().is_some(),
         new_desk_balloon: app.new_desk_shown,
     };
-    match workspace::after_screens(facts, return_pending(app)) {
+    // A return gets one look Seam was free for, whatever it finds, so a later change on the same
+    // desk is never put back without asking. A busy or standing-aside look leaves it for the next.
+    let returning = return_pending(app);
+    if !facts.busy && !facts.standing_by {
+        app.return_put_back = None;
+    }
+    match workspace::after_screens(facts, returning) {
         AfterScreens::Nothing => return,
         AfterScreens::PutBack => {
-            // One put-back for each return.
-            app.return_put_back = None;
             let in_use = in_use_ids(app);
             let still: Vec<String> = moved.iter().filter(|id| in_use.contains(id)).cloned().collect();
             if still.is_empty() || standby::paused() {

@@ -55,7 +55,7 @@ pub const CARDS: &[(&str, &[&str])] = &[
             "Pause and full-screen apps",
         ],
     ),
-    ("Other apps", &["Shortcuts", "Stream Deck", "Local API", "Assistants (MCP)", "Updates"]),
+    ("Other apps", &["Shortcuts", "Stream Deck", "Local API", "Assistants (MCP)", "Updates", "Backups"]),
 ];
 
 /// The three steps Help starts with: what to do, and the page that does it.
@@ -856,7 +856,35 @@ pub const TOPICS: &[Topic] = &[
             Setting { title: "Install updates on their own", page: Page::About, section: "Updates" },
             Setting { title: "Include pre-releases", page: Page::About, section: "Updates" },
         ],
-        related: &["Shortcuts"],
+        related: &["Shortcuts", "Backups"],
         opens: Some(Page::About),
+    },
+    Topic {
+        title: "Backups",
+        about: "The copies Seam keeps of your settings, and how to put one back",
+        blocks: &[
+            Text(
+                "Seam keeps a copy of all your settings on this PC, in the backups folder next to its settings. A copy holds everything: workspaces with their folders, pages and startup commands, and the display settings. It stays on this PC, even when your settings are in a folder.",
+            ),
+            List(&[
+                "Before each update, import and restore",
+                "Once a day, the first time Seam saves your settings that day",
+                "When a newer Seam first moves your settings forward",
+                "When your settings didn't load, so nothing in them is lost",
+                "Whenever you click **Back up now**",
+            ]),
+            Text(
+                "Seam keeps the last 20 made before a change and the last 7 daily ones. The ones you make stay until you delete them, and of settings that didn't load the newest 50 and the first one stay.",
+            ),
+            Text(
+                "**Restore this backup…** in a backup's menu puts those settings back. Your current settings are backed up first. A backup from an older Seam is brought up to date, and one from a newer Seam leaves out the settings this version doesn't know. With your settings in a folder, your other PCs get the restored settings too.",
+            ),
+            Text(
+                "If a setting can't be read, for example one from a newer Seam, only that setting goes back to its default. The rest load as they were.",
+            ),
+        ],
+        settings: &[Setting { title: "Backups", page: Page::General, section: "Backups" }],
+        related: &["Updates"],
+        opens: Some(Page::General),
     },
 ];

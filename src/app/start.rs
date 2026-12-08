@@ -52,9 +52,9 @@ pub fn run() {
         }
 
         // A Store copy's first run starts clean and offers the earlier settings in the panel.
-        let cfg = if package::first_run() {
+        let (cfg, load_notes) = if package::first_run() {
             package::stash_earlier_config();
-            Config::default()
+            (Config::default(), Vec::new())
         } else {
             Config::load()
         };
@@ -64,6 +64,10 @@ pub fn run() {
         // After the instance check: only the running instance owns the log.
         log::apply(cfg.debug_log);
         log::info!("seam {} started", env!("CARGO_PKG_VERSION"));
+        // The load came before the log, so what it found is written now.
+        for note in load_notes {
+            log::info!("{note}");
+        }
         // Before anything reads the screens: a change left waiting when Seam stopped goes back.
         let put_back = displays::recover_at_start();
 

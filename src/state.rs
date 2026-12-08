@@ -226,6 +226,10 @@ pub struct State {
     pub tiling: Vec<TilingRef>,
     /// Whether the settings are kept in a synced folder.
     pub config_sync: ConfigSync,
+    /// Changes aren't being saved: `config.json` didn't load whole and no copy of it could be kept yet.
+    /// Left out while false.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saves_held: bool,
 }
 
 /// What API reads are served from. The tray replaces it whole, so a reader

@@ -12,11 +12,11 @@
 use crate::log;
 use crate::tray::WM_APP_API;
 use seam::api::{
-    API_VERSION, BUSY, Command, DISABLED, MAX_LINE, MAX_QUEUED_EVENTS, MCP_CLIENT, MCP_OFF, Peer, Reply, RpcError,
-    config_for_others, config_for_panel, desks_list, error_line, event_line, parse_request, pipe_name, result_line,
-    topic_of, workspace_get, workspaces_list, zones_layouts,
+    API_VERSION, BUSY, Command, DISABLED, MAX_LINE, MAX_QUEUED_EVENTS, MCP_CLIENT, MCP_OFF, Peer, REFUSED, Reply,
+    RpcError, config_for_others, config_for_panel, desks_list, error_line, event_line, parse_request, pipe_name,
+    result_line, topic_of, workspace_get, workspaces_list, zones_layouts,
 };
-use seam::config::ApiSettings;
+use seam::config::{ApiSettings, backup};
 use seam::process;
 use seam::state::Snapshot;
 use serde_json::{Value, json};
@@ -370,6 +370,23 @@ impl Session {
                 "config_sync": { "state": seam::config::folder::state() },
             })),
             Command::ConfigFolder => Ok(json!(seam::config::folder::info())),
+            // Backups are files, so they're read and written here, off the tray thread.
+            Command::BackupList => Ok(json!(backup::list())),
+            Command::BackupCreate { reason, to_version } => {
+                backup::create_from(&read_snapshot(shared).config, reason, to_version.as_deref())
+                    .map(|made| json!(made))
+                    .map_err(|e| refused(format!("Your settings couldn't be backed up: {e}")))
+            }
+            Command::BackupDelete { id } => backup::delete(&id).map(|()| json!({ "ok": true })).map_err(refused),
+            Command::BackupRestore { id } => {
+                // The backup is read first, so one that can't be read changes nothing and keeps no copy.
+                let restored = backup::read(&id).map_err(refused)?;
+                let current = &read_snapshot(shared).config;
+                backup::create_from(current, backup::Reason::Restore, None)
+                    .map_err(|_| refused("Your current settings couldn't be backed up, so nothing was restored"))?;
+                let restored = serde_json::to_value(&restored).map_err(|e| refused(e.to_string()))?;
+                run_on_main_thread(shared, Command::ConfigRestored(restored), self.panel, &self.name, self.mcp)
+            }
             Command::StateGet => {
                 serde_json::to_value(&read_snapshot(shared).state).map_err(|e| RpcError::new(BUSY, e.to_string()))
             }
@@ -416,6 +433,10 @@ impl Session {
         }
         input.len() <= MAX_LINE
     }
+}
+
+fn refused(message: impl Into<String>) -> RpcError {
+    RpcError::new(REFUSED, message)
 }
 
 fn run_on_main_thread(shared: &Shared, command: Command, panel: bool, client: &str, assistant: bool) -> Reply {

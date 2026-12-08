@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 
 /// A screen's own settings in `config.json`, under the screen's key (see `identity`). Every field
 /// has a default, so a file from before them loads as it was and a screen with nothing set has no entry.
+///
+/// Keep it a plain derived struct, with no `flatten` or `alias`: `config::lenient` reads its field
+/// names from serde to find the keys a newer Seam added.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ScreenPrefs {

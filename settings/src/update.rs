@@ -5,10 +5,12 @@
 
 use minisign_verify::{PublicKey, Signature};
 use seam::api::{CallError, Client};
+use seam::config::Config;
+use seam::config::backup::{self, Reason};
 use seam::updates::{self, UpdateFile};
 use seam::{install, log, package, process};
 use semver::Version;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -499,6 +501,31 @@ pub fn install(version: &str) -> Result<(), InstallError> {
     result
 }
 
+/// Keep a copy of the settings before an update changes anything: the running tray makes it, since it
+/// owns them while it runs, and without one it is made from the file. With no file there is nothing to keep.
+fn back_up(tray_running: bool, version: &str) -> Result<(), InstallError> {
+    let ask_tray = || {
+        let params = json!({ "reason": "update", "to_version": version });
+        Client::connect("seam-settings", None).and_then(|mut tray| tray.call("backup.create", params)).is_ok()
+    };
+    let from_file = || backup::create(Reason::Update, Some(version)).map(|_| ());
+    back_up_with(tray_running.then_some(&ask_tray as &dyn Fn() -> bool), &Config::path(), &from_file)
+}
+
+/// `back_up`'s rule: the tray's answer while one runs, else the file's backup, and nothing to keep
+/// without a file. Any failure installs nothing.
+fn back_up_with(
+    ask_tray: Option<&dyn Fn() -> bool>,
+    config: &Path,
+    from_file: &dyn Fn() -> Result<(), String>,
+) -> Result<(), InstallError> {
+    let made = match ask_tray {
+        Some(ask) => ask(),
+        None => !config.exists() || from_file().inspect_err(|e| log::info!("update backup not written: {e}")).is_ok(),
+    };
+    made.then_some(()).ok_or_else(|| failed("Your settings couldn't be backed up, so nothing was changed"))
+}
+
 fn install_signed(version: &str) -> Result<(), InstallError> {
     let (staged, manifest) = staged_and_signed(version)?;
     let dir = own_dir();
@@ -506,6 +533,7 @@ fn install_signed(version: &str) -> Result<(), InstallError> {
     if !writable(&dir) {
         return Err(InstallError::NotWritable);
     }
+    back_up(tray.is_some(), version)?;
     if let Some(pid) = tray {
         let quit = Client::connect("seam-settings", None).and_then(|mut tray| tray.call("app.quit", Value::Null));
         if quit.is_err() {
@@ -552,7 +580,7 @@ pub fn check_main() -> i32 {
         return 0;
     }
     // The local copy only: update choices stay on this PC, so the settings folder isn't read.
-    let prerelease = seam::config::Config::load().updates.prerelease;
+    let prerelease = Config::load_read_only().updates.prerelease;
     i32::from(check(prerelease, &mut |_| {}).is_err())
 }
 
@@ -564,13 +592,42 @@ pub fn install_main(version: &str) -> i32 {
     i32::from(install(version).is_err())
 }
 
+/// A backup before the installer failed. This headless run has no log, so it goes in the state file,
+/// where About shows it, as an install's failure does.
+/// Logged, not put in the update file: the installer goes ahead, so the update didn't fail.
+fn not_backed_up(why: &str) {
+    log::apply(Config::load_read_only().debug_log);
+    seam::log::info!("installer update: the settings couldn't be backed up first: {why}");
+    log::flush();
+}
+
+fn error_text(e: &CallError) -> String {
+    match e {
+        CallError::Rpc(e) => e.message.clone(),
+        CallError::Io(e) => e.to_string(),
+    }
+}
+
 /// `seam-settings.exe --quit-tray`, for the installer. Exits 0 when Seam quit or
 /// wasn't running, 1 when it didn't close in time, 2 when it couldn't be asked
-/// while it is still running.
+/// while it is still running. The installer is updating Seam, so the settings are backed up first,
+/// as far as that can be: the installer runs either way, so a backup that fails is only noted.
 pub fn quit_main() -> i32 {
+    let update = json!({ "reason": "update" });
     let Ok(mut tray) = Client::connect("seam-settings", None) else {
-        return if process::tray_running() { 2 } else { 0 };
+        if process::tray_running() {
+            return 2;
+        }
+        if Config::path().exists()
+            && let Err(e) = backup::create(Reason::Update, None)
+        {
+            not_backed_up(&e);
+        }
+        return 0;
     };
+    if let Err(e) = tray.call("backup.create", update) {
+        not_backed_up(&error_text(&e));
+    }
     let pid = tray.call("app.info", Value::Null).ok().and_then(|i| i["pid"].as_u64());
     let Some(pid) = pid.and_then(|pid| u32::try_from(pid).ok()) else { return 2 };
     if tray.call("app.quit", Value::Null).is_err() {
@@ -583,6 +640,28 @@ pub fn quit_main() -> i32 {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_update_installs_nothing_when_the_settings_couldnt_be_backed_up() {
+        let dir = std::env::temp_dir().join(format!("seam-update-backup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("config.json");
+        let refused = |result: Result<(), InstallError>| result.err().map(|e| e.message());
+        let not_backed_up = Some("Your settings couldn't be backed up, so nothing was changed".to_string());
+        let (yes, no): (&dyn Fn() -> bool, &dyn Fn() -> bool) = (&|| true, &|| false);
+        let never = || -> Result<(), String> { panic!("the file is only backed up without a tray") };
+        // A running tray's answer decides.
+        assert_eq!(refused(back_up_with(Some(no), &config, &never)), not_backed_up);
+        assert_eq!(refused(back_up_with(Some(yes), &config, &never)), None);
+        // Without a tray or a file there is nothing to keep.
+        assert_eq!(refused(back_up_with(None, &config, &never)), None);
+        // Without a tray, the file's backup decides.
+        std::fs::write(&config, "{}").unwrap();
+        assert_eq!(refused(back_up_with(None, &config, &|| Err("disk full".into()))), not_backed_up);
+        assert_eq!(refused(back_up_with(None, &config, &|| Ok(()))), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     fn rel(tag: &str, draft: bool, pre: bool) -> Release {
         Release { tag_name: tag.into(), draft, prerelease: pre, assets: vec![] }

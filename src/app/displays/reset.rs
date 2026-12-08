@@ -53,9 +53,10 @@ pub(super) fn steps(pending: bool, can_undo: bool, direct: bool) -> Vec<Step> {
     [Some(back), Some(Step::ClearVeil), undo.then_some(Step::UndoLast)].into_iter().flatten().collect()
 }
 
-/// What the notice says went back.
-pub(super) fn line(pending: bool) -> &'static str {
-    if pending { "Put back the change waiting to be kept" } else { "Windows' saved display settings are back" }
+/// What the notice says went back. A waiting change put back from what Windows saved, which has no
+/// HDR or scale from before it, isn't claimed as put back.
+pub(super) fn line(change_put_back: bool) -> &'static str {
+    if change_put_back { "Put back the change waiting to be kept" } else { "Windows' saved display settings are back" }
 }
 
 /// What a reset has to tell the user, until the tray thread takes it.
@@ -93,11 +94,15 @@ fn execute(direct: bool) -> Result<bool, String> {
     };
     let pending = back.is_some();
     let mut failed = None;
+    // The waiting change went back from the screens as they were, not from what Windows saved.
+    let mut exact = false;
     for step in steps(pending, undo.is_some(), direct) {
         log::info!("display reset: {step:?}");
         let done = match step {
             Step::RevertPending => back.as_ref().map_or(Ok(()), |(before, save)| {
-                display::restore(before, *save).or_else(|why| {
+                let first = display::restore(before, *save);
+                exact = first.is_ok();
+                first.or_else(|why| {
                     // What Windows has saved is still from before the change.
                     log::info!("display reset: the change was not put back ({why}), trying what Windows saved");
                     display::restore_saved(&[])
@@ -121,7 +126,7 @@ fn execute(direct: bool) -> Result<bool, String> {
         }
     }
     *note() = Some(match &failed {
-        None => Note { title: "Screens reset", body: line(pending).into() },
+        None => Note { title: "Screens reset", body: line(exact).into() },
         Some(why) => Note { title: "Screens not reset", body: why.clone() },
     });
     failed.map_or(Ok(pending), Err)
@@ -146,14 +151,18 @@ pub(in crate::app) fn reset_from_key(owner: HWND) {
     }
 }
 
-/// A reset without the display worker is running.
-static DIRECT: AtomicBool = AtomicBool::new(false);
+/// When the reset without the display worker that is running began.
+static DIRECT: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn direct() -> std::sync::MutexGuard<'static, Option<Instant>> {
+    DIRECT.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 struct Alone;
 
 impl Drop for Alone {
     fn drop(&mut self) {
-        DIRECT.store(false, Ordering::SeqCst);
+        *direct() = None;
     }
 }
 
@@ -177,10 +186,19 @@ fn run(owner: isize, reply: Option<Sender<Reply>>) {
         }
     }
     // Two resets without the worker would share the mark of Seam's own change.
-    if DIRECT.swap(true, Ordering::SeqCst) {
-        log::info!("display reset: another one without the display worker is running, skipped");
+    let running = {
+        let mut at = direct();
+        let running = *at;
+        at.get_or_insert_with(Instant::now);
+        running
+    };
+    if let Some(since) = running {
+        const RUNNING: &str = "A reset of the screens is already running";
+        log::info!("display reset: skipped, the one running has gone on for {} s", since.elapsed().as_secs());
+        *note() = Some(Note { title: "Screens not reset", body: RUNNING.into() });
+        done(hwnd);
         if let Some(sender) = reply {
-            let _ = sender.send(busy("A reset of the screens is already running"));
+            let _ = sender.send(busy(RUNNING));
         }
         return;
     }
@@ -192,6 +210,7 @@ fn run(owner: isize, reply: Option<Sender<Reply>>) {
     let answer = match &result {
         Ok(reverted) => {
             let mut sh = shared();
+            // The revert timer isn't stopped from here: it fires with nothing pending, which ends it.
             sh.pending = None;
             sh.undo = None;
             sh.stranded = false;
@@ -240,8 +259,10 @@ mod tests {
     }
 
     #[test]
-    fn the_notice_names_what_went_back() {
+    fn the_notice_names_what_went_back_and_claims_no_more() {
+        // Put back from the screens as they were.
         assert_eq!(line(true), "Put back the change waiting to be kept");
+        // Nothing waited, or the fallback to what Windows saved ran.
         assert_eq!(line(false), "Windows' saved display settings are back");
     }
 }

@@ -437,3 +437,25 @@ fn the_daily_backup_is_the_file_before_the_first_save_of_the_day() {
     assert_eq!(ids(&backups).len(), 2);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_failed_backup_is_remembered_until_the_next_one_is_written() {
+    let health = Mutex::new(Health::default());
+    let dir = scratch("health");
+    let good = made(&dir, &json!({ "a": 1 }), Reason::Daily, at(8, 0, 0));
+    let failed = noted_in(&health, Err("Access is denied".into()), Reason::Daily, at(8, 1, 0));
+    assert!(failed.is_err());
+    let now = health.lock().unwrap().clone();
+    let failure = now.failed.unwrap();
+    assert_eq!((failure.reason, failure.error.as_str()), (Reason::Daily, "Access is denied"));
+    assert_eq!(failure.at, "2026-12-08T11:48:00+01:00");
+    assert_eq!(now.last_good, None);
+    assert_eq!(noted_in(&health, Ok(good.clone()), Reason::Daily, at(8, 2, 0)).unwrap(), good);
+    let now = health.lock().unwrap().clone();
+    assert_eq!((now.failed, now.last_good), (None, Some(good.made_at)));
+    // A failure after a good one keeps when that was.
+    let _ = noted_in(&health, Err("Disk full".into()), Reason::Manual, at(8, 3, 0));
+    let now = health.lock().unwrap().clone();
+    assert!(now.failed.is_some() && now.last_good.is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}

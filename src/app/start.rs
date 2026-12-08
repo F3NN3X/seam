@@ -158,6 +158,7 @@ unsafe fn new_app(hwnd: HWND, cfg: Config) -> App {
             step_to: None,
             joining: VecDeque::new(),
             drifted: BTreeMap::new(),
+            drift_counts: BTreeMap::new(),
             put_back_queue: Vec::new(),
             moved: Vec::new(),
             recheck: false,

@@ -368,8 +368,54 @@ fn create_in(
     made: (Reason, Option<&str>),
     at: Stamp,
 ) -> Result<Backup, String> {
-    let (value, original) = on_disk(config).map_err(|e| e.to_string())?;
-    write_in(dir, Kept { config: &value, original: original.as_deref() }, shared, made, at)
+    let made_by = made.0;
+    let result = on_disk(config).map_err(|e| e.to_string()).and_then(|(value, original)| {
+        write_in(dir, Kept { config: &value, original: original.as_deref() }, shared, made, at)
+    });
+    noted(result, made_by, at)
+}
+
+/// A backup that couldn't be made, for the Seam window to say so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Failure {
+    pub reason: Reason,
+    pub error: String,
+    /// RFC 3339, local time, as `Backup::made_at`.
+    pub at: String,
+}
+
+/// How backups have gone since the tray started. Not saved.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Health {
+    /// The last backup tried failed. The next one that is written clears it.
+    pub failed: Option<Failure>,
+    /// When the last one was written, as `Backup::made_at`.
+    pub last_good: Option<String>,
+}
+
+static HEALTH: Mutex<Health> = Mutex::new(Health { failed: None, last_good: None });
+
+pub fn health() -> Health {
+    HEALTH.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Remember how a backup went, and pass the result on.
+fn noted(result: Result<Backup, String>, reason: Reason, at: Stamp) -> Result<Backup, String> {
+    noted_in(&HEALTH, result, reason, at)
+}
+
+fn noted_in(
+    health: &Mutex<Health>,
+    result: Result<Backup, String>,
+    reason: Reason,
+    at: Stamp,
+) -> Result<Backup, String> {
+    let mut health = health.lock().unwrap_or_else(|e| e.into_inner());
+    match &result {
+        Ok(made) => *health = Health { failed: None, last_good: Some(made.made_at.clone()) },
+        Err(error) => health.failed = Some(Failure { reason, error: error.clone(), at: at.rfc3339() }),
+    }
+    result
 }
 
 /// Back up `config.json` as it is on disk, for when no tray is running.
@@ -379,7 +425,8 @@ pub fn create(reason: Reason, to_version: Option<&str>) -> Result<Backup, String
 
 /// Back up a config the tray holds, `config.json` as it will be written.
 pub fn create_from(config: &Value, reason: Reason, to_version: Option<&str>) -> Result<Backup, String> {
-    write_in(&dir(), Kept::json(config), shared_now().as_ref(), (reason, to_version), Stamp::now())
+    let at = Stamp::now();
+    noted(write_in(&dir(), Kept::json(config), shared_now().as_ref(), (reason, to_version), at), reason, at)
 }
 
 /// Keep a file that didn't load whole, unless a backup of one already holds the same.

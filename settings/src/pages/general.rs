@@ -19,7 +19,7 @@ use seam::workspace;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-mod backups;
+pub mod backups;
 mod folder;
 
 fn export(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {

@@ -92,6 +92,9 @@ impl Panel {
                     if this.page == Page::NightAndTiming {
                         pages::night_and_timing::open(this, window, cx);
                     }
+                    if this.page == Page::Overview {
+                        pages::night_and_timing::read_night(this, window, cx);
+                    }
                     if let Some(id) = this.close_ask.take() {
                         this.show(Page::Workspaces, None, window, cx);
                         pages::workspaces::ask_to_close(this, &id, window, cx);

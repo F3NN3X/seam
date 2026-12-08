@@ -103,6 +103,12 @@ pub struct WorkspaceRef {
     /// A window of it was moved or minimized since, so Snap back has work to do.
     #[serde(default)]
     pub drifted: bool,
+    /// Windows of it that aren't where it puts them, moved or minimized. `None` until the worker has looked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved: Option<usize>,
+    /// Rows of it whose app isn't open: not running, or running with no window.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_open: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -230,6 +236,15 @@ pub struct State {
     /// Left out while false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub saves_held: bool,
+    /// The app's name, such as "Cyberpunk 2077", while Seam is stepped aside for it. Left out otherwise.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stepped_aside_for: Option<String>,
+    /// The last backup tried failed, since the tray started. Left out while none has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup_failed: Option<crate::config::backup::Failure>,
+    /// When the last backup was written since the tray started, as `Backup::made_at`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_backup: Option<String>,
 }
 
 /// What API reads are served from. The tray replaces it whole, so a reader
@@ -239,4 +254,61 @@ pub struct Snapshot {
     pub state: State,
     /// `config.json` as JSON.
     pub config: serde_json::Value,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::backup::{Failure, Reason};
+    use serde_json::json;
+
+    #[test]
+    fn what_overview_shows_survives_the_round_trip() {
+        let state = State {
+            workspace: Some(WorkspaceRef {
+                id: "ws_1".into(),
+                name: "Writing".into(),
+                drifted: true,
+                moved: Some(3),
+                not_open: Some(2),
+            }),
+            stepped_aside: true,
+            stepped_aside_for: Some("Cyberpunk 2077".into()),
+            backup_failed: Some(Failure {
+                reason: Reason::Daily,
+                error: "Access is denied".into(),
+                at: "2026-12-08T11:47:03+01:00".into(),
+            }),
+            last_backup: Some("2026-12-07T09:12:00+01:00".into()),
+            ..State::default()
+        };
+        let back: State = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+        assert_eq!(back, state);
+    }
+
+    #[test]
+    fn a_state_from_a_tray_without_the_new_fields_still_reads() {
+        let old = json!({
+            "stepped_aside": true,
+            "workspace": { "id": "ws_1", "name": "Writing", "drifted": true },
+            "screens": [{ "number": 1, "id": "a", "name": "A", "primary": true,
+                          "workspace": { "id": "ws_1", "name": "Writing" } }],
+        });
+        let state: State = serde_json::from_value(old).unwrap();
+        let ws = state.workspace.unwrap();
+        assert_eq!((ws.drifted, ws.moved, ws.not_open), (true, None, None));
+        assert_eq!(state.screens[0].workspace.as_ref().map(|w| w.moved), Some(None));
+        assert_eq!((state.stepped_aside_for, state.backup_failed, state.last_backup), (None, None, None));
+    }
+
+    #[test]
+    fn what_is_missing_is_left_out_of_the_state() {
+        let state = serde_json::to_value(State::default()).unwrap();
+        for field in ["stepped_aside_for", "backup_failed", "last_backup"] {
+            assert!(state.get(field).is_none(), "{field}");
+        }
+        let ws = WorkspaceRef { id: "a".into(), name: "A".into(), drifted: false, moved: None, not_open: None };
+        let ws = serde_json::to_value(ws).unwrap();
+        assert!(ws.get("moved").is_none() && ws.get("not_open").is_none());
+    }
 }

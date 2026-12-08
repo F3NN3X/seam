@@ -28,6 +28,9 @@ pub const WM_APP_SHOW_ROW: u32 = WM_APP + 53;
 pub struct Drift {
     pub id: String,
     pub drifted: bool,
+    /// Windows not where it puts them, and rows whose app isn't open (`workspace::counts`).
+    pub moved: usize,
+    pub not_open: usize,
     /// Auto-apply placed a window of it.
     pub placed: bool,
 }
@@ -317,8 +320,9 @@ fn work(jobs: Receiver<Job>) {
         if !placed.is_empty() || batch.iter().any(|j| matches!(j, Job::Drift)) {
             let drift = |live: &Arc<LiveWorkspace>| {
                 let id = live.workspace.id.clone();
-                let drifted = workspace::drifted(&switcher::status(live));
-                Drift { placed: placed.contains(&id), id, drifted }
+                let rows = switcher::status(live);
+                let (moved, not_open) = workspace::counts(&rows);
+                Drift { placed: placed.contains(&id), id, drifted: workspace::drifted(&rows), moved, not_open }
             };
             *DRIFT.lock().unwrap_or_else(|e| e.into_inner()) = lives.iter().map(drift).collect();
             let owner = HWND(OWNER.load(Ordering::SeqCst) as *mut _);

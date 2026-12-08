@@ -1309,7 +1309,7 @@ On two screens of different scaling (one at 100%, one at 150% or more), with wor
 
 ## Settings panel
 
-- [ ] **Open.** Choose **Open Seam** in the tray menu. The panel opens in your Windows theme on the last page you used, and the sidebar's status card shows the current remap state.
+- [ ] **Open.** Choose **Open Seam** in the tray menu. The panel opens in your Windows theme on Overview, and the sidebar's status card shows the current remap state.
 - [ ] **Icon.** The Seam mark shows on the title bar, the taskbar button, and both exes in Explorer.
 - [ ] **Single panel.** Choose **Open Seam…** again. The open panel comes to the front and no second one starts.
 - [ ] **By hand.** Close the panel and run `seam-settings.exe` directly, with Seam running and then with it closed. Each time the panel opens through the tray, and in the second case the tray starts too.
@@ -1338,6 +1338,26 @@ On two screens of different scaling (one at 100%, one at 150% or more), with wor
 - [ ] **About.** **Copy diagnostics** puts your version, Windows build, screens and borders on the clipboard, with no window titles or file paths.
 - [ ] **Panel missing.** Rename `seam-settings.exe`, choose **Open Seam…**. A balloon says it's unavailable and Seam keeps running. Rename it back.
 
+## Overview page
+
+Run these with Seam running, on a desk with two or more screens and a workspace in use.
+
+- [ ] **Opens at start.** Close the window and open it from the tray menu's **Open Seam**: it opens on Overview, the first item of the sidebar, with the `layout-dashboard` icon. Go to another page, close the window and open it again: it opens on Overview, not that page.
+- [ ] **Status card.** From Zones, press the status card at the top of the sidebar: Overview opens. Pause the remap, then connect or fake a state where Seam is stepped aside (a full-screen game or video): the card still opens Overview each time.
+- [ ] **A link still opens its page.** Run `seam-settings.exe --page workspaces`, press a link in the tray menu that opens the window, and open a command bar result for a setting on another page: each opens its own page, not Overview. `seam-settings.exe --page overview` opens Overview.
+- [ ] **No help button.** Overview's header has no **?**. Its subtitle is "What Seam is doing now, and what needs you".
+- [ ] **Seam isn't running.** Quit Seam with the window open: Overview shows "Seam isn't running. Start it to see this page" with **Start**, and **Start** brings it back.
+- [ ] **Needs you appears and disappears.** With nothing wrong, the section isn't drawn at all. Connect a screen Seam hasn't seen: the section shows "A screen Seam hasn't seen is connected" with **Line up the new screen**, which starts Line Up, and it goes once the desk is lined up or seen. Make a shortcut fail to register (record a key another app holds, then restart Seam): "1 shortcut didn't register" names the shortcut and its keys, with "and N more" for more, and links to Shortcuts. Point the settings folder at a drive you then remove: "The settings folder isn't there" shows with "Using the copy on this PC". Each row opens its page. It has no row for a display change waiting to be kept.
+- [ ] **A failed backup.** Make the backups folder unwritable (put a file named `backups` in `%APPDATA%\Seam`), then change a setting so the daily backup is tried. Needs you shows "Your settings aren't being backed up" with "The daily backup failed on ..." and the time, and the row opens General at Backups. **Back up now** on General failing the same way keeps the row, saying "The backup you asked for failed". Remove the file and make a backup: the row goes. After a good backup, a later failure also says when the last good one was made.
+- [ ] **Workspace counts.** The Workspace row names the workspace and says "In use on all N screens", or "In use on screens 1 and 3" when only some have it, with the status In place. Move two windows of it and close one of its apps: the status becomes Moved, the second line reads "2 windows moved, 1 app not open" (singular for one: "1 window moved"), and **Put windows back** shows. Press **Put windows back**: the notice says how many were put back, the counts update within a moment (the closed app still counts as not open), and the button goes. With no workspace in use the row is a note with **Capture current windows**.
+- [ ] **Pointer.** The Remap row has the same status word as the sidebar card, "Desk, N screens, N borders lined up", and **Pause remap** or **Resume remap**, which agree with the card. The Zones switch matches Zones and changes it. A row link opens Displays or Zones.
+- [ ] **Stepped aside names the app.** Start a game or play a video full screen: the Remap row says "Stepped aside" and "NAME is full screen", where NAME is the app's own name (for example "Task Manager" or the game's), with no button, and it links to Windows. When it returns, the row is back to normal. An app whose name Windows can't read says "An app is full screen".
+- [ ] **Screens.** One row per screen in number order, "1 PG32UCDM, main", with the mode ("3840 × 2160 at 240 Hz", plus ", HDR on") and, for a screen with its own workspace, ". Workspace NAME". Tiling shows "Tiling, N windows". Hover a row: its number flashes on that screen. Press a row: Screens opens with that screen chosen. A screen Windows turned off shows "is turned off in Windows", muted, with no link.
+- [ ] **Night and brightness.** Night light shows its schedule and strength ("21:30 to 06:30, strength 40%", "Sunset to sunrise, strength 40%" or "No schedule, strength 40%"), with On, Scheduled or Off. **Turn on now** and **Turn off now** change it, and the Night and timing page agrees. A refusal says "Night light not changed". Brightness by time of day shows its steps ("70% at 07:30, 25% at 22:30", the first three and "and N more" for more) or the sentence about changing brightness on every screen when off.
+- [ ] **Seam.** With an update downloaded, an Update row reads "Seam VERSION", "Downloaded and ready to install", with a neutral dot and **Install and restart**; the dot is not amber, which stays on About in the sidebar. While it downloads or installs the row says so and has no button. The Store copy has no Update row. The Settings folder row says "On this PC" or "Synced". "Other apps and assistants" shows only while something is connected. Turn Spotlight on and a Spotlight row shows.
+- [ ] **Keyboard.** Tab goes through the rows' text links and buttons in reading order, with a ring on each, and Space or Enter on a link opens its page.
+- [ ] **Older window, newer tray.** Run the window of the previous release against this tray (or the reverse): both open and show their pages, with the Workspace row falling back to "Some windows aren't where it puts them" when it has no counts.
+
 ## The 0.8 Seam window
 
 Run these on a desk with two or more screens. Back up `config.json` first.
@@ -1347,7 +1367,7 @@ Run these on a desk with two or more screens. Back up `config.json` first.
 - [ ] **Mica on.** With Windows' **Transparency effects** on (Settings > Personalization > Colors) and no contrast theme, the window's ground, title bar and sidebar show the wallpaper's tint through them, and cards stay readable. Drag the window over a bright and a dark area: the tint follows.
 - [ ] **Mica off.** Turn **Transparency effects** off with the window open: it turns solid within a moment, with no restart. Turn it back on and Mica returns.
 - [ ] **Title bar.** The title bar is drawn by Seam: **Back**, the mark, "Seam", the command bar and minimize, maximize and close. Drag it to move the window and double-click it to maximize. Hover the maximize button for a second: Windows' Snap Layouts flyout shows, and picking a cell snaps the window. Close, minimize and maximize work, and the window comes back at the same size.
-- [ ] **Sidebar status.** The status card reads "Remap on" with the desk's name and screen count. Pause the remap from the tray: it reads "Remap paused". Press it: Displays opens.
+- [ ] **Sidebar status.** The status card reads "Remap on" with the desk's name and screen count. Pause the remap from the tray: it reads "Remap paused". Press it: Overview opens, from any page.
 - [ ] **Pages.** The sidebar has Displays, Zones, Windows and Workspaces, then Shortcuts, General, Help and About. Each page title has a **?** that opens its Help topic.
 - [ ] **Pressed and disabled.** Hold the mouse down on a nav item, a segmented option, a layout tile and a workspace tile: each looks pressed, visibly different from rest, in light and dark. A disabled control, such as **Edge resistance** while the remap is off, is dimmed and says why.
 
@@ -1410,13 +1430,13 @@ Run these on a desk with two or more screens. Back up `config.json` first.
 
 ## Sidebar and Help
 
-- [ ] **Sidebar.** Displays, Zones, Windows and Workspaces are at the top. The App group with Shortcuts, General, Help and About sits at the bottom, right above "Seam" and the version. Make the window as short as it goes: the two groups don't overlap. The update dot still shows on About.
+- [ ] **Sidebar.** Overview, Displays, Zones, Windows and Workspaces are at the top. The App group with Shortcuts, General, Help and About sits at the bottom, right above "Seam" and the version. Make the window as short as it goes: the two groups don't overlap. The update dot still shows on About.
 - [ ] **Open Help.** Click Help. It starts with a Getting started section with status rows, then the topics as cards grouped by page: Pointer and borders, Line Up aids, Glue and Not on my desk, Layout views, Zones, Moving windows, Focus and Spotlight, Apps running as administrator, Pins and borders, Workspaces, Where apps open, When you sign in, Pause and full-screen apps, Shortcuts, Stream Deck, Local API, Assistants (MCP) and Updates.
 - [ ] **Topics open in place.** Click a card: its text opens in the same page, with a trail at the top, **Go to setting**, a "Settings in this topic" list and a Related list. Press **Back** in the title bar, then open one again and press Alt+Left: the grid is back each time. Nothing is cut off at the window's smallest size, in light and dark.
 - [ ] **Accurate.** Read each topic against the app. Glue, 60 px, G, N, M, **Show on screens** and the **...** menu all behave as the text says, and settings named there are on the page it says, such as the borders and Where apps open on Windows. Nothing in it is planned.
 - [ ] **Go to setting.** In a topic, press **Go to setting**: the page opens scrolled to the row. A topic about window settings (Pins and borders, Where apps open, Pause and full-screen apps) goes to the Windows page.
 - [ ] **Command bar finds topics.** Type "snap back" in the command bar: the results include Help's Workspaces topic, and opening it shows that topic. Type "stream deck", "sign-in" and "pre-releases": each lists its Help topic. Type "glue", "not on my desk", "stripes", "offset" and "show on screens": each lists its Help topic.
-- [ ] **Remembered page.** Close the panel on Help and open it again: it opens on Help. Run `seam-settings.exe --page help`: it opens on Help.
+- [ ] **Start page.** Close the panel on Help and open it again: it opens on Overview, not Help. Run `seam-settings.exe --page help`: it opens on Help.
 - [ ] **Page on an open panel.** With the panel open on Displays, run `seam-settings.exe --page help` and send `panel.open` with `{"page":"about"}`: each switches the open window to that page and brings it to the front, and no second window starts. On Zones, start a layout edit and run it again with another page: the "Discard layout changes?" dialog asks first, and Keep editing leaves the page as it was. An unknown page leaves the open window where it is.
 - [ ] **About.** About has a Support section with **Copy diagnostics** and **Report a problem**, then a Seam section with **Source code** and **Licenses**, each working. The header status reads Up to date, Update available or Update ready.
 

@@ -407,6 +407,7 @@ Subscribe with `events.subscribe` and a list of topics. An event belongs to the 
 | `spotlight` | Spotlight is dimming everything but the focused window |
 | `paused` | Seam is paused with `seam.pause`, the tray or its shortcut. It isn't saved |
 | `stepped_aside` | A game or other full-screen app is in front, so Seam waits. Stays `false` while `paused` |
+| `stepped_aside_for` | The name of that app, as Seam names apps elsewhere (its description, such as "Task Manager", else its file name). Left out when `stepped_aside` is false or Windows has no name for it |
 | `wm.other_wm` | `komorebi`, `glazewm` or `leopardwm` while that window manager is running, else `null`. Seam leaves placing windows to it |
 | `wm.manual_other_wm` | "Another window manager handles my windows" is on |
 | `wm.focus_border` | "Focus border" is on |
@@ -415,7 +416,7 @@ Subscribe with `events.subscribe` and a list of topics. An event belongs to the 
 | `screens` | One entry per connected screen. `number` is the Line Up number from 1, `id` the device path, `name` the model name, and `primary` whether it is the Windows main screen. `rect` is its place in the Windows arrangement, in pixels: `x` and `y` of its top left corner, then `w` and `h`. It is zero in an older Seam. `layout` is the id of the layout the screen has on this desk, as `zones.layouts` names it, so a client sees a change of layout as a `state.changed` |
 | `screens_inactive` | Screens that are connected but turned off in Windows, as `[{id, name}]` (the device path and the model name, empty when Windows has none). Empty when there are none. Information only: they aren't in `screens`, and the desk, its borders, zones and workspaces ignore them. Seam never turns a screen on |
 | `borders` | The borders between screens, by Line Up number. `a` and `b` are the two screens, and `side` is which side of `a` the screen `b` is on (`Left`, `Right`, `Top` or `Bottom`). `state` is `lined_up` or `not_lined_up`. `glued` is true when the two screens touch on the desk across a gap in the Windows arrangement, and false when an older Seam leaves it out. `not_on_desk` is true when the two screens touch in Windows but not on the desk, so the pointer stops at that border, and false when an older Seam leaves it out |
-| `workspace` | The workspace in use on this desk, or `null`. `drifted` is true once one of its windows was moved or minimized, so Snap back has work to do |
+| `workspace` | The workspace in use on this desk, or `null`. `drifted` is true once one of its windows was moved or minimized, so Snap back has work to do. `moved` is how many of its windows aren't where it puts them (moved or minimized) and `not_open` how many of its rows have an app that isn't open (not running, or running with no window), as the tray last looked, which is when its windows last moved or a switch ended. Both are left out until it has looked, and in an older Seam. `screens[].workspace` has them too |
 | `session` | The last session saved for this desk, or `null`. `saved_at` is Unix seconds and `windows` how many windows it holds |
 | `restart_apps` | Windows' "Restart apps" sign-in option was on when Seam last looked |
 | `windows_cursor_easing` | Windows' "Ease cursor movement between displays": `true`, `false`, or `null` on a Windows without the setting. Read from `CursorDeadzoneJumpingSetting` under `HKCU\Control Panel\Cursors` (see the README FAQ) |
@@ -426,6 +427,8 @@ Subscribe with `events.subscribe` and a list of topics. An event belongs to the 
 | `tiling` | Smart tiling on each screen, for the virtual desktop in front. `screen` is the Line Up number, `on` whether it is on there, `family` how it arranges windows, and `windows` how many it tiles now, stacked ones included. Empty in an older Seam |
 | `config_sync` | `{state}`: `local` while the settings live on this PC only, `synced` while they are kept in a folder, `unavailable` while that folder can't be reached and Seam uses the copy on this PC |
 | `saves_held` | `true` while changes aren't being saved, because `config.json` didn't load whole and no copy of it could be kept yet. Left out while false |
+| `backup_failed` | The last backup this tray tried didn't get written: `{reason, error, at}`, with `reason` as in `backup.list`, `error` Seam's own words for what went wrong and `at` in RFC 3339 local time. The next backup that is written clears it. Left out while there is none, and after a restart of Seam |
+| `last_backup` | When the last backup this tray wrote was made, in RFC 3339 local time, as `made_at` of `backup.list`. Left out until it has written one since it started |
 | `stacks` | Every stack of windows in zones on this desk. `screen` is the Line Up number, `zone` the zone from 1, and `span_to` the last zone when the stack spans several, left out otherwise. `windows` are the window handles in the order Next steps through them, and `top` the one on top. Empty in an older Seam |
 
 ## Error codes

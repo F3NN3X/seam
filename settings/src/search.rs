@@ -29,6 +29,7 @@ const fn entry(page: Page, title: &'static str, about: &'static str, keywords: &
 }
 
 const ENTRIES: &[Entry] = &[
+    entry(Page::Overview, "Overview", "What Seam is doing now, and what needs you", "status what is going on summary"),
     entry(Page::Displays, "Line up screens", "Line up where your screens physically meet", "calibrate border"),
     entry(
         Page::Displays,

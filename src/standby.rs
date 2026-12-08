@@ -10,6 +10,7 @@
 use crate::log;
 use seam::winutil;
 use std::cell::{Cell, RefCell};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -77,6 +78,8 @@ static WATCHED: AtomicIsize = AtomicIsize::new(0);
 /// The foreground window whose moves are followed, 0 for none.
 static FOLLOWED: AtomicIsize = AtomicIsize::new(0);
 /// The watched window closed or minimized, so it is no longer full screen.
+/// The name of the full-screen app Seam stepped aside for, while it has.
+static FULL_APP: Mutex<Option<String>> = Mutex::new(None);
 static GONE: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]
@@ -101,6 +104,14 @@ pub fn reason() -> Option<Standby> {
     } else {
         None
     }
+}
+
+/// The app Seam is stepped aside for, named as the rest of Seam names apps.
+pub fn full_screen_app() -> Option<String> {
+    if reason() != Some(Standby::FullScreen) {
+        return None;
+    }
+    FULL_APP.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 pub fn paused() -> bool {
@@ -175,6 +186,7 @@ pub fn check() -> bool {
             }
             let entered = !FULL_SCREEN.swap(true, Ordering::SeqCst);
             if entered {
+                *FULL_APP.lock().unwrap_or_else(|e| e.into_inner()) = winutil::app_name(foreground);
                 log::info!("full-screen app in front ({why}): Seam steps aside, {}", describe(foreground));
             }
             changed || entered
@@ -198,6 +210,7 @@ fn leave() -> bool {
     watch(None);
     let changed = FULL_SCREEN.swap(false, Ordering::SeqCst);
     if changed {
+        *FULL_APP.lock().unwrap_or_else(|e| e.into_inner()) = None;
         log::info!("full-screen app gone: Seam resumes, window that went: {}", describe(gone));
     }
     changed

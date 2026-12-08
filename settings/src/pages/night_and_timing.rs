@@ -95,6 +95,25 @@ fn load(panel: &Panel, loud: bool, window: &mut Window, cx: &mut Context<Panel>)
     });
 }
 
+/// Night light as the tray last said, for Overview.
+pub fn night(panel: &Panel) -> Option<NightView> {
+    panel.timing.night
+}
+
+/// Ask the tray for Night light alone, as Overview needs it. Without an answer it keeps what it has.
+pub fn read_night(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    panel.call("night.state", json!({}), window, cx, |panel, result, _, cx| {
+        if let Ok(v) = result {
+            learn_night(panel, v, cx);
+        }
+    });
+}
+
+/// Turn Night light on if it is off, off if it is on, with the notice this page gives for a refusal.
+pub fn toggle_night(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
+    night_call(panel, "night.toggle", json!({}), window, cx);
+}
+
 fn learn_night(panel: &mut Panel, value: Value, cx: &mut Context<Panel>) {
     let Ok(view) = serde_json::from_value::<NightView>(value) else { return };
     panel.levels.read(strength_key(), view.strength);

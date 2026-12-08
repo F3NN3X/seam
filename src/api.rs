@@ -253,6 +253,12 @@ pub enum Command {
     WorkspaceStatus {
         id: String,
     },
+    /// `workspace.show_row`: bring the window that row `row` of a workspace on this desk matches
+    /// to the front, restoring it if it is minimized. Panel only.
+    WorkspaceShowRow {
+        id: String,
+        row: usize,
+    },
     /// Stop the switch that is starting apps. Assistants may: it only stops things.
     WorkspaceCancel,
     /// What the workspace's last switch did, from this run of Seam.

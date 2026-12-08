@@ -189,6 +189,10 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "workspace.status" => Command::WorkspaceStatus {
             id: str_param(p, "id")?.ok_or_else(|| RpcError::new(INVALID_PARAMS, "id is required"))?,
         },
+        "workspace.show_row" => Command::WorkspaceShowRow {
+            id: str_param(p, "id")?.ok_or_else(|| RpcError::new(INVALID_PARAMS, "id is required"))?,
+            row: row_param(p)?,
+        },
         "workspace.cancel" => Command::WorkspaceCancel,
         "workspace.last_switch" => Command::WorkspaceLastSwitch { id: id_param(p)? },
         "workspace.snap_back" => Command::WorkspaceSnapBack { alongside: false, screen: on_screen_param(p)? },
@@ -730,6 +734,7 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::WorkspaceUpdate { .. }
         | Command::WorkspaceCreate { .. }
         | Command::WorkspaceEdit { .. }
+        | Command::WorkspaceShowRow { .. }
         | Command::WorkspaceMove { .. }
         | Command::WorkspaceCopyFromDesk { .. }
         | Command::CursorEasingSet(_)
@@ -1281,6 +1286,10 @@ mod tests {
             (request("workspace.move", r#"{"id":"ws_1"}"#), panel, INVALID_PARAMS),
             (request("workspace.move", r#"{"to":2}"#), panel, INVALID_PARAMS),
             (request("workspace.move", r#"{"id":"ws_1","to":2}"#), anyone, FORBIDDEN),
+            (request("workspace.show_row", r#"{"id":"ws_1","row":1}"#), anyone, FORBIDDEN),
+            (request("workspace.show_row", r#"{"id":"ws_1"}"#), panel, INVALID_PARAMS),
+            (request("workspace.show_row", r#"{"row":1}"#), panel, INVALID_PARAMS),
+            (request("workspace.show_row", r#"{"id":"ws_1","row":-1}"#), panel, INVALID_PARAMS),
             (request("workspace.copy_from_desk", "{}"), panel, INVALID_PARAMS),
             (request("workspace.copy_from_desk", r#"{"from":"a|b"}"#), anyone, FORBIDDEN),
             (request("workspace.add_window", "{}"), anyone, INVALID_PARAMS),
@@ -1420,6 +1429,7 @@ mod tests {
             ("screen.reset_sizes", "{}"),
             ("workspace.add_window", r#"{"number":1}"#),
             ("workspace.move", r#"{"id":"ws_1","to":2}"#),
+            ("workspace.show_row", r#"{"id":"ws_1","row":1}"#),
             ("workspace.copy_from_desk", r#"{"from":"a|b"}"#),
             ("overview.show", "{}"),
             ("app.quit", "{}"),
@@ -1464,6 +1474,8 @@ mod tests {
         assert!(code(&turn_on, panel).is_ok());
         let copied = code(&request("workspace.copy_from_desk", r#"{"from":"a|b"}"#), panel);
         assert_eq!(copied, Ok(Command::WorkspaceCopyFromDesk { from: "a|b".into() }));
+        let shown = code(&request("workspace.show_row", r#"{"id":"a","row":3}"#), panel);
+        assert_eq!(shown, Ok(Command::WorkspaceShowRow { id: "a".into(), row: 3 }));
         let moved = code(&request("workspace.move", r#"{"id":"a","to":2}"#), panel);
         assert_eq!(moved, Ok(Command::WorkspaceMove { id: "a".into(), to: 2 }));
         assert_eq!(row(r#"{"id":"a","row":0}"#), Err(INVALID_PARAMS));

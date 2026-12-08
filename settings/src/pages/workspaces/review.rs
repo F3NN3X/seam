@@ -19,7 +19,7 @@ const LABEL_MAX: usize = 76;
 
 /// One window the tray would save.
 struct Item {
-    app: String,
+    exe: String,
     title: String,
     screen: Option<u64>,
     /// Why it starts unticked.
@@ -62,13 +62,17 @@ impl Review {
         }
     }
 
+    /// One rule for each window, to name its app.
+    fn rules(&self) -> Vec<Rule> {
+        self.items.iter().map(|i| Rule { exe: i.exe.clone(), ..Rule::default() }).collect()
+    }
+
     fn read(&mut self, answer: &Value) {
         let text = |v: &Value, key: &str| v[key].as_str().unwrap_or_default().to_string();
         let windows = answer["windows"].as_array().into_iter().flatten();
         self.items = windows
             .map(|w| Item {
-                // The name the table gives the app, not the exe's stem.
-                app: app_title(&Rule { exe: text(w, "app"), title_hint: text(w, "title"), ..Rule::default() }),
+                exe: text(w, "app"),
                 title: text(w, "title"),
                 screen: w["screen"].as_u64(),
                 why: w["why"].as_str().map(String::from),
@@ -114,6 +118,7 @@ fn ask(
                 return;
             }
             state.borrow_mut().read(&answer);
+            crate::names::request(&state.borrow().rules(), cx);
             let text = answer["name"].as_str().unwrap_or_default().to_string();
             name.update(cx, |input, cx| input.set_value(text, window, cx));
             window.refresh();
@@ -254,7 +259,11 @@ fn ready_body(
         let room = LABEL_MAX.saturating_sub(reason.as_ref().map_or(0, |r| r.chars().count()));
         let (on, state) = (review.ticked[i], state.clone());
         let check = Checkbox::new(("review-window", i))
-            .label(label_within(&item.app, &item.title, room))
+            .label(label_within(
+                &app_title(&Rule { exe: item.exe.clone(), title_hint: item.title.clone(), ..Rule::default() }),
+                &item.title,
+                room,
+            ))
             .checked(on)
             .on_click(move |on, window, _| {
                 if let Some(slot) = state.borrow_mut().ticked.get_mut(i) {

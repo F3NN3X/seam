@@ -161,7 +161,7 @@ pub fn app_name(h: HWND) -> Option<String> {
 }
 
 /// The FileDescription in an exe's version info, in its first language.
-fn file_description(path: &str) -> Option<String> {
+pub fn file_description(path: &str) -> Option<String> {
     use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW};
     use windows::core::HSTRING;
     let file = HSTRING::from(path);

@@ -21,6 +21,8 @@ pub const WM_APP_DRIFT: u32 = WM_APP + 27;
 pub const WM_APP_DETECTED: u32 = WM_APP + 28;
 /// An app rule sent windows to workspaces. Read them with `take_sent`.
 pub const WM_APP_SENT: u32 = WM_APP + 47;
+/// A worker found the window a row matches: `wparam` is its handle, to bring to the front.
+pub const WM_APP_SHOW_ROW: u32 = WM_APP + 53;
 
 /// What the worker found about the active workspace.
 pub struct Drift {
@@ -398,6 +400,29 @@ fn restamp_windows(key: u32, moves: &[Option<usize>]) {
         }
     }
     log::info!("workspace rows changed: {moved} stamps moved, {cleared} cleared");
+}
+
+/// Answer `workspace.show_row`: find the row's window on a worker of its own, then hand it to
+/// the tray thread (`owner`), which restores it and brings it to the front.
+pub fn answer_show_row(live: LiveWorkspace, row: usize, owner: isize, reply: Sender<Reply>) {
+    let spawned = std::thread::Builder::new().name("seam-show-row".into()).spawn({
+        let reply = reply.clone();
+        move || match switcher::row_window(&live, row) {
+            Some(hwnd) => {
+                let _ = reply.send(Ok(json!({ "ok": true })));
+                unsafe {
+                    let _ =
+                        PostMessageW(Some(HWND(owner as *mut _)), WM_APP_SHOW_ROW, WPARAM(hwnd as usize), LPARAM(0));
+                }
+            }
+            None => {
+                let _ = reply.send(Err(seam::api::RpcError::new(seam::api::NOT_FOUND, "That window isn't open")));
+            }
+        }
+    });
+    if spawned.is_err() {
+        let _ = reply.send(Err(seam::api::RpcError::new(seam::api::BUSY, "Couldn't check the windows")));
+    }
 }
 
 /// Answer `workspace.status` from a worker of its own, so a slow app holds up nobody.

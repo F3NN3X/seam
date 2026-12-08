@@ -52,6 +52,16 @@ pub fn status(live: &LiveWorkspace) -> Vec<RowStatus> {
     rows.map(row).collect()
 }
 
+/// The window the row's status matched, found the way `status` finds it. Runs on a worker.
+pub fn row_window(live: &LiveWorkspace, row: usize) -> Option<isize> {
+    live.workspace.windows.get(row).filter(|rule| workspace::takes_part(rule))?;
+    let _com = Com::enter();
+    let mut procs = Procs::new();
+    let seen = snapshot(&mut procs);
+    let cands: Vec<Candidate> = seen.iter().map(|s| s.cand.clone()).collect();
+    match_reached(&live.workspace, &cands, live.places, &live.away).get(row).copied().flatten()
+}
+
 /// One row's state. What a switch would leave where it is counts as in place,
 /// so Snap back only shows when it has something to do.
 fn row_state(rule: &Rule, hit: Option<isize>, seen: &[Seen], geos: &[Geo], live: &LiveWorkspace) -> RowState {

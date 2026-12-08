@@ -21,7 +21,7 @@ fn refresh(panel: &mut Panel, cx: &mut Context<Panel>) {
         let list: Option<Vec<Backup>> = answer.await.and_then(|v| serde_json::from_value(v).ok());
         let _ = this.update(cx, |this, cx| {
             this.asking_backups = false;
-            this.backups = Some(list.unwrap_or_default());
+            this.backups = Some(list.ok_or(()));
             cx.notify();
         });
     })
@@ -59,6 +59,7 @@ fn what(backup: &Backup) -> String {
         (Reason::Daily, _) => "Daily".to_string(),
         (Reason::Manual, _) => "Made by you".to_string(),
         (Reason::Unreadable, _) => "Kept when settings didn't load".to_string(),
+        (Reason::Unknown, _) => "Made by a newer Seam".to_string(),
     };
     format!("{why} · Seam {}", backup.seam_version)
 }
@@ -106,10 +107,30 @@ fn restore(panel: &mut Panel, id: String, window: &mut Window, cx: &mut Context<
     });
 }
 
+/// A backup made by hand goes for good, so ask first.
+fn confirm_delete(id: String, window: &mut Window, cx: &mut Context<Panel>) {
+    let view = cx.entity().downgrade();
+    window.open_alert_dialog(cx, move |alert, _, _| {
+        let (view, id) = (view.clone(), id.clone());
+        alert
+            .title("Delete this backup?")
+            .description("It can't be brought back")
+            .ok_text("Delete")
+            .cancel_text("Cancel")
+            .show_cancel(true)
+            .on_ok(move |_, window, cx| {
+                let id = id.clone();
+                let _ = view.update(cx, |panel, cx| delete(panel, id, window, cx));
+                true
+            })
+    });
+}
+
 fn delete(panel: &mut Panel, id: String, window: &mut Window, cx: &mut Context<Panel>) {
     panel.call("backup.delete", json!({ "id": id }), window, cx, |panel, result, window, cx| {
-        if let Err(e) = result {
-            window.push_notification(refusal("Backup not deleted", &error_text(&e)), cx);
+        match result {
+            Ok(_) => window.push_notification(Notification::new().message("Deleted the backup"), cx),
+            Err(e) => window.push_notification(refusal("Backup not deleted", &error_text(&e)), cx),
         }
         refresh(panel, cx);
     });
@@ -133,7 +154,7 @@ fn menu(i: usize, backup: &Backup, title: &str, cx: &mut Context<Panel>) -> AnyE
         }
         menu.item(PopupMenuItem::new("Delete this backup").on_click(move |_, window, cx| {
             let id = to_delete.clone();
-            let _ = deleting.update(cx, |panel, cx| delete(panel, id, window, cx));
+            let _ = deleting.update(cx, |_, cx| confirm_delete(id, window, cx));
         }))
     };
     ui::secondary(("backup-more", i), "", cx)
@@ -162,7 +183,8 @@ pub(super) fn section(panel: &mut Panel, p: Palette, cx: &mut Context<Panel>) ->
     }
     let back_up = ui::secondary("back-up-now", "Back up now", cx)
         .on_click(cx.listener(|panel, _, window, cx| back_up_now(panel, window, cx)));
-    let list = panel.backups.clone().unwrap_or_default();
+    let failed = matches!(panel.backups, Some(Err(())));
+    let list = panel.backups.clone().and_then(Result::ok).unwrap_or_default();
     let shown = if panel.all_backups { list.len() } else { list.len().min(SHOWN) };
     let mut rows: Vec<ui::Row> = list
         .iter()
@@ -183,7 +205,9 @@ pub(super) fn section(panel: &mut Panel, p: Palette, cx: &mut Context<Panel>) ->
         ));
         rows.push(line(show_all).into());
     }
-    if panel.backups.as_ref().is_some_and(Vec::is_empty) {
+    if failed {
+        rows.push(line(ui::description("Backups can't be shown right now", p)).into());
+    } else if matches!(&panel.backups, Some(Ok(list)) if list.is_empty()) {
         rows.push(line(ui::description("No backups yet", p)).into());
     }
     let about = ui::description(
@@ -225,6 +249,7 @@ mod tests {
             (Reason::Daily, None, "Daily · Seam 0.11.0"),
             (Reason::Manual, None, "Made by you · Seam 0.11.0"),
             (Reason::Unreadable, None, "Kept when settings didn't load · Seam 0.11.0"),
+            (Reason::Unknown, None, "Made by a newer Seam · Seam 0.11.0"),
         ];
         for (reason, to, shown) in cases {
             assert_eq!(what(&made(reason, to, "0.11.0")), shown);

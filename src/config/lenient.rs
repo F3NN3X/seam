@@ -10,10 +10,17 @@ pub(crate) struct Parsed {
     pub config: Config,
     /// The file as JSON, as it was before anything was dropped or moved forward.
     pub value: Value,
-    /// Each value dropped, with the error that dropped it. Empty when the file parsed whole.
+    /// Each value dropped, with the error that dropped it, and each key this version has no setting for.
     pub dropped: Vec<String>,
     /// The file didn't parse whole, whether or not anything had to be dropped.
     pub partly: bool,
+}
+
+impl Parsed {
+    /// The next save would lose something the file has.
+    pub fn loses(&self) -> bool {
+        self.partly || !self.dropped.is_empty()
+    }
 }
 
 /// One step into the file: a key of an object, or an entry of a list.
@@ -34,14 +41,60 @@ pub(crate) fn from_value(value: Value) -> Result<Parsed, String> {
     if !value.is_object() {
         return Err("the file isn't a JSON object".to_string());
     }
+    let unknown = unknown_keys(&value).into_iter().map(|key| format!("{key}: not a setting this version knows"));
     let whole = match Config::deserialize(&value) {
-        Ok(config) => return Ok(Parsed { config, value, dropped: Vec::new(), partly: false }),
+        Ok(config) => return Ok(Parsed { config, dropped: unknown.collect(), value, partly: false }),
         Err(e) => e.to_string(),
     };
-    let mut dropped = Vec::new();
+    let mut dropped: Vec<String> = unknown.collect();
     let kept = keep::<Config>(&mut Vec::new(), &value, &mut dropped);
     let config = kept.and_then(|kept| Config::deserialize(&kept).ok()).ok_or(whole)?;
     Ok(Parsed { config, value, dropped, partly: true })
+}
+
+/// Keys of the file that this version has no setting for, which a save would lose: at the top, in each
+/// desk and in each screen. A newer Seam adds settings without changing `version`, so these are its.
+fn unknown_keys(value: &Value) -> Vec<String> {
+    let unknown = |fields: &[&str], object: Option<&Map<String, Value>>, at: &str| -> Vec<String> {
+        let keys = object.into_iter().flat_map(|o| o.keys());
+        keys.filter(|key| !fields.contains(&key.as_str())).map(|key| format!("{at}{key}")).collect()
+    };
+    let mut found = unknown(fields_of::<Config>(), value.as_object(), "");
+    for (field, fields) in [("desks", fields_of::<Desk>()), ("screens", fields_of::<ScreenPrefs>())] {
+        for (key, entry) in value.get(field).and_then(Value::as_object).into_iter().flatten() {
+            found.extend(unknown(fields, entry.as_object(), &format!("{field}.{key}.")));
+        }
+    }
+    found
+}
+
+/// The names of a struct's fields as serde reads them: the list a derived `Deserialize` hands the
+/// deserializer, which here only takes note of it.
+fn fields_of<T: DeserializeOwned>() -> &'static [&'static str] {
+    use serde::de::{Error, Visitor, value};
+    struct Fields<'a>(&'a mut &'static [&'static str]);
+    impl<'de> serde::Deserializer<'de> for Fields<'_> {
+        type Error = value::Error;
+        fn deserialize_any<V: Visitor<'de>>(self, _: V) -> Result<V::Value, value::Error> {
+            Err(value::Error::custom("not a struct"))
+        }
+        fn deserialize_struct<V: Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, value::Error> {
+            *self.0 = fields;
+            Err(value::Error::custom("only the names are read"))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes byte_buf option unit
+            unit_struct newtype_struct seq tuple tuple_struct map enum identifier ignored_any
+        }
+    }
+    let mut names: &'static [&'static str] = &[];
+    let _ = T::deserialize(Fields(&mut names));
+    names
 }
 
 /// What a `T` at `at` takes of `value`: all of it, or each field and entry that parses on its own

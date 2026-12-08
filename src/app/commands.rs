@@ -67,9 +67,8 @@ pub(super) fn patch_config(app: &mut App, patch: &Value) -> Reply {
 /// everything that follows from it is applied as for a patch. This PC keeps its settings folder, and the
 /// folder gets the restored shared part as it gets any change. Startup commands in it were sealed by
 /// this user, so they stay usable.
-pub(super) fn restore_config(app: &mut App, mut next: Config) -> Reply {
-    next.config_folder.clone_from(&app.cfg.config_folder);
-    next.sync = None;
+pub(super) fn restore_config(app: &mut App, next: Config) -> Reply {
+    let next = seam::config::backup::taken_over(next, &app.cfg);
     // A row whose item the backup changes starts its new item, as after an edit (D733).
     forget_edited_items(app, &serde_json::to_value(&next).unwrap_or_default());
     take_config(app, next);

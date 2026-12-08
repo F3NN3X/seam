@@ -12,11 +12,14 @@ pub const DIR: &str = "backups";
 const FORMAT: u32 = 1;
 /// Daily backups kept.
 const KEEP_DAILY: usize = 7;
-/// Backups made before an update, import or restore, on a schema change or of a file that didn't load,
-/// kept together. One made by hand is never deleted by Seam.
+/// Backups made before an update, import or restore, or on a schema change, kept together. One made
+/// by hand, one of a file that didn't load and one with a reason a newer Seam gave are never deleted
+/// by Seam.
 const KEEP_AUTOMATIC: usize = 20;
 /// The biggest backup read: a local copy and the shared part, each up to what the folder may hold.
 const MAX_READ: usize = 4 * sync::MAX_READ;
+/// A temp file left this long by a write that never finished is deleted.
+const STALE_TMP: std::time::Duration = std::time::Duration::from_secs(24 * 60 * 60);
 
 /// Why a backup was made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +33,9 @@ pub enum Reason {
     Manual,
     /// The file didn't load whole, or was from a newer Seam, or wasn't JSON at all.
     Unreadable,
+    /// A reason only a newer Seam knows. It is listed and restored, and never deleted.
+    #[serde(other)]
+    Unknown,
 }
 
 impl Reason {
@@ -42,11 +48,13 @@ impl Reason {
             Reason::Daily => "daily",
             Reason::Manual => "manual",
             Reason::Unreadable => "unreadable",
+            Reason::Unknown => "unknown",
         }
     }
 
+    /// One of the backups kept together, the newest 20.
     fn automatic(self) -> bool {
-        !matches!(self, Reason::Daily | Reason::Manual)
+        matches!(self, Reason::Update | Reason::Import | Reason::Restore | Reason::Schema)
     }
 }
 
@@ -75,11 +83,33 @@ struct File<'a> {
     reason: Reason,
     #[serde(skip_serializing_if = "Option::is_none")]
     to_version: Option<&'a str>,
-    /// `config.json` as stored. A file that wasn't JSON is kept as its text.
+    /// `config.json` as stored, or null when it wasn't JSON.
     config: &'a Value,
+    /// A `config.json` that wasn't JSON, every byte of it, in base64.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    original: Option<String>,
     /// With a settings folder, the shared part as this PC last saw it in the folder (`folder::base`).
+    /// It is there to recover by hand: a restore doesn't use it.
     #[serde(skip_serializing_if = "Option::is_none")]
     shared: Option<&'a Value>,
+}
+
+/// What a backup keeps of `config.json`: the file as JSON, or the bytes of one that isn't.
+#[derive(Clone, Copy)]
+pub(super) struct Kept<'a> {
+    pub config: &'a Value,
+    pub original: Option<&'a [u8]>,
+}
+
+impl<'a> Kept<'a> {
+    pub fn json(config: &'a Value) -> Kept<'a> {
+        Kept { config, original: None }
+    }
+
+    pub fn bytes(original: &'a [u8]) -> Kept<'a> {
+        static NULL: Value = Value::Null;
+        Kept { config: &NULL, original: Some(original) }
+    }
 }
 
 /// The file, as read for the list.
@@ -154,7 +184,50 @@ impl Stamp {
     }
 }
 
-/// One writer at a time, so two backups in the same second get two names and a prune never races one.
+/// Seconds since 1970 of an RFC 3339 time such as `made_at`, whatever its offset. None for anything else.
+fn instant(time: &str) -> Option<i64> {
+    let number = |range: std::ops::Range<usize>| time.get(range)?.parse::<i64>().ok();
+    let (year, month, day) = (number(0..4)?, number(5..7)?, number(8..10)?);
+    let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 || second > 60 {
+        return None;
+    }
+    let offset = match time.get(19..)? {
+        "Z" => 0,
+        zone => {
+            let sign = match zone.get(..1)? {
+                "+" => 1,
+                "-" => -1,
+                _ => return None,
+            };
+            sign * (number(20..22)? * 60 + number(23..25)?)
+        }
+    };
+    // Days since 1970-01-01 (Howard Hinnant's algorithm).
+    let y = year - i64::from(month <= 2);
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    Some(days * 86_400 + hour * 3_600 + minute * 60 + second - offset * 60)
+}
+
+/// Base64 with padding, the standard alphabet.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (i, b)| n | (u32::from(*b) << (16 - 8 * i)));
+        for i in 0..4 {
+            let shown = i <= chunk.len();
+            out.push(if shown { ALPHABET[((n >> (18 - 6 * i)) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+/// One writer at a time in this process, so a prune never races a write. Another process is kept off
+/// a name by the file that holds it (see `write_new`).
 static WRITING: Mutex<()> = Mutex::new(());
 
 fn writing() -> std::sync::MutexGuard<'static, ()> {
@@ -175,13 +248,22 @@ fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
 }
 
+/// A name Windows keeps for a device, whatever comes after it: `CON.json` opens the console.
+fn reserved(id: &str) -> bool {
+    let stem = id.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
+    let numbered =
+        |prefix: &str| stem.strip_prefix(prefix).is_some_and(|n| n.len() == 1 && n.bytes().all(|b| b.is_ascii_digit()));
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") || numbered("COM") || numbered("LPT")
+}
+
 /// A backup's file from its id, which has to be a plain `.json` name in the folder. Never a link, as
-/// `config.json` in a settings folder never is.
+/// `config.json` in a settings folder never is, and never a device's name.
 fn path_of(dir: &Path, id: &str) -> Result<PathBuf, String> {
     let plain = id.ends_with(".json")
         && !id.contains(['/', '\\', ':'])
         && !id.contains("..")
         && !id.chars().any(char::is_control)
+        && !reserved(id)
         && Path::new(id).file_name().is_some_and(|name| name == id);
     if !plain {
         return Err("That isn't a backup".to_string());
@@ -203,10 +285,34 @@ fn read_capped(path: &Path) -> std::io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Write a backup of `config` in `dir`, under a name no other backup has.
+/// Write `text` under the first name from `stem` that nothing has. The name is taken first with a file
+/// only this call can create, so another process backing up in the same second takes the next one, and
+/// the backup then replaces it in one step from a temp file of this process's own.
+fn write_new(dir: &Path, stem: &str, text: &str) -> Result<String, String> {
+    let names = std::iter::once(format!("{stem}.json")).chain((2..100).map(|n| format!("{stem}_{n}.json")));
+    for id in names {
+        let path = dir.join(&id);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e.to_string()),
+        }
+        let tmp = dir.join(format!("{}.{}.json.tmp", id.trim_end_matches(".json"), std::process::id()));
+        let written = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&tmp);
+            let _ = std::fs::remove_file(&path);
+            return Err(e.to_string());
+        }
+        return Ok(id);
+    }
+    Err("Too many backups at once".to_string())
+}
+
+/// Write a backup of `kept` in `dir`, under a name no other backup has.
 fn write_in(
     dir: &Path,
-    config: &Value,
+    kept: Kept<'_>,
     shared: Option<&Value>,
     (reason, to_version): (Reason, Option<&str>),
     at: Stamp,
@@ -217,7 +323,8 @@ fn write_in(
         seam_version: env!("CARGO_PKG_VERSION"),
         reason,
         to_version,
-        config,
+        config: kept.config,
+        original: kept.original.map(base64),
         shared,
     };
     let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
@@ -226,12 +333,7 @@ fn write_in(
     if is_link(dir) {
         return Err("The backups folder is a link, so Seam doesn't write there".to_string());
     }
-    let stem = at.stem(reason);
-    let id = std::iter::once(format!("{stem}.json"))
-        .chain((2..100).map(|n| format!("{stem}_{n}.json")))
-        .find(|name| std::fs::symlink_metadata(dir.join(name)).is_err())
-        .ok_or_else(|| "Too many backups at once".to_string())?;
-    write_atomic(&dir.join(&id), &text).map_err(|e| e.to_string())?;
+    let id = write_new(dir, &at.stem(reason), &text)?;
     let made = Backup {
         id,
         made_at: file.made_at,
@@ -244,38 +346,52 @@ fn write_in(
     Ok(made)
 }
 
-/// What `config.json` holds now, as JSON, or as its text when it isn't JSON.
-fn on_disk(config: &Path) -> std::io::Result<Value> {
+/// What `config.json` holds now: the file as JSON, or the bytes of one that isn't.
+fn on_disk(config: &Path) -> std::io::Result<(Value, Option<Vec<u8>>)> {
     let bytes = std::fs::read(config)?;
-    Ok(serde_json::from_slice(&bytes).unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned())))
+    Ok(match serde_json::from_slice(&bytes) {
+        Ok(value) => (value, None),
+        Err(_) => (Value::Null, Some(bytes)),
+    })
+}
+
+fn create_in(
+    dir: &Path,
+    config: &Path,
+    shared: Option<&Value>,
+    made: (Reason, Option<&str>),
+    at: Stamp,
+) -> Result<Backup, String> {
+    let (value, original) = on_disk(config).map_err(|e| e.to_string())?;
+    write_in(dir, Kept { config: &value, original: original.as_deref() }, shared, made, at)
 }
 
 /// Back up `config.json` as it is on disk, for when no tray is running.
 pub fn create(reason: Reason, to_version: Option<&str>) -> Result<Backup, String> {
-    let config = on_disk(&Config::path()).map_err(|e| e.to_string())?;
-    write_in(&dir(), &config, shared_now().as_ref(), (reason, to_version), Stamp::now())
+    create_in(&dir(), &Config::path(), shared_now().as_ref(), (reason, to_version), Stamp::now())
 }
 
 /// Back up a config the tray holds, `config.json` as it will be written.
 pub fn create_from(config: &Value, reason: Reason, to_version: Option<&str>) -> Result<Backup, String> {
-    write_in(&dir(), config, shared_now().as_ref(), (reason, to_version), Stamp::now())
+    write_in(&dir(), Kept::json(config), shared_now().as_ref(), (reason, to_version), Stamp::now())
 }
 
 /// Keep a file that didn't load whole, unless the newest such backup already holds the same.
-pub(super) fn keep_unreadable(dir: &Path, config: &Value) {
+pub(super) fn keep_unreadable(dir: &Path, kept: Kept<'_>) -> Result<(), String> {
     let newest = list_in(dir).into_iter().find(|b| b.reason == Reason::Unreadable);
-    let same = newest.and_then(|b| read_file(dir, &b.id).ok()).is_some_and(|file| file.get("config") == Some(config));
+    let original = kept.original.map(base64);
+    let same = newest.and_then(|b| read_file(dir, &b.id).ok()).is_some_and(|file| {
+        file.get("config") == Some(kept.config) && file.get("original").and_then(Value::as_str) == original.as_deref()
+    });
     if same {
-        return;
+        return Ok(());
     }
-    if let Err(e) = write_in(dir, config, None, (Reason::Unreadable, None), Stamp::now()) {
-        log::info!("backup of the config that didn't load not written: {e}");
-    }
+    write_in(dir, kept, None, (Reason::Unreadable, None), Stamp::now()).map(|_| ())
 }
 
 /// Keep the file as it was before a newer Seam moved it forward.
 pub(super) fn keep_schema(dir: &Path, config: &Value) {
-    if let Err(e) = write_in(dir, config, None, (Reason::Schema, None), Stamp::now()) {
+    if let Err(e) = write_in(dir, Kept::json(config), None, (Reason::Schema, None), Stamp::now()) {
         log::info!("backup before the settings upgrade not written: {e}");
     }
 }
@@ -298,15 +414,16 @@ fn daily_in(dir: &Path, config: &Path, shared: Option<&Value>, at: Stamp) {
         list_in(dir).iter().any(|b| b.reason == Reason::Daily && b.id.starts_with(&format!("{}_", today.1)));
     // Nothing is saved yet the first time: there is nothing to keep.
     if !made_today
-        && let Ok(before) = on_disk(config)
-        && let Err(e) = write_in(dir, &before, shared, (Reason::Daily, None), at)
+        && config.exists()
+        && let Err(e) = create_in(dir, config, shared, (Reason::Daily, None), at)
     {
         log::info!("daily backup not written: {e}");
     }
     *done = Some(today);
 }
 
-/// The backups in `dir`, newest first. A file that isn't a backup, or is a link, isn't one.
+/// The backups in `dir`, newest first by when they were made, whatever the clock or time zone did
+/// in between. A file that isn't a backup, or is a link, isn't one.
 fn list_in(dir: &Path) -> Vec<Backup> {
     if is_link(dir) {
         return Vec::new();
@@ -322,8 +439,8 @@ fn list_in(dir: &Path) -> Vec<Backup> {
             Some(Backup { id, made_at, seam_version, reason, to_version, size: bytes.len() as u64 })
         })
         .collect();
-    // Names start with the local time they were made at.
-    found.sort_by(|a, b| b.id.cmp(&a.id));
+    // A time that doesn't read counts as the oldest. Two in the same second go by name.
+    found.sort_by(|a, b| (instant(&b.made_at), &b.id).cmp(&(instant(&a.made_at), &a.id)));
     found
 }
 
@@ -350,13 +467,25 @@ fn read_in(dir: &Path, id: &str) -> Result<Config, String> {
     for dropped in &parsed.dropped {
         log::info!("backup {id}: left out {dropped}");
     }
-    Ok(Config::settled(parsed.config))
+    let mut config = Config::settled(parsed.config);
+    // What this version took of a newer Seam's file is in this version's shape, so it says so: a
+    // settings folder would otherwise read it as from a newer Seam on every other PC.
+    config.version = config.version.min(CURRENT_VERSION);
+    Ok(config)
 }
 
 /// The config in a backup, as a start-up load reads it: what this version can't read is left out and
 /// an older file is moved forward. Unlike an import, places, startup commands and display settings stay.
 pub fn read(id: &str) -> Result<Config, String> {
     read_in(&dir(), id)
+}
+
+/// A restored config as the tray takes it in place of `current`: this PC keeps its settings folder, and
+/// only the shared file has a stamp.
+pub fn taken_over(mut restored: Config, current: &Config) -> Config {
+    restored.config_folder.clone_from(&current.config_folder);
+    restored.sync = None;
+    restored
 }
 
 fn delete_in(dir: &Path, id: &str) -> Result<(), String> {
@@ -374,7 +503,9 @@ pub fn delete(id: &str) -> Result<(), String> {
     delete_in(&dir(), id)
 }
 
-/// Keep the newest daily backups and the newest automatic ones. One made by hand stays.
+/// Keep the newest daily backups and the newest automatic ones, and drop the temp files of writes that
+/// never finished. One made by hand, one of a file that didn't load and one a newer Seam made for a
+/// reason this one doesn't know stay.
 fn prune_locked(dir: &Path) {
     let all = list_in(dir);
     let daily = all.iter().filter(|b| b.reason == Reason::Daily).skip(KEEP_DAILY);
@@ -385,6 +516,15 @@ fn prune_locked(dir: &Path) {
         {
             log::info!("old backup {} not deleted: {e}", old.id);
         }
+    }
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let stale = entries.filter(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let old = e.metadata().ok().and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok());
+        name.ends_with(".json.tmp") && e.file_type().is_ok_and(|t| t.is_file()) && old.is_some_and(|o| o > STALE_TMP)
+    });
+    for tmp in stale {
+        let _ = std::fs::remove_file(tmp.path());
     }
 }
 

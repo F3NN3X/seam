@@ -1,6 +1,47 @@
 //! Where the file lives, and reading, importing and saving it.
 
 use super::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set when the start-up load couldn't keep any copy of a file that didn't load whole: a save would
+/// lose what this Seam can't read, so none happens this session.
+static SAVES_HELD: AtomicBool = AtomicBool::new(false);
+
+/// What the tray's start-up load came to.
+pub(super) struct Loaded {
+    pub config: Config,
+    /// What to log about it.
+    pub notes: Vec<String>,
+    /// No copy of a file that didn't load whole could be kept, so nothing may be saved.
+    pub hold_saves: bool,
+}
+
+impl Loaded {
+    fn clean(config: Config) -> Loaded {
+        Loaded { config, notes: Vec::new(), hold_saves: false }
+    }
+}
+
+/// `config.json.<what>`, then `config.json.<what>.2` and on, for a copy that never replaces another.
+fn numbered<'a>(p: &'a Path, what: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+    let first = p.with_extension(format!("json.{what}"));
+    std::iter::once(first).chain((2..100).map(move |n| p.with_extension(format!("json.{what}.{n}"))))
+}
+
+/// A copy of the file beside it, under a name nothing has, for when the backups folder can't be written.
+fn keep_beside(p: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    for name in numbered(p, "unreadable") {
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&name) {
+            Ok(mut file) => {
+                std::io::Write::write_all(&mut file, bytes)?;
+                return Ok(name);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Err(std::io::Error::other("no free name"))
+}
 
 /// Write-then-rename so a crash never leaves half a file.
 pub(crate) fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
@@ -17,40 +58,87 @@ impl Config {
 
     /// The tray's start-up load, with what to log about it once the log is on. Only the tray loads
     /// this way: a file that didn't load whole is backed up first, and one that isn't JSON is set aside.
+    /// When no copy of such a file could be kept, nothing is saved for the rest of the session.
     pub fn load() -> (Config, Vec<String>) {
-        Self::load_noted(&Self::path())
+        let loaded = Self::load_noted(&Self::path());
+        if loaded.hold_saves {
+            SAVES_HELD.store(true, Ordering::Relaxed);
+        }
+        (loaded.config, loaded.notes)
     }
 
     #[cfg(test)]
     pub(super) fn load_from(p: &Path) -> Config {
-        Self::load_noted(p).0
+        Self::load_noted(p).config
     }
 
-    pub(super) fn load_noted(p: &Path) -> (Config, Vec<String>) {
-        let Ok(bytes) = std::fs::read(p) else { return (Config::default(), Vec::new()) };
+    pub(super) fn load_noted(p: &Path) -> Loaded {
+        let Ok(bytes) = std::fs::read(p) else { return Loaded::clean(Config::default()) };
         let backups = p.with_file_name(backup::DIR);
         let parsed = match lenient::parse(&bytes) {
             Ok(parsed) => parsed,
-            Err(e) => {
-                // Set it aside: the next save would otherwise destroy the layouts in it.
-                let text = serde_json::Value::String(String::from_utf8_lossy(&bytes).into_owned());
-                backup::keep_unreadable(&backups, &text);
-                let _ = std::fs::rename(p, p.with_extension("json.corrupt"));
-                let note = format!("config.json isn't a config, so it was set aside as config.json.corrupt: {e}");
-                return (Config::default(), vec![note]);
-            }
+            Err(e) => return Self::set_aside(p, &bytes, &e),
         };
-        let mut notes = Self::notes(&parsed);
+        let mut loaded = Loaded { notes: Self::notes(&parsed), ..Loaded::clean(Config::default()) };
+        // A newer Seam's file that this one has saved since loses nothing more, so it isn't kept again.
+        let newer = parsed.config.version > CURRENT_VERSION;
+        let own = serde_json::to_value(&parsed.config).ok().as_ref() == Some(&parsed.value);
         // What this Seam can't read goes at the next save, so the file as it was is kept first.
-        if parsed.partly || parsed.config.version > CURRENT_VERSION {
-            backup::keep_unreadable(&backups, &parsed.value);
+        if (parsed.loses() || (newer && !own))
+            && let Err(e) = backup::keep_unreadable(&backups, backup::Kept::json(&parsed.value))
+        {
+            loaded.notes.push(format!("backup of config.json not written: {e}"));
+            match keep_beside(p, &bytes) {
+                Ok(kept) => loaded.notes.push(format!("config.json was kept as {} instead", kept.display())),
+                Err(e) => {
+                    loaded.notes.push(format!(
+                        "no copy of config.json kept ({e}), so nothing is saved until Seam starts again"
+                    ));
+                    loaded.hold_saves = true;
+                }
+            }
         }
         if parsed.config.version < CURRENT_VERSION {
             keep_v1_copy(p, &bytes);
             backup::keep_schema(&backups, &parsed.value);
-            notes.push(format!("config.json is moved forward from version {}", parsed.config.version));
+            loaded.notes.push(format!("config.json is moved forward from version {}", parsed.config.version));
         }
-        (Self::settled(parsed.config), notes)
+        loaded.config = Self::settled(parsed.config);
+        loaded
+    }
+
+    /// A file that isn't a config: kept in a backup, every byte of it, and set aside under a name of its
+    /// own so the next save doesn't destroy the layouts in it. A pointer to a settings folder in it is kept,
+    /// so the shared part comes back from the folder.
+    pub(super) fn set_aside(p: &Path, bytes: &[u8], why: &str) -> Loaded {
+        let mut loaded = Loaded::clean(Config::default());
+        let backed_up = backup::keep_unreadable(&p.with_file_name(backup::DIR), backup::Kept::bytes(bytes));
+        if let Err(e) = &backed_up {
+            loaded.notes.push(format!("backup of config.json not written: {e}"));
+        }
+        let free = numbered(p, "corrupt").find(|name| std::fs::symlink_metadata(name).is_err());
+        let moved = free.ok_or_else(|| std::io::Error::other("no free name")).and_then(|to| {
+            std::fs::rename(p, &to)?;
+            Ok(to)
+        });
+        match &moved {
+            Ok(to) => {
+                loaded.notes.push(format!("config.json isn't a config, so it was set aside as {}: {why}", to.display()))
+            }
+            Err(e) => loaded.notes.push(format!("config.json isn't a config and couldn't be set aside ({e}): {why}")),
+        }
+        if backed_up.is_err() && moved.is_err() {
+            loaded.notes.push("no copy of config.json kept, so nothing is saved until Seam starts again".to_string());
+            loaded.hold_saves = true;
+        }
+        let folder = serde_json::from_slice::<serde_json::Value>(bytes)
+            .ok()
+            .and_then(|v| v.get("config_folder")?.as_str().map(str::to_string));
+        if folder.is_some() {
+            loaded.notes.push("the shared part is rebuilt from the settings folder".to_string());
+        }
+        loaded.config.config_folder = folder;
+        loaded
     }
 
     /// `load`, for anything but the tray's start-up: a file that doesn't load whole is read as far as
@@ -139,7 +227,11 @@ impl Config {
         Ok(c)
     }
 
+    /// Write `config.json`, unless the start-up load holds saves (see `load`).
     pub fn save(&self) {
+        if SAVES_HELD.load(Ordering::Relaxed) {
+            return;
+        }
         self.save_to(&Self::path());
     }
 

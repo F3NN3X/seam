@@ -185,12 +185,17 @@ fn backups_of(p: &Path, reason: &str) -> Vec<String> {
 
 /// The one `config` a reason's backups next to `p` hold.
 fn backed_up(p: &Path, reason: &str) -> serde_json::Value {
+    backed_up_file(p, reason)["config"].clone()
+}
+
+/// The one backup file of a reason next to `p`.
+fn backed_up_file(p: &Path, reason: &str) -> serde_json::Value {
     let names = backups_of(p, reason);
     assert_eq!(names.len(), 1, "{names:?}");
     let file: serde_json::Value =
         serde_json::from_slice(&std::fs::read(p.with_file_name(backup::DIR).join(&names[0])).unwrap()).unwrap();
     assert_eq!((file["seam_backup"].as_u64(), file["reason"].as_str()), (Some(1), Some(reason)));
-    file["config"].clone()
+    file
 }
 
 #[test]
@@ -285,12 +290,115 @@ fn a_bad_workspace_entry_keeps_the_other_workspaces_and_desks() {
 fn a_newer_version_loads_and_is_backed_up() {
     let file = json!({ "version": CURRENT_VERSION + 1, "enabled": false, "a_new_setting": { "x": 1 } });
     let p = scratch("newer", file.to_string().as_bytes());
-    let (c, notes) = Config::load_noted(&p);
-    assert!(!c.enabled);
-    assert_eq!(c.version, CURRENT_VERSION + 1);
-    assert!(notes.iter().any(|n| n.contains("newer Seam")), "{notes:?}");
+    let loaded = Config::load_noted(&p);
+    assert!(!loaded.config.enabled && !loaded.hold_saves);
+    assert_eq!(loaded.config.version, CURRENT_VERSION + 1);
+    assert!(loaded.notes.iter().any(|n| n.contains("newer Seam")), "{:?}", loaded.notes);
+    assert!(loaded.notes.iter().any(|n| n.contains("a_new_setting")), "{:?}", loaded.notes);
     assert_eq!(backed_up(&p, "unreadable"), file);
     assert!(p.exists());
+    // Once this Seam has saved it, the file loses nothing more, so it isn't kept again.
+    loaded.config.save_to(&p);
+    let again = Config::load_noted(&p);
+    assert!(again.notes.iter().any(|n| n.contains("newer Seam")), "{:?}", again.notes);
+    assert_eq!(backups_of(&p, "unreadable").len(), 1);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+// 0.11 adds settings without changing `version`: 0.10.2 parses such a file whole, and its next save
+// would drop them with no copy kept.
+#[test]
+fn a_setting_this_version_doesnt_know_is_kept_in_a_backup() {
+    let file = json!({
+        "version": CURRENT_VERSION,
+        "enabled": false,
+        "a_new_setting": true,
+        "desks": { "a": { "name": "Home", "a_new_desk_setting": 1 } },
+        "screens": { "s": { "a_new_screen_setting": 2 } },
+        "hotkeys": { "a_new_shortcut": "Ctrl+Alt+N" }
+    });
+    let p = scratch("unknown-keys", file.to_string().as_bytes());
+    let loaded = Config::load_noted(&p);
+    assert!(!loaded.config.enabled);
+    for key in ["a_new_setting", "desks.a.a_new_desk_setting", "screens.s.a_new_screen_setting"] {
+        assert!(loaded.notes.iter().any(|n| n.contains(key)), "{key}: {:?}", loaded.notes);
+    }
+    // Deeper than a desk or a screen isn't looked at.
+    assert!(!loaded.notes.iter().any(|n| n.contains("a_new_shortcut")), "{:?}", loaded.notes);
+    assert_eq!(backed_up(&p, "unreadable"), file);
+    // A file this version wrote itself has nothing to keep.
+    std::fs::remove_dir_all(p.with_file_name(backup::DIR)).unwrap();
+    Config::default().save_to(&p);
+    assert!(Config::load_noted(&p).notes.is_empty());
+    assert!(backups_of(&p, "unreadable").is_empty());
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn a_file_that_didnt_load_is_kept_beside_it_when_the_backups_folder_cant_be_written() {
+    let file = br#"{"version": 2, "tray_click": "something_new", "enabled": false}"#;
+    let p = scratch("no-backups", file);
+    // A file where the folder should be.
+    std::fs::write(p.with_file_name(backup::DIR), b"").unwrap();
+    let loaded = Config::load_noted(&p);
+    assert!(!loaded.config.enabled && !loaded.hold_saves);
+    assert_eq!(std::fs::read(p.with_extension("json.unreadable")).unwrap(), file);
+    // A second time takes the next name and leaves the first copy as it was.
+    let loaded = Config::load_noted(&p);
+    assert!(!loaded.hold_saves);
+    assert_eq!(std::fs::read(p.with_extension("json.unreadable.2")).unwrap(), file);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn saves_are_held_when_no_copy_of_a_file_that_didnt_load_can_be_kept() {
+    let p = scratch("no-copy", br#"{"version": 2, "tray_click": "something_new"}"#);
+    std::fs::write(p.with_file_name(backup::DIR), b"").unwrap();
+    // Every name beside it is taken.
+    std::fs::write(p.with_extension("json.unreadable"), b"older").unwrap();
+    for n in 2..100 {
+        std::fs::write(p.with_extension(format!("json.unreadable.{n}")), b"older").unwrap();
+    }
+    let loaded = Config::load_noted(&p);
+    assert!(loaded.hold_saves);
+    assert!(loaded.notes.iter().any(|n| n.contains("nothing is saved")), "{:?}", loaded.notes);
+    assert_eq!(std::fs::read(p.with_extension("json.unreadable")).unwrap(), b"older");
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn a_whole_desk_or_screen_that_cant_be_read_goes_and_the_others_stay() {
+    let file = json!({
+        "version": CURRENT_VERSION,
+        "desks": {
+            "bad": "a desk from nowhere",
+            "also-bad": { "name": "Bad", "borders": [{ "a": "x", "side": "Up" }] },
+            "good": { "name": "Good" }
+        },
+        "screens": { "s1": 5, "s2": { "blocked": true } }
+    });
+    let p = scratch("bad-entries", file.to_string().as_bytes());
+    let loaded = Config::load_noted(&p);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    let c = loaded.config;
+    assert!(!c.desks.contains_key("bad"));
+    assert!(c.desks["also-bad"].borders.is_empty() && c.desks["also-bad"].name == "Bad");
+    assert_eq!(c.desks["good"].name, "Good");
+    assert!(!c.screens.contains_key("s1") && c.screens.contains_key("s2"));
+    for path in ["desks.bad", "desks.also-bad.borders[0]", "screens.s1"] {
+        assert!(loaded.notes.iter().any(|n| n.contains(path)), "{path}: {:?}", loaded.notes);
+    }
+}
+
+#[test]
+fn a_file_set_aside_keeps_its_settings_folder() {
+    // A file can only fail even the lenient read when it isn't an object, so this one is handed over.
+    let bytes = br#"{"config_folder": "D:\\Sync", "enabled": false}"#;
+    let p = scratch("set-aside", bytes);
+    let loaded = Config::set_aside(&p, bytes, "it can't be read");
+    assert_eq!(loaded.config.config_folder.as_deref(), Some(r"D:\Sync"));
+    assert!(loaded.config.enabled && !loaded.hold_saves);
+    assert_eq!(std::fs::read(p.with_extension("json.corrupt")).unwrap(), bytes);
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
 }
 
@@ -307,12 +415,20 @@ fn an_older_version_is_backed_up_before_it_moves_forward() {
 
 #[test]
 fn non_json_is_set_aside_and_kept_in_a_backup() {
-    let p = scratch("non-json", b"not json at all");
-    let (c, notes) = Config::load_noted(&p);
-    assert!(c.enabled && c.desks.is_empty());
+    let bytes: &[u8] = &[0xff, 0xfe, 0x00, 0x7b];
+    let p = scratch("non-json", bytes);
+    let loaded = Config::load_noted(&p);
+    assert!(loaded.config.enabled && loaded.config.desks.is_empty());
     assert!(!p.exists() && p.with_extension("json.corrupt").exists());
-    assert!(notes.iter().any(|n| n.contains("set aside")), "{notes:?}");
-    assert_eq!(backed_up(&p, "unreadable"), json!("not json at all"));
+    assert!(loaded.notes.iter().any(|n| n.contains("set aside")), "{:?}", loaded.notes);
+    // Every byte is kept, not only the ones that are text.
+    let file = backed_up_file(&p, "unreadable");
+    assert_eq!((file["config"].clone(), file["original"].clone()), (json!(null), json!("//4Aew==")));
+    // Another file that isn't JSON is set aside beside the first, never over it.
+    std::fs::write(&p, b"also not json").unwrap();
+    Config::load_noted(&p);
+    assert_eq!(std::fs::read(p.with_extension("json.corrupt")).unwrap(), bytes);
+    assert_eq!(std::fs::read(p.with_extension("json.corrupt.2")).unwrap(), b"also not json");
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
 }
 

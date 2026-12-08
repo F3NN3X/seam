@@ -272,8 +272,9 @@ pub struct Panel {
     pub dual_install: bool,
     /// Settings from an earlier GitHub install, offered once.
     pub import_offer: Option<Config>,
-    /// The backups, as the tray last listed them. None until the General page asks for them.
-    pub backups: Option<Vec<seam::config::backup::Backup>>,
+    /// The backups, as the tray last listed them, or an error when it couldn't. None until the General
+    /// page asks for them.
+    pub backups: Option<Result<Vec<seam::config::backup::Backup>, ()>>,
     pub asking_backups: bool,
     /// "Show all" under Backups: every backup, not only the newest.
     pub all_backups: bool,

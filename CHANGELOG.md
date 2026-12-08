@@ -4,6 +4,10 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Fixed
+
+- **Windows go back when your screens return after a remote session.** A remote or streaming session that swaps your screens for one virtual screen moves every window onto it, and Windows doesn't move them back when the session ends. Seam now puts the windows of the workspace in use back, without asking, once the screens have settled. On by default, on Workspaces under **All workspaces** as **Put windows back when screens return**. Display changes on the same desk, such as a new resolution or waking the PC, still only get **Offer to restore after screens change**, if it is on. New optional `workspaces_restore_on_return`, left out of the file while it is on.
+
 ## [0.12.0] - 2026-12-08
 
 ### Added

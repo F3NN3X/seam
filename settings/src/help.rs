@@ -626,6 +626,9 @@ pub const TOPICS: &[Topic] = &[
                 "**Offer to restore after screens change** is off until you turn it on. Then, when screens are plugged in or out or the PC wakes and a window of the workspace in use isn't where it puts it, a notice asks to restore the workspace. Clicking it puts that workspace's windows back and leaves other windows alone. With **Keep windows in their zones** on, Seam waits for it to finish first.",
             ),
             Text(
+                "**Put windows back when screens return** is on until you turn it off. When you come back to a desk after its screens were swapped out, such as after a remote or streaming session or when you dock again, Seam puts the windows of the workspace in use back without asking.",
+            ),
+            Text(
                 "The workspace in use shows as Active in the list, and as Active, moved once one of its windows moved. **Set as default**, on a workspace's menu, makes it the one in use when Seam starts and none is remembered.",
             ),
         ],
@@ -633,6 +636,11 @@ pub const TOPICS: &[Topic] = &[
             Setting { title: "Put apps in place when they open", page: Page::Workspaces, section: "All workspaces" },
             Setting {
                 title: "Offer to restore after screens change",
+                page: Page::Workspaces,
+                section: "All workspaces",
+            },
+            Setting {
+                title: "Put windows back when screens return",
                 page: Page::Workspaces,
                 section: "All workspaces",
             },

@@ -184,6 +184,8 @@ const RESTORE_OFFER_AFTER_MS: u32 = 3_000;
 const RESTORE_OFFER_FALLBACK_MS: u32 = 10_000;
 /// How long the answer of the live check counts for the restore offer.
 const RESTORE_CHECK_FOR: Duration = Duration::from_secs(10);
+/// How long after a desk arrives its windows are put back without asking: a return's display changes come in a burst.
+const RETURN_PUT_BACK_FOR: Duration = Duration::from_secs(30);
 /// How long a plan an API client waits for is kept for the app before it is dropped.
 const WINDOW_WAIT: Duration = Duration::from_secs(2);
 /// How long the end of a Windows session waits for the last session's capture.
@@ -564,6 +566,8 @@ struct App {
     refit_done: bool,
     /// When the live check for the restore offer was asked for.
     restore_check: Option<Instant>,
+    /// When a desk arrived, so its windows are put back without asking once its screens settle.
+    return_put_back: Option<Instant>,
     /// The latest refresh showed the new-desk notice, which has the one slot.
     new_desk_shown: bool,
     /// The balloon about the settings folder not being available was shown in this run.

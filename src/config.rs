@@ -835,6 +835,11 @@ pub struct Config {
     /// the windows of the workspace in use moved, ask before putting them back. Off by default.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub workspaces_offer_restore: bool,
+    /// "Put windows back when screens return": when a desk's screens come back after they were
+    /// swapped out (a remote or streaming session, docking again) and a window of the workspace
+    /// in use isn't in place, put it back without asking. On by default, and left out of the file while on.
+    #[serde(skip_serializing_if = "is_true")]
+    pub workspaces_restore_on_return: bool,
     /// "Show the workspace name when I switch": a short label names the workspace on each
     /// screen the switch changed. On by default, and left out of the file while on.
     #[serde(skip_serializing_if = "is_true")]
@@ -930,6 +935,7 @@ impl Default for Config {
             workspaces_update_removes_closed: false,
             workspaces_update_closed: None,
             workspaces_offer_restore: false,
+            workspaces_restore_on_return: true,
             workspaces_switch_label: true,
             wallpapers_enabled: false,
             app_rules: Vec::new(),

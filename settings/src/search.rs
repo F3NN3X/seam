@@ -500,6 +500,12 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Workspaces,
+        "Put windows back when screens return",
+        "After a remote or streaming session, or when you dock again, the workspace's windows go back where they were",
+        "restore snap back remote desktop rdp streaming dock undock monitor display session",
+    ),
+    entry(
+        Page::Workspaces,
         "Show the workspace name when I switch",
         "A short label appears on each screen the switch changed",
         "label overlay name banner",

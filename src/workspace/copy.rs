@@ -221,6 +221,28 @@ pub fn should_offer(f: OfferFacts) -> bool {
     f.on && f.in_use && f.moved && !f.busy && !f.standing_by && !f.new_desk_balloon
 }
 
+/// What to do once the screens have settled and the workspaces in use were looked at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterScreens {
+    Nothing,
+    /// Ask "Restore «Name»?".
+    Offer,
+    /// Put the windows back without asking.
+    PutBack,
+}
+
+/// A desk that is `returning` has its windows put back whether or not the offer is on, when
+/// the facts otherwise allow it; any other change is only offered, as `should_offer` says.
+pub fn after_screens(f: OfferFacts, returning: bool) -> AfterScreens {
+    if returning && f.in_use && f.moved && !f.busy && !f.standing_by && !f.new_desk_balloon {
+        AfterScreens::PutBack
+    } else if should_offer(f) {
+        AfterScreens::Offer
+    } else {
+        AfterScreens::Nothing
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,5 +470,36 @@ mod tests {
         assert!(!should_offer(OfferFacts { busy: true, ..go }));
         assert!(!should_offer(OfferFacts { standing_by: true, ..go }));
         assert!(!should_offer(OfferFacts { new_desk_balloon: true, ..go }));
+    }
+
+    #[test]
+    fn a_return_puts_back_even_with_the_offer_off() {
+        let go = OfferFacts { on: false, in_use: true, moved: true, ..OfferFacts::default() };
+        assert_eq!(after_screens(go, true), AfterScreens::PutBack);
+        assert_eq!(after_screens(OfferFacts { on: true, ..go }, true), AfterScreens::PutBack);
+    }
+
+    #[test]
+    fn a_return_waits_for_everything_in_its_place() {
+        let go = OfferFacts { on: false, in_use: true, moved: true, ..OfferFacts::default() };
+        for facts in [
+            OfferFacts { in_use: false, ..go },
+            OfferFacts { moved: false, ..go },
+            OfferFacts { busy: true, ..go },
+            OfferFacts { standing_by: true, ..go },
+            OfferFacts { new_desk_balloon: true, ..go },
+        ] {
+            assert_eq!(after_screens(facts, true), AfterScreens::Nothing);
+            // With the offer on, a blocked return is blocked for the offer too.
+            assert_eq!(after_screens(OfferFacts { on: true, ..facts }, true), AfterScreens::Nothing);
+        }
+    }
+
+    #[test]
+    fn without_a_return_it_is_only_the_offer() {
+        let go = OfferFacts { on: true, in_use: true, moved: true, ..OfferFacts::default() };
+        assert_eq!(after_screens(go, false), AfterScreens::Offer);
+        assert_eq!(after_screens(OfferFacts { on: false, ..go }, false), AfterScreens::Nothing);
+        assert_eq!(after_screens(OfferFacts { moved: false, ..go }, false), AfterScreens::Nothing);
     }
 }

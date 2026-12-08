@@ -62,19 +62,12 @@ pub(super) fn line(pending: bool) -> &'static str {
 pub(super) struct Note {
     title: &'static str,
     body: String,
-    /// A change that waited to be kept was put back.
-    reverted: bool,
 }
 
 static NOTE: Mutex<Option<Note>> = Mutex::new(None);
 
 fn note() -> std::sync::MutexGuard<'static, Option<Note>> {
     NOTE.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-/// Whether the reset that just ended put back a change that waited.
-pub(super) fn reverted() -> bool {
-    note().as_ref().is_some_and(|n| n.reverted)
 }
 
 /// Ask the tray thread to show the note.
@@ -103,7 +96,13 @@ fn execute(direct: bool) -> Result<bool, String> {
     for step in steps(pending, undo.is_some(), direct) {
         log::info!("display reset: {step:?}");
         let done = match step {
-            Step::RevertPending => back.as_ref().map_or(Ok(()), |(before, save)| display::restore(before, *save)),
+            Step::RevertPending => back.as_ref().map_or(Ok(()), |(before, save)| {
+                display::restore(before, *save).or_else(|why| {
+                    // What Windows has saved is still from before the change.
+                    log::info!("display reset: the change was not put back ({why}), trying what Windows saved");
+                    display::restore_saved(&[])
+                })
+            }),
             Step::PutBackSaved if direct => display::restore_saved_unlocked(),
             Step::PutBackSaved => display::restore_saved(&[]),
             Step::ClearVeil => {
@@ -122,28 +121,39 @@ fn execute(direct: bool) -> Result<bool, String> {
         }
     }
     *note() = Some(match &failed {
-        None => Note { title: "Screens reset", body: line(pending).into(), reverted: pending },
-        Some(why) => Note { title: "Screens not reset", body: why.clone(), reverted: false },
+        None => Note { title: "Screens reset", body: line(pending).into() },
+        Some(why) => Note { title: "Screens not reset", body: why.clone() },
     });
     failed.map_or(Ok(pending), Err)
 }
 
 /// `display.reset`, from the API, the menu or the shortcut. The reset runs on a thread that waits
 /// for the worker, never the tray's. `reply` is answered when it is done. `None` when it started.
-pub(in crate::app) fn reset(app: &App, reply: Option<Sender<Reply>>) -> Option<Reply> {
+pub(in crate::app) fn reset(owner: HWND, reply: Option<Sender<Reply>>) -> Option<Reply> {
     if let Some(refusal) = quitting() {
         return Some(refusal);
     }
     log::info!("display reset: asked");
-    let owner = app.hwnd.0 as isize;
+    let owner = owner.0 as isize;
     let spawned = std::thread::Builder::new().name("seam-display-reset".into()).spawn(move || run(owner, reply));
     spawned.is_err().then(|| busy("Couldn't start the reset"))
 }
 
 /// The shortcut and the menu item: there is no one to answer, so a refusal is only logged.
-pub(in crate::app) fn reset_from_key(app: &App) {
-    if let Some(refusal) = reset(app, None) {
+pub(in crate::app) fn reset_from_key(owner: HWND) {
+    if let Some(refusal) = reset(owner, None) {
         log::info!("display reset: {refusal:?}");
+    }
+}
+
+/// A reset without the display worker is running.
+static DIRECT: AtomicBool = AtomicBool::new(false);
+
+struct Alone;
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        DIRECT.store(false, Ordering::SeqCst);
     }
 }
 
@@ -153,7 +163,7 @@ fn run(owner: isize, reply: Option<Sender<Reply>>) {
     loop {
         match route(shared().busy, begun.elapsed()) {
             Route::Worker => {
-                let work = || execute(false).map(|_| Wrote::Nothing);
+                let work = || execute(false).map(Wrote::Reset);
                 if start(hwnd, What::Reset, reply.clone(), work).is_none() {
                     return;
                 }
@@ -166,19 +176,28 @@ fn run(owner: isize, reply: Option<Sender<Reply>>) {
             Route::Direct => break,
         }
     }
+    // Two resets without the worker would share the mark of Seam's own change.
+    if DIRECT.swap(true, Ordering::SeqCst) {
+        log::info!("display reset: another one without the display worker is running, skipped");
+        if let Some(sender) = reply {
+            let _ = sender.send(busy("A reset of the screens is already running"));
+        }
+        return;
+    }
+    let _alone = Alone;
     log::info!("display reset: the display worker is busy, resetting without it");
     own().started();
     let result = execute(true);
     own().ended(true, Instant::now());
     let answer = match &result {
-        Ok(_) => {
+        Ok(reverted) => {
             let mut sh = shared();
             sh.pending = None;
             sh.undo = None;
             sh.stranded = false;
             drop(sh);
             marker::clear(&marker::path());
-            if reverted() {
+            if *reverted {
                 api_server::broadcast_to_panels("display.outcome", &json!({ "outcome": "reverted", "by": "reset" }));
             }
             Ok(json!({ "ok": true }))

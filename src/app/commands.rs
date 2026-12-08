@@ -219,7 +219,7 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             return;
         }
         Command::DisplayReset => {
-            if let Some(refusal) = displays::reset(app, Some(reply.clone())) {
+            if let Some(refusal) = displays::reset(app.hwnd, Some(reply.clone())) {
                 let _ = reply.send(refusal);
             }
             return;

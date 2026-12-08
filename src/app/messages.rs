@@ -17,6 +17,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 with_app(|a| tray_click(a, wparam));
                 LRESULT(0)
             }
+            // Needs no `App`, so a menu that is open doesn't drop the key that gets a screen back.
+            WM_HOTKEY if wparam.0 as i32 == HOTKEY_RESET_SCREENS => {
+                displays::reset_from_key(hwnd);
+                LRESULT(0)
+            }
             WM_HOTKEY => {
                 on_hotkey(wparam.0 as i32);
                 LRESULT(0)
@@ -553,9 +558,6 @@ unsafe fn on_hotkey(id: i32) {
             HOTKEY_DISPLAYS_OFF => ddc::displays_off(),
             HOTKEY_NIGHT_LIGHT => {
                 with_app(ddc::night_from_key);
-            }
-            HOTKEY_RESET_SCREENS => {
-                with_app(|a| displays::reset_from_key(a));
             }
             id @ (HOTKEY_NEXT_ZONE | HOTKEY_PREV_ZONE) => {
                 if let Err(why) = snap::move_foreground(id == HOTKEY_NEXT_ZONE) {

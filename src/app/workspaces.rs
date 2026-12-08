@@ -88,6 +88,16 @@ pub(super) fn migrate_hotkeys(app: &mut App) {
     }
 }
 
+/// Standing by, the keys go back to the app in front. A paused Seam keeps the one that resumes it,
+/// and the one that resets the screens stays always: a screen gone black is no time to find it dead.
+fn keep_while_standing_by(wanted: &mut Vec<(i32, String, Option<String>)>, why: Option<standby::Standby>) {
+    if let Some(why) = why {
+        wanted.retain(|(id, ..)| {
+            *id == HOTKEY_RESET_SCREENS || (*id == HOTKEY_PAUSE_SEAM && why == standby::Standby::Paused)
+        });
+    }
+}
+
 /// Register the shortcuts that changed. Windows refuses one another app holds.
 pub(super) fn apply_hotkeys(app: &mut App) {
     let keys = &app.cfg.hotkeys;
@@ -153,9 +163,7 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         wanted.push((id, format!("input:{}", screen.key), screen.hotkey));
     }
     // Standing by, the keys go back to the app in front. A paused Seam keeps the one that resumes it.
-    if let Some(why) = standby::reason() {
-        wanted.retain(|(id, ..)| *id == HOTKEY_PAUSE_SEAM && why == standby::Standby::Paused);
-    }
+    keep_while_standing_by(&mut wanted, standby::reason());
     if wanted == app.bound {
         return;
     }
@@ -441,8 +449,33 @@ fn left_to_put_back(queue: Vec<(String, bool)>, cancelled: bool) -> Vec<(String,
 #[cfg(test)]
 mod tests {
     use super::Via;
+    use super::keep_while_standing_by;
     use super::left_to_put_back;
     use super::step::step_target;
+    use crate::standby::Standby;
+
+    #[test]
+    fn standing_by_keeps_the_reset_key_and_when_paused_the_resume_key() {
+        let all = || {
+            vec![
+                (super::HOTKEY_LINE_UP, "line_up".to_string(), Some("Ctrl+Alt+L".to_string())),
+                (super::HOTKEY_PAUSE_SEAM, "pause_seam".to_string(), None),
+                (super::HOTKEY_RESET_SCREENS, "reset_screens".to_string(), Some("Ctrl+Win+Shift+R".to_string())),
+            ]
+        };
+        let ids = |list: &[(i32, String, Option<String>)]| list.iter().map(|k| k.0).collect::<Vec<_>>();
+        let mut now = all();
+        keep_while_standing_by(&mut now, None);
+        assert_eq!(now, all());
+        for (why, kept) in [
+            (Standby::Paused, vec![super::HOTKEY_PAUSE_SEAM, super::HOTKEY_RESET_SCREENS]),
+            (Standby::FullScreen, vec![super::HOTKEY_RESET_SCREENS]),
+        ] {
+            let mut now = all();
+            keep_while_standing_by(&mut now, Some(why));
+            assert_eq!(ids(&now), kept);
+        }
+    }
 
     #[test]
     fn a_cancel_stops_the_snap_backs_still_queued() {

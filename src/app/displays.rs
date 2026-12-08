@@ -53,6 +53,8 @@ enum Wrote {
     Nothing,
     One(Applied),
     Set(Box<SetDone>),
+    /// A reset is done: whether it put back a change that waited.
+    Reset(bool),
 }
 
 /// What a workspace's display settings did on the screens.
@@ -454,8 +456,8 @@ pub(super) fn written(hwnd: HWND) {
             sh.undo = None;
             Ok(json!({ "ok": true }))
         }
-        (What::Reset, Some(Ok(_))) => {
-            if reset::reverted() {
+        (What::Reset, Some(Ok(wrote))) => {
+            if matches!(wrote, Wrote::Reset(true)) {
                 event = Some(json!({ "outcome": "reverted", "by": "reset" }));
             }
             sh.pending = None;

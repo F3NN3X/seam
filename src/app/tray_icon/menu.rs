@@ -256,7 +256,7 @@ pub(in crate::app) fn show_menu(app: &mut App) {
                 start_tile(app, At::Screen(id - ID_TILE_SCREEN + 1), None);
             }
             ID_NIGHT_LIGHT => ddc::night_from_key(app),
-            ID_RESET_SCREENS => displays::reset_from_key(app),
+            ID_RESET_SCREENS => displays::reset_from_key(app.hwnd),
             id if ddc::is_input_menu(id) => {
                 if let Some(screen) = inputs.get(id - ID_INPUT) {
                     ddc::switch_from_key(app, &screen.key);

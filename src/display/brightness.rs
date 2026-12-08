@@ -32,6 +32,11 @@ pub struct Engine {
     read_at: Option<Instant>,
 }
 
+/// A screen's brightness: a veil's level is the veil's own, which a reset can take away.
+fn level_of(id: &str, k: &Known) -> u32 {
+    if k.how == How::Software { veil::level(id).unwrap_or(100) } else { k.level }
+}
+
 fn prefs_of(screens: &Screens, id: &str) -> ScreenPrefs {
     screens.get(id).cloned().unwrap_or_default()
 }
@@ -94,7 +99,7 @@ impl Engine {
     fn views(&self, ids: &[String]) -> Vec<BrightnessView> {
         ids.iter()
             .map(|id| match self.known.get(id) {
-                Some(k) => BrightnessView { id: id.clone(), level: Some(k.level), how: k.how },
+                Some(k) => BrightnessView { id: id.clone(), level: Some(level_of(id, k)), how: k.how },
                 None => BrightnessView { id: id.clone(), level: None, how: How::None },
             })
             .collect()
@@ -168,7 +173,7 @@ impl Engine {
         let targets: BTreeMap<String, u32> = ids
             .iter()
             .filter_map(|id| {
-                let now = self.known.get(id)?.level;
+                let now = level_of(id, self.known.get(id)?);
                 let next = if up { (now + step).min(100) } else { now.saturating_sub(step) };
                 (next != now).then(|| (id.clone(), next))
             })

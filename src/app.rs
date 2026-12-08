@@ -344,6 +344,8 @@ impl Saver {
                 while let Ok(newer) = saves.try_recv() {
                     (latest, generation) = newer;
                 }
+                // The first save of the day keeps the file as it was before it.
+                seam::config::backup::daily();
                 latest.save();
                 sync::saved(hwnd, &latest, generation);
             }

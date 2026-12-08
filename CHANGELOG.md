@@ -4,6 +4,14 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Added
+
+- **Backups and restore.** Seam keeps copies of all your settings in `%APPDATA%\Seam\backups`, on this PC only: before each update (from the Seam window and the automatic install), import and restore, once a day for a week, when a newer Seam first moves your settings forward, and when your settings didn't load. A copy holds everything, including workspace folders and pages, startup commands and display settings. General has a **Backups** section with **Back up now**, the newest backups, and a menu on each to **Restore this backup…**, **Show in folder** and, for the ones you made, **Delete this backup**. Your current settings are backed up before a restore, and a backup from an older or newer Seam restores too, without the settings this version doesn't know. An update that can't back up your settings installs nothing. Seam keeps the newest 7 daily backups and 20 of the others, and never deletes one you made. The single `config.before-import.json` is replaced by these backups. New API methods `backup.list`, `backup.create`, `backup.restore` and `backup.delete`, and `config.reloaded` with `source: "backup"`.
+
+### Fixed
+
+- **A setting from a newer Seam no longer resets all settings in an older one.** A setting Seam can't read, such as a new **Clicking the tray icon** choice, now goes back to its default on its own, and every other setting loads as it was. Before, the whole file was set aside as `config.json.corrupt` and Seam started from scratch. The file as it was is kept in a backup first, and what was left out is in the debug log. The updater's daily check reads the settings without ever changing the file.
+
 ## [0.11.0] - 2026-12-07
 
 ### Added

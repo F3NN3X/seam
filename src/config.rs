@@ -8,7 +8,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod backup;
 pub mod folder;
+mod lenient;
 mod migrate;
 mod store;
 pub mod sync;

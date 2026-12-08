@@ -19,6 +19,7 @@ use seam::workspace;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
+mod backups;
 mod folder;
 
 fn export(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
@@ -83,22 +84,23 @@ fn import(window: &mut Window, cx: &mut Context<Panel>) {
 
 fn confirm_import(panel: &Panel, next: Config, window: &mut Window, cx: &mut Context<Panel>) {
     let view = cx.entity().downgrade();
-    let current = serde_json::to_string_pretty(&panel.config).unwrap_or_default();
     let about = if panel.config.config_folder.is_some() {
         "A copy of your current settings stays in the settings folder. Your other PCs get these settings too"
     } else {
         "A copy of your current settings stays in the settings folder"
     };
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let (view, next, current) = (view.clone(), next.clone(), current.clone());
+        let (view, next) = (view.clone(), next.clone());
         alert.title("Replace your settings?").description(about).ok_text("Import").on_ok(move |_, window, cx| {
-            let backup = Config::path().with_file_name("config.before-import.json");
-            if let Err(e) = std::fs::write(backup, &current) {
-                window.push_notification(refusal("Nothing imported", &e.to_string()), cx);
-                return true;
-            }
             let next = next.clone();
-            let _ = view.update(cx, |panel, cx| apply_import(panel, &next, window, cx));
+            // The tray backs up the settings first. Without that copy, nothing is imported.
+            let _ = view.update(cx, |panel, cx| {
+                let reason = json!({ "reason": "import" });
+                panel.call("backup.create", reason, window, cx, move |panel, result, window, cx| match result {
+                    Ok(_) => apply_import(panel, &next, window, cx),
+                    Err(e) => window.push_notification(refusal("Nothing imported", &error_text(&e)), cx),
+                });
+            });
             true
         })
     });
@@ -179,6 +181,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         setter(&view, |on| json!({ "debug_log": on })),
     );
     let files = files_section(panel, debug_log, p, cx);
+    let backups = backups::section(panel, p, cx);
     let header = ui::page_title(
         "General",
         "How Seam starts, works with other apps, and where it keeps its files",
@@ -197,6 +200,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         .child(startup)
         .child(others)
         .child(files)
+        .child(backups)
         .child(
             text_style(div(), tokens::CAPTION)
                 .text_color(p.text_muted)

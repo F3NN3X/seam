@@ -838,6 +838,7 @@ const ENTRIES: &[Entry] = &[
     entry(Page::General, "seam-mcp.exe", "Copy the path to paste into an assistant", "mcp ai assistant path copy"),
     entry(Page::General, "Settings folder", "Export, import or open your settings", "config files"),
     entry(Page::General, "Debug log", "Writes remaps and screen changes to seam.log", "troubleshooting"),
+    entry(Page::General, "Backups", "Copies of your settings, and putting one back", "backup restore copy lost reset"),
     entry(Page::About, "Check for updates every day", "Last checked, and check now", "update version"),
     entry(Page::About, "Install updates on their own", "Only while you're away from the computer", "update"),
     entry(Page::About, "Include pre-releases", "Get new features early", "update beta"),

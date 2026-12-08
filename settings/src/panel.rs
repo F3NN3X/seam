@@ -272,6 +272,11 @@ pub struct Panel {
     pub dual_install: bool,
     /// Settings from an earlier GitHub install, offered once.
     pub import_offer: Option<Config>,
+    /// The backups, as the tray last listed them. None until the General page asks for them.
+    pub backups: Option<Vec<seam::config::backup::Backup>>,
+    pub asking_backups: bool,
+    /// "Show all" under Backups: every backup, not only the newest.
+    pub all_backups: bool,
     /// The tray was reachable earlier, so a reconnect means a new tray.
     was_linked: bool,
     /// First-run setup, while its dialog is the one the window opened.
@@ -430,6 +435,9 @@ impl Panel {
             startup: None,
             dual_install: package::is_packaged() && package::unpackaged_copy_installed(),
             import_offer: package::take_import_offer(),
+            backups: None,
+            asking_backups: false,
+            all_backups: false,
             was_linked: false,
             setup: None,
             _link: Task::ready(()),

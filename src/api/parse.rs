@@ -123,6 +123,25 @@ fn config_set_folder(p: &Value) -> Result<Command, RpcError> {
     Ok(Command::ConfigSetFolder { path, take })
 }
 
+/// `backup.create`: a client makes one by hand, before an update or before an import. The version
+/// an update goes to is a plain version, since it is shown.
+fn backup_create(p: &Value) -> Result<Command, RpcError> {
+    use crate::config::backup::Reason;
+    let reason = match str_param(p, "reason")?.as_deref() {
+        Some("manual") => Reason::Manual,
+        Some("update") => Reason::Update,
+        Some("import") => Reason::Import,
+        _ => return Err(RpcError::new(INVALID_PARAMS, "reason must be manual, update or import")),
+    };
+    let to_version = str_param(p, "to_version")?;
+    let plain = |v: &str| v.len() <= 32 && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    match &to_version {
+        Some(_) if reason != Reason::Update => Err(RpcError::new(INVALID_PARAMS, "to_version is only for update")),
+        Some(v) if !plain(v) => Err(RpcError::new(INVALID_PARAMS, "to_version must be a version")),
+        _ => Ok(Command::BackupCreate { reason, to_version }),
+    }
+}
+
 fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
     Ok(match method {
         "hello" => hello(p)?,
@@ -139,6 +158,10 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         ),
         "config.set_folder" => config_set_folder(p)?,
         "config.folder" => Command::ConfigFolder,
+        "backup.list" => Command::BackupList,
+        "backup.create" => backup_create(p)?,
+        "backup.restore" => Command::BackupRestore { id: id_param(p)? },
+        "backup.delete" => Command::BackupDelete { id: id_param(p)? },
         "desks.list" => Command::DesksList,
         "workspaces.list" => Command::WorkspacesList { desk: str_param(p, "desk")? },
         "workspace.switch" => workspace_switch(p)?,
@@ -701,6 +724,8 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
     let permitted = match command {
         Command::ConfigPatch(_)
         | Command::ConfigSetFolder { .. }
+        | Command::BackupRestore { .. }
+        | Command::BackupDelete { .. }
         | Command::ZonesPick { .. }
         | Command::WorkspaceUpdate { .. }
         | Command::WorkspaceCreate { .. }
@@ -719,7 +744,12 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::WorkspaceSetDefault(_)
         | Command::WorkspaceMinimizeUndo => peer.panel || peer.own_image,
         Command::UpdateReady => peer.own_image,
-        Command::ConfigFolder
+        // Only the tray makes it, from a restore it read.
+        Command::ConfigRestored(_) => false,
+        // The updater backs up before it installs, without the panel's token.
+        Command::BackupList
+        | Command::BackupCreate { .. }
+        | Command::ConfigFolder
         | Command::WallpaperState
         | Command::DisplayState
         | Command::DisplaySet { .. }
@@ -844,6 +874,47 @@ mod tests {
         assert_eq!(parse_request(state, own).map(|(_, c)| c), Ok(Command::DisplayState));
         assert_eq!(parse_request(state, panel).map(|(_, c)| c), Ok(Command::DisplayState));
         assert_eq!(parse_request(state, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+    }
+
+    #[test]
+    fn backups_are_made_by_the_panel_or_seam_and_restored_by_the_panel() {
+        use crate::config::backup::Reason;
+        let panel = Peer { panel: true, api_enabled: true, ..Peer::default() };
+        let anyone = Peer { api_enabled: true, ..Peer::default() };
+        let own = Peer { own_image: true, ..Peer::default() };
+        let line =
+            |method: &str, params: &str| format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{params}}}"#);
+        let parsed = |line: &str, peer| parse_request(line, peer).map(|(_, c)| c).map_err(|(_, e)| e.code);
+        let update = line("backup.create", r#"{"reason":"update","to_version":"0.11.1"}"#);
+        let made = Command::BackupCreate { reason: Reason::Update, to_version: Some("0.11.1".into()) };
+        assert_eq!(parsed(&update, own), Ok(made.clone()));
+        assert_eq!(parsed(&update, panel), Ok(made));
+        assert_eq!(parsed(&update, anyone), Err(FORBIDDEN));
+        let manual = Command::BackupCreate { reason: Reason::Manual, to_version: None };
+        assert_eq!(parsed(&line("backup.create", r#"{"reason":"manual"}"#), panel), Ok(manual));
+        let import = Command::BackupCreate { reason: Reason::Import, to_version: None };
+        assert_eq!(parsed(&line("backup.create", r#"{"reason":"import"}"#), panel), Ok(import));
+        assert_eq!(parsed(&line("backup.list", "{}"), own), Ok(Command::BackupList));
+        assert_eq!(parsed(&line("backup.list", "{}"), anyone), Err(FORBIDDEN));
+        let restore = line("backup.restore", r#"{"id":"2026-12-08_114700_manual.json"}"#);
+        assert_eq!(parsed(&restore, panel), Ok(Command::BackupRestore { id: "2026-12-08_114700_manual.json".into() }));
+        assert_eq!(parsed(&restore, own), Err(FORBIDDEN));
+        let delete = line("backup.delete", r#"{"id":"a.json"}"#);
+        assert_eq!(parsed(&delete, panel), Ok(Command::BackupDelete { id: "a.json".into() }));
+        assert_eq!(parsed(&delete, own), Err(FORBIDDEN));
+        // Only Seam backs up for its own reasons, and the version an update goes to is shown, so it is plain.
+        for bad in [
+            r#"{"reason":"daily"}"#,
+            r#"{"reason":"restore"}"#,
+            r#"{"reason":"schema"}"#,
+            r#"{"reason":"unreadable"}"#,
+            "{}",
+            r#"{"reason":"manual","to_version":"0.11.1"}"#,
+            r#"{"reason":"update","to_version":"0.11.1 <b>"}"#,
+        ] {
+            assert_eq!(parsed(&line("backup.create", bad), panel), Err(INVALID_PARAMS), "{bad}");
+        }
+        assert_eq!(parsed(&line("backup.restore", "{}"), panel), Err(INVALID_PARAMS));
     }
 
     #[test]
@@ -1330,6 +1401,10 @@ mod tests {
             ("config.patch", r#"{"patch":{}}"#),
             ("config.set_folder", r#"{"path":null}"#),
             ("config.folder", "{}"),
+            ("backup.list", "{}"),
+            ("backup.create", r#"{"reason":"manual"}"#),
+            ("backup.restore", r#"{"id":"a.json"}"#),
+            ("backup.delete", r#"{"id":"a.json"}"#),
             ("workspace.update", r#"{"id":"ws_1","workspace":{}}"#),
             ("workspace.capture", r#"{"into":"ws_1"}"#),
             ("workspace.capture_preview", r#"{"into":"ws_1"}"#),

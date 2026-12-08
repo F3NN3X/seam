@@ -76,6 +76,11 @@ impl Panel {
         if page == Page::Workspaces {
             self.icons.retry_failed();
         }
+        // The tray may have made backups since: the page lists them again.
+        if page == Page::General {
+            self.backups = None;
+            self.all_backups = false;
+        }
         if page == Page::Displays {
             self.ease_on = seam::ease::is_on();
         }

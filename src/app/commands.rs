@@ -52,13 +52,33 @@ fn forget_edited_items(app: &App, patch: &Value) {
 /// Merge a patch into the settings, keep it only if the result is a valid
 /// config, and apply it live.
 pub(super) fn patch_config(app: &mut App, patch: &Value) -> Reply {
-    let mut next = match app.cfg.patched(patch) {
+    let next = match app.cfg.patched(patch) {
         Ok(c) => c,
         Err(e) => return refused(format!("That isn't a valid setting: {e}")),
     };
     if next.version != app.cfg.version {
         return refused("That config is from a different version of Seam");
     }
+    take_config(app, next);
+    Ok(json!({ "ok": true }))
+}
+
+/// `backup.restore`: the config a backup holds becomes the whole config, as it would at start-up, and
+/// everything that follows from it is applied as for a patch. This PC keeps its settings folder, and the
+/// folder gets the restored shared part as it gets any change. Startup commands in it were sealed by
+/// this user, so they stay usable.
+pub(super) fn restore_config(app: &mut App, mut next: Config) -> Reply {
+    next.config_folder.clone_from(&app.cfg.config_folder);
+    next.sync = None;
+    // A row whose item the backup changes starts its new item, as after an edit (D733).
+    forget_edited_items(app, &serde_json::to_value(&next).unwrap_or_default());
+    take_config(app, next);
+    api_server::broadcast_to_panels("config.reloaded", &json!({ "source": "backup" }));
+    Ok(json!({ "ok": true }))
+}
+
+/// Make `next` the config and apply what changed.
+fn take_config(app: &mut App, mut next: Config) {
     next.layouts.clear();
     // What Windows' Restart apps was before Seam changed it is the tray's to keep.
     next.restore_apps_saved = app.cfg.restore_apps_saved;
@@ -84,7 +104,6 @@ pub(super) fn patch_config(app: &mut App, patch: &Value) -> Reply {
     }
     publish(app);
     arm_auto_install(app);
-    Ok(json!({ "ok": true }))
 }
 
 /// Mode sets can stall input for seconds, so this runs off the main thread with
@@ -406,6 +425,10 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
             forget_edited_items(app, &patch);
             patch_config(app, &patch)
         }
+        Command::ConfigRestored(restored) => match serde_json::from_value::<Config>(restored) {
+            Ok(next) => restore_config(app, next),
+            Err(e) => refused(format!("That backup can't be used: {e}")),
+        },
         Command::RemapSet(on) => {
             set_remap(app, on);
             Ok(json!({ "on": on }))

@@ -5,10 +5,12 @@
 
 use minisign_verify::{PublicKey, Signature};
 use seam::api::{CallError, Client};
+use seam::config::Config;
+use seam::config::backup::{self, Reason};
 use seam::updates::{self, UpdateFile};
 use seam::{install, log, package, process};
 use semver::Version;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -499,6 +501,18 @@ pub fn install(version: &str) -> Result<(), InstallError> {
     result
 }
 
+/// Keep a copy of the settings before an update changes anything: the running tray makes it, since it
+/// owns them while it runs, and without one it is made from the file. With no file there is nothing to keep.
+fn back_up(tray_running: bool, version: &str) -> Result<(), InstallError> {
+    let made = if tray_running {
+        let params = json!({ "reason": "update", "to_version": version });
+        Client::connect("seam-settings", None).and_then(|mut tray| tray.call("backup.create", params)).is_ok()
+    } else {
+        !Config::path().exists() || backup::create(Reason::Update, Some(version)).is_ok()
+    };
+    made.then_some(()).ok_or_else(|| failed("Your settings couldn't be backed up, so nothing was changed"))
+}
+
 fn install_signed(version: &str) -> Result<(), InstallError> {
     let (staged, manifest) = staged_and_signed(version)?;
     let dir = own_dir();
@@ -506,6 +520,7 @@ fn install_signed(version: &str) -> Result<(), InstallError> {
     if !writable(&dir) {
         return Err(InstallError::NotWritable);
     }
+    back_up(tray.is_some(), version)?;
     if let Some(pid) = tray {
         let quit = Client::connect("seam-settings", None).and_then(|mut tray| tray.call("app.quit", Value::Null));
         if quit.is_err() {
@@ -552,7 +567,7 @@ pub fn check_main() -> i32 {
         return 0;
     }
     // The local copy only: update choices stay on this PC, so the settings folder isn't read.
-    let prerelease = seam::config::Config::load().updates.prerelease;
+    let prerelease = Config::load_read_only().updates.prerelease;
     i32::from(check(prerelease, &mut |_| {}).is_err())
 }
 

@@ -167,6 +167,23 @@ pub enum Command {
         take: Option<FolderTake>,
     },
     ConfigFolder,
+    /// `backup.list`: the backups in `%APPDATA%\Seam\backups`, newest first.
+    BackupList,
+    /// `backup.create`: back up the config now, by hand, before an update or before an import.
+    BackupCreate {
+        reason: crate::config::backup::Reason,
+        to_version: Option<String>,
+    },
+    /// `backup.restore`: back up the config, then replace it with the backup's.
+    BackupRestore {
+        id: String,
+    },
+    /// `backup.delete`: delete a backup made by hand.
+    BackupDelete {
+        id: String,
+    },
+    /// The config a `backup.restore` read, for the tray thread to take whole. Never from a request.
+    ConfigRestored(Value),
     DesksList,
     WorkspacesList {
         desk: Option<String>,

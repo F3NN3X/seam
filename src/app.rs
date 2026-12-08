@@ -127,7 +127,7 @@ const WM_APP_DISPLAYED: u32 = WM_APP + 49;
 /// The brightness worker finished a request.
 const WM_APP_DDC: u32 = WM_APP + 51;
 /// A reset of the screens is done and has a line to show.
-const WM_APP_RESET: u32 = WM_APP + 53;
+const WM_APP_RESET: u32 = WM_APP + 54;
 const TIMER_REFRESH: usize = 1;
 /// The minute tick of brightness by time of day.
 const TIMER_SCHEDULE: usize = 47;

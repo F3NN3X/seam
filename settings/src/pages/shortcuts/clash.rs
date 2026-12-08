@@ -157,6 +157,13 @@ mod tests {
     }
 
     #[test]
+    fn reset_screens_keys_are_free_of_windows_and_of_the_suggestions() {
+        assert!(conflict("Ctrl+Win+Shift+R", "reset_screens", &[]).is_none());
+        let items = [item("reset_screens", Some("Ctrl+Win+Shift+R"), None), item("grow", None, None)];
+        assert!(suggest(&items).iter().all(|(_, keys)| keys != "Ctrl+Win+Shift+R"));
+    }
+
+    #[test]
     fn another_shortcut_of_seam_is_named_but_not_the_one_being_set() {
         let items = [item("grow", Some("Ctrl+Alt+Shift+G"), None), item("shrink", None, None)];
         assert_eq!(conflict("Ctrl+Shift+Alt+G", "shrink", &items).as_deref(), Some("Also used by GROW"));

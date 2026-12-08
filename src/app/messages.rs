@@ -229,6 +229,18 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 }
                 LRESULT(0)
             }
+            WM_APP_RESET => {
+                if with_app(displays::announce_reset).is_none() {
+                    SetTimer(Some(hwnd), TIMER_RESET_NOTE, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_RESET_NOTE => {
+                if with_app(displays::announce_reset).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_RESET_NOTE);
+                }
+                LRESULT(0)
+            }
             WM_APP_DISPLAY_SET => {
                 if with_app(|a| display_settled(a, false)).is_none() {
                     SetTimer(Some(hwnd), TIMER_DISPLAY_SET, 100, None);
@@ -541,6 +553,9 @@ unsafe fn on_hotkey(id: i32) {
             HOTKEY_DISPLAYS_OFF => ddc::displays_off(),
             HOTKEY_NIGHT_LIGHT => {
                 with_app(ddc::night_from_key);
+            }
+            HOTKEY_RESET_SCREENS => {
+                with_app(|a| displays::reset_from_key(a));
             }
             id @ (HOTKEY_NEXT_ZONE | HOTKEY_PREV_ZONE) => {
                 if let Err(why) = snap::move_foreground(id == HOTKEY_NEXT_ZONE) {

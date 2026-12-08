@@ -126,6 +126,8 @@ const WM_APP_UPDATE: u32 = WM_APP + 13;
 const WM_APP_DISPLAYED: u32 = WM_APP + 49;
 /// The brightness worker finished a request.
 const WM_APP_DDC: u32 = WM_APP + 51;
+/// A reset of the screens is done and has a line to show.
+const WM_APP_RESET: u32 = WM_APP + 53;
 const TIMER_REFRESH: usize = 1;
 /// The minute tick of brightness by time of day.
 const TIMER_SCHEDULE: usize = 47;
@@ -178,6 +180,8 @@ const TIMER_STARTING: usize = 14;
 const TIMER_RESTORE_OFFER: usize = 15;
 /// A change to the screens wasn't kept in time: put them back.
 const TIMER_DISPLAY: usize = 17;
+/// Retries the "Screens reset" notice the app was too busy for (menu open).
+const TIMER_RESET_NOTE: usize = 49;
 /// How long after the refresh, with Keep windows in their zones off.
 const RESTORE_OFFER_AFTER_MS: u32 = 3_000;
 /// The same with it on, in case its run never ends: normally its end starts the look.
@@ -233,6 +237,8 @@ const HOTKEY_BRIGHTNESS_DOWN: i32 = 27;
 const HOTKEY_DISPLAYS_OFF: i32 = 28;
 /// Turn Night light on or off.
 const HOTKEY_NIGHT_LIGHT: i32 = 29;
+/// Put the screens back: the change that waits to be kept, or what Windows has saved.
+const HOTKEY_RESET_SCREENS: i32 = 98;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.
@@ -301,6 +307,8 @@ const ID_WORKSPACE: usize = 100;
 const ID_INPUT: usize = 10_000;
 /// Turn Night light on or off, above the Switch input items.
 const ID_NIGHT_LIGHT: usize = 20_000;
+/// Put the screens back, below Night light.
+const ID_RESET_SCREENS: usize = 20_001;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]

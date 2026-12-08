@@ -1,0 +1,228 @@
+//! `display.reset`: one action that puts the screens back when a change has left one black. It has
+//! to work blind and while the Seam window is hung, so it lives in the tray, takes no dialog, and
+//! never waits behind a display worker that has stopped answering: after `WAITS` it runs on a
+//! thread of its own, without the lock that worker may hold.
+//!
+//! What goes back is what Seam has a "before" for and nothing more: the change that waits to be
+//! kept, what Windows has saved for the screens, the veil of software dimming, and the last
+//! scale or main screen change that `display.undo` would put back.
+
+use super::*;
+
+/// How long a reset waits for a busy display worker before it runs on its own.
+const WAITS: Duration = Duration::from_secs(2);
+const POLL: Duration = Duration::from_millis(50);
+
+/// Where a reset runs, given whether the display worker is busy and how long it has waited.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Route {
+    /// On the display worker, as any change is.
+    Worker,
+    /// The worker is busy: look again soon.
+    Wait,
+    /// The worker has been busy for `WAITS`: a thread of its own.
+    Direct,
+}
+
+pub(super) fn route(busy: bool, waited: Duration) -> Route {
+    match (busy, waited >= WAITS) {
+        (false, _) => Route::Worker,
+        (true, false) => Route::Wait,
+        (true, true) => Route::Direct,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// The change that waits to be kept goes back exactly as the 15 s timeout puts it back.
+    RevertPending,
+    /// The screens, their modes, places and which are on, go back to what Windows has saved.
+    PutBackSaved,
+    /// Software dimming comes off every screen.
+    ClearVeil,
+    /// The last scale or main screen change goes back.
+    UndoLast,
+}
+
+/// The steps for what is waiting. Run on its own, a reset can't take the write lock, so it puts
+/// back what Windows has saved, which is what a change that waits has not yet replaced, and
+/// leaves the undo for later.
+pub(super) fn steps(pending: bool, can_undo: bool, direct: bool) -> Vec<Step> {
+    let back = if pending && !direct { Step::RevertPending } else { Step::PutBackSaved };
+    let undo = can_undo && !pending && !direct;
+    [Some(back), Some(Step::ClearVeil), undo.then_some(Step::UndoLast)].into_iter().flatten().collect()
+}
+
+/// What the notice says went back.
+pub(super) fn line(pending: bool) -> &'static str {
+    if pending { "Put back the change waiting to be kept" } else { "Windows' saved display settings are back" }
+}
+
+/// What a reset has to tell the user, until the tray thread takes it.
+pub(super) struct Note {
+    title: &'static str,
+    body: String,
+    /// A change that waited to be kept was put back.
+    reverted: bool,
+}
+
+static NOTE: Mutex<Option<Note>> = Mutex::new(None);
+
+fn note() -> std::sync::MutexGuard<'static, Option<Note>> {
+    NOTE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the reset that just ended put back a change that waited.
+pub(super) fn reverted() -> bool {
+    note().as_ref().is_some_and(|n| n.reverted)
+}
+
+/// Ask the tray thread to show the note.
+pub(super) fn done(owner: HWND) {
+    unsafe {
+        let _ = PostMessageW(Some(owner), WM_APP_RESET, WPARAM(0), LPARAM(0));
+    }
+}
+
+/// On the tray thread: show the note a reset left.
+pub(in crate::app) fn announce(app: &mut App) {
+    if let Some(Note { title, body, .. }) = note().take() {
+        notify(app, title, &body, BalloonAction::None);
+    }
+}
+
+/// Do the steps, each logged. A step that puts the screens back and fails fails the reset, but the
+/// others still run: a veil left up would hide a screen that came back.
+fn execute(direct: bool) -> Result<bool, String> {
+    let (back, undo) = {
+        let sh = shared();
+        (sh.pending.as_ref().map(|p| (p.before.clone(), p.save_back)), sh.undo.clone())
+    };
+    let pending = back.is_some();
+    let mut failed = None;
+    for step in steps(pending, undo.is_some(), direct) {
+        log::info!("display reset: {step:?}");
+        let done = match step {
+            Step::RevertPending => back.as_ref().map_or(Ok(()), |(before, save)| display::restore(before, *save)),
+            Step::PutBackSaved if direct => display::restore_saved_unlocked(),
+            Step::PutBackSaved => display::restore_saved(&[]),
+            Step::ClearVeil => {
+                if display::veil::drop_all() {
+                    log::info!("display reset: the dimming is off");
+                }
+                Ok(())
+            }
+            Step::UndoLast => undo.clone().map_or(Ok(()), |(id, change)| display::apply(&id, change).map(|_| ())),
+        };
+        if let Err(why) = done {
+            log::info!("display reset: {step:?} failed: {why}");
+            if matches!(step, Step::RevertPending | Step::PutBackSaved) {
+                failed.get_or_insert(why);
+            }
+        }
+    }
+    *note() = Some(match &failed {
+        None => Note { title: "Screens reset", body: line(pending).into(), reverted: pending },
+        Some(why) => Note { title: "Screens not reset", body: why.clone(), reverted: false },
+    });
+    failed.map_or(Ok(pending), Err)
+}
+
+/// `display.reset`, from the API, the menu or the shortcut. The reset runs on a thread that waits
+/// for the worker, never the tray's. `reply` is answered when it is done. `None` when it started.
+pub(in crate::app) fn reset(app: &App, reply: Option<Sender<Reply>>) -> Option<Reply> {
+    if let Some(refusal) = quitting() {
+        return Some(refusal);
+    }
+    log::info!("display reset: asked");
+    let owner = app.hwnd.0 as isize;
+    let spawned = std::thread::Builder::new().name("seam-display-reset".into()).spawn(move || run(owner, reply));
+    spawned.is_err().then(|| busy("Couldn't start the reset"))
+}
+
+/// The shortcut and the menu item: there is no one to answer, so a refusal is only logged.
+pub(in crate::app) fn reset_from_key(app: &App) {
+    if let Some(refusal) = reset(app, None) {
+        log::info!("display reset: {refusal:?}");
+    }
+}
+
+fn run(owner: isize, reply: Option<Sender<Reply>>) {
+    let hwnd = HWND(owner as *mut _);
+    let begun = Instant::now();
+    loop {
+        match route(shared().busy, begun.elapsed()) {
+            Route::Worker => {
+                let work = || execute(false).map(|_| Wrote::Nothing);
+                if start(hwnd, What::Reset, reply.clone(), work).is_none() {
+                    return;
+                }
+                // Another write took the worker first, or none could start: only the second goes on.
+                if !shared().busy {
+                    break;
+                }
+            }
+            Route::Wait => std::thread::sleep(POLL),
+            Route::Direct => break,
+        }
+    }
+    log::info!("display reset: the display worker is busy, resetting without it");
+    own().started();
+    let result = execute(true);
+    own().ended(true, Instant::now());
+    let answer = match &result {
+        Ok(_) => {
+            let mut sh = shared();
+            sh.pending = None;
+            sh.undo = None;
+            sh.stranded = false;
+            drop(sh);
+            marker::clear(&marker::path());
+            if reverted() {
+                api_server::broadcast_to_panels("display.outcome", &json!({ "outcome": "reverted", "by": "reset" }));
+            }
+            Ok(json!({ "ok": true }))
+        }
+        Err(why) => refused(why.clone()),
+    };
+    done(hwnd);
+    if let Some(sender) = reply {
+        let _ = sender.send(answer);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_busy_worker_is_waited_for_two_seconds_and_then_done_without() {
+        let s = Duration::from_secs;
+        assert_eq!(route(false, s(0)), Route::Worker);
+        assert_eq!(route(false, s(5)), Route::Worker);
+        assert_eq!(route(true, s(0)), Route::Wait);
+        assert_eq!(route(true, Duration::from_millis(1999)), Route::Wait);
+        assert_eq!(route(true, s(2)), Route::Direct);
+    }
+
+    #[test]
+    fn a_waiting_change_is_reverted_and_otherwise_what_windows_saved_goes_back() {
+        assert_eq!(steps(true, false, false), [Step::RevertPending, Step::ClearVeil]);
+        assert_eq!(steps(false, false, false), [Step::PutBackSaved, Step::ClearVeil]);
+        // A pending change leaves no undo: a risky change dropped it.
+        assert_eq!(steps(true, true, false), [Step::RevertPending, Step::ClearVeil]);
+        assert_eq!(steps(false, true, false), [Step::PutBackSaved, Step::ClearVeil, Step::UndoLast]);
+    }
+
+    #[test]
+    fn a_reset_without_the_worker_takes_no_lock_that_a_stuck_write_holds() {
+        assert_eq!(steps(true, false, true), [Step::PutBackSaved, Step::ClearVeil]);
+        assert_eq!(steps(false, true, true), [Step::PutBackSaved, Step::ClearVeil]);
+    }
+
+    #[test]
+    fn the_notice_names_what_went_back() {
+        assert_eq!(line(true), "Put back the change waiting to be kept");
+        assert_eq!(line(false), "Windows' saved display settings are back");
+    }
+}

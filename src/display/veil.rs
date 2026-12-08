@@ -133,6 +133,14 @@ fn create() -> Option<HWND> {
     }
 }
 
+/// Forget every screen's veil and ask the tray thread to take them down. True if one was up.
+pub fn drop_all() -> bool {
+    let had = !levels().is_empty();
+    levels().clear();
+    refresh();
+    had
+}
+
 /// Take every veil down: Seam is quitting.
 pub fn clear() {
     levels().clear();

@@ -50,7 +50,9 @@ pub use vcp::{
     known_value_name, value_name,
 };
 #[cfg(windows)]
-pub use write::{Applied, Snapshot, apply, apply_as, hdr_now, persist, restore, restore_saved, snapshot};
+pub use write::{
+    Applied, Snapshot, apply, apply_as, hdr_now, persist, restore, restore_saved, restore_saved_unlocked, snapshot,
+};
 
 /// How long a risky change waits to be kept before the tray puts the screens back.
 pub const REVERT_AFTER: Duration = Duration::from_secs(15);

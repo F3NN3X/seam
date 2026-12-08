@@ -583,6 +583,15 @@ pub fn restore_saved(hdr: &[(String, bool)]) -> Result<(), String> {
     done
 }
 
+/// `restore_saved` for a reset while a write may be stuck: it doesn't wait for the lock that write
+/// holds, and leaves HDR as it is.
+pub fn restore_saved_unlocked() -> Result<(), String> {
+    forget_modes();
+    let done = apply_saved();
+    forget_modes();
+    done
+}
+
 /// Each screen's scale and HDR as they were. They sit beside the configuration, so a failure here
 /// leaves the rest put back.
 fn put_beside(scales: &[(String, u32)], hdr: &[(String, bool)]) {

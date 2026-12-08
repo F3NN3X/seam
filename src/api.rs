@@ -341,6 +341,8 @@ pub enum Command {
     DisplayRevert,
     /// `display.undo`: put back the last change that didn't wait to be kept.
     DisplayUndo,
+    /// `display.reset`: put the screens back, from the tray, whatever state they are in.
+    DisplayReset,
     /// `brightness.get`: each screen's brightness and how it is set.
     BrightnessGet,
     /// `brightness.set`: one screen's brightness, or with no `id` every screen's, in % from 0 to 100.

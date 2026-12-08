@@ -218,6 +218,12 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             }
             return;
         }
+        Command::DisplayReset => {
+            if let Some(refusal) = displays::reset(app, Some(reply.clone())) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
         Command::BrightnessGet => return ask_screens(app, ddc::Work::Get, reply),
         Command::BrightnessSet { id, level } => return ask_screens(app, ddc::Work::Set { id, level }, reply),
         Command::BrightnessStep { up } => {

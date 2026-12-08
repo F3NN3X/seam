@@ -8,6 +8,7 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 - **Show window** in a workspace row's **...** brings the row's window to the front, and restores it if it is minimized. The API has `workspace.show_row` (`id`, `row`) for it, for the Seam window only.
 - **Remove apps that aren't open** in a workspace's **...** takes out every row whose app is not running or runs with no window, in one step. The notice says "Removed 3 apps that weren't open", and **Undo** puts them back together.
+- **Reset screens.** One action puts the screens back when a change has left one black: **Ctrl+Win+Shift+R**, **Reset screens** in the tray menu, or `display.reset` on the API. A change waiting to be kept goes back at once, as it does after 15 s. Otherwise the screens go back to the display settings Windows has saved, the last scale or main screen change goes back, and software dimming comes off. A notice says what went back. It works while the Seam window is hung and doesn't wait more than 2 s for a display change that is stuck. The shortcut is on Shortcuts as **Reset screens** and can be changed or cleared. New `hotkeys.reset_screens`, set to `Ctrl+Win+Shift+R` in files that don't have it, and `by: "reset"` on `display.outcome`.
 
 ### Changed
 

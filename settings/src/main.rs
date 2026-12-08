@@ -6,6 +6,7 @@
 mod chrome;
 mod help;
 mod icons;
+mod names;
 mod pages;
 mod panel;
 mod quick;

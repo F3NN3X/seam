@@ -5,9 +5,11 @@ use super::groups::{self, AppRow, Group};
 use super::screen_zones::model_of;
 use super::*;
 use crate::pages::workspaces::all;
+use crate::panel::{error_text, refusal};
 use crate::theme::tokens::text_style;
 use gpui_kit::component::tooltip::Tooltip;
 use seam::workspace::Pin;
+use serde_json::json;
 
 /// `Pin::bits`: on top, and out of workspace switches.
 const TOP: usize = 1;
@@ -199,8 +201,15 @@ fn pinned(ws: &Workspace, row: &AppRow, bit: usize) -> bool {
 }
 
 /// The `…` of a row.
-fn more_menu(ws: &Workspace, row: &AppRow, merged: Merge, title: &str, cx: &mut Context<Panel>) -> AnyElement {
+fn more_menu(
+    ws: &Workspace,
+    row: &AppRow,
+    (merged, state): (Merge, Option<RowState>),
+    title: &str,
+    cx: &mut Context<Panel>,
+) -> AnyElement {
     let first = row.windows[0];
+    let shows = row.windows.len() == 1 && has_window(state);
     let weak = cx.entity().downgrade();
     let (id, windows, excludable) = (ws.id.clone(), row.windows.clone(), exe_name(&ws.windows[first]).is_some());
     let (starts, top, sticky) =
@@ -231,6 +240,21 @@ fn more_menu(ws: &Workspace, row: &AppRow, merged: Merge, title: &str, cx: &mut 
             let (start, details, split) = (weak.clone(), weak.clone(), weak.clone());
             let (start_id, start_windows, details_id, split_key) =
                 (id.clone(), windows.clone(), id.clone(), key.clone());
+            let mut menu = menu;
+            if shows {
+                let (show, id) = (weak.clone(), id.clone());
+                menu = menu.item(PopupMenuItem::new("Show window").on_click(move |_, window, cx| {
+                    let id = id.clone();
+                    let _ = show.update(cx, |panel, cx| {
+                        let params = json!({ "id": id, "row": first });
+                        panel.call("workspace.show_row", params, window, cx, |_, result, window, cx| {
+                            if let Err(e) = result {
+                                window.push_notification(refusal("Window not shown", &error_text(&e)), cx);
+                            }
+                        });
+                    });
+                }));
+            }
             let mut menu = menu
                 .item(PopupMenuItem::new("Start if it's closed").checked(starts).on_click(move |_, window, cx| {
                     let (id, windows) = (start_id.clone(), start_windows.clone());
@@ -353,6 +377,47 @@ fn row_grip(ws: &Workspace, row: &AppRow, title: &str, p: Palette) -> Stateful<D
         })
 }
 
+/// The title of the window a row stands for, which tells apart rows of one program: only for one
+/// window, and not for a row with an item, whose meta says what it opens.
+fn window_title_of(rule: &Rule, windows: usize, has_item: bool) -> Option<&str> {
+    let title = rule.title_hint.trim();
+    (windows == 1 && !has_item && !title.is_empty()).then_some(title)
+}
+
+/// The line under an app's name before the suffixes: an item's own, or where it runs from, then
+/// how many windows or the window's title.
+fn meta_line(item_meta: Option<String>, exe_line: &str, window_title: Option<&str>, windows: usize) -> String {
+    let meta = item_meta.unwrap_or_else(|| exe_line.to_string());
+    match (windows, window_title) {
+        (1, Some(title)) => format!("{meta}, {title}"),
+        (1, None) => meta,
+        (n, _) => format!("{meta}, {n} windows"),
+    }
+}
+
+/// What the name's tooltip says: the window's full title when there is one, then the path.
+fn tooltip_text(title: &str, window_title: Option<&str>, path: &str) -> String {
+    match window_title {
+        Some(window_title) => format!("{title}: {window_title}\n{path}"),
+        None => format!("{title}: {path}"),
+    }
+}
+
+/// Whether a row in this state has a window that Show window can bring to the front.
+fn has_window(state: Option<RowState>) -> bool {
+    matches!(
+        state,
+        Some(
+            RowState::InPlace
+                | RowState::Moved
+                | RowState::Minimized
+                | RowState::CantMove
+                | RowState::OtherScreen
+                | RowState::OtherWorkspace
+        )
+    )
+}
+
 /// The app's name, and under it where it runs from, how many windows, and whether a switch starts it.
 fn name_cell(
     ws: &Workspace,
@@ -364,11 +429,10 @@ fn name_cell(
     let rule = &ws.windows[first];
     // What will run is shown in full on hover.
     let path = if rule.exe.is_empty() { exe_line(rule) } else { rule.exe.clone() };
-    let full_path = SharedString::from(format!("{title}: {path}"));
-    let mut meta = super::super::app_picker::words::meta(rule, &exe_line(rule)).unwrap_or_else(|| exe_line(rule));
-    if row.windows.len() > 1 {
-        meta = format!("{meta}, {} windows", row.windows.len());
-    }
+    let item_meta = super::super::app_picker::words::meta(rule, &exe_line(rule));
+    let window_title = window_title_of(rule, row.windows.len(), item_meta.is_some());
+    let full_path = SharedString::from(tooltip_text(title, window_title, &path));
+    let mut meta = meta_line(item_meta, &exe_line(rule), window_title, row.windows.len());
     // A closed app that starts with the workspace says so.
     if state == Some(RowState::NotRunning) && rule.launch && ws.launch_missing && !rule.off {
         meta = format!("{meta}, starts when you switch");
@@ -500,7 +564,13 @@ fn app_row(
         ))
         .child(div().flex_none().w(px(GOES_TO_WIDTH)).child(goes_select(panel, ws, row, screens, &title, cx)))
         .child(div().flex().flex_none().w(px(STATUS_WIDTH)).child(status_cell(first, &states, p)))
-        .child(div().flex().flex_none().justify_end().w(px(MORE_WIDTH)).child(more_menu(ws, row, merge, &title, cx)));
+        .child(div().flex().flex_none().justify_end().w(px(MORE_WIDTH)).child(more_menu(
+            ws,
+            row,
+            (merge, states.first().copied().flatten()),
+            &title,
+            cx,
+        )));
 
     let (keys, dropped_on, monitor) = (id.clone(), id, group.monitor.clone());
     let (moving, target) = (row.windows.clone(), row.windows.clone());
@@ -570,4 +640,56 @@ pub fn rows(panel: &mut Panel, ws: &Workspace, window: &mut Window, cx: &mut Con
         }
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{has_window, meta_line, tooltip_text, window_title_of};
+    use seam::workspace::{RowState, Rule};
+
+    fn rule(title: &str) -> Rule {
+        Rule { title_hint: title.into(), ..Rule::default() }
+    }
+
+    #[test]
+    fn a_single_window_row_names_its_window() {
+        let one = rule("  Inbox - Mail  ");
+        let title = window_title_of(&one, 1, false);
+        assert_eq!(title, Some("Inbox - Mail"));
+        assert_eq!(meta_line(None, "chrome.exe", title, 1), "chrome.exe, Inbox - Mail");
+    }
+
+    #[test]
+    fn an_empty_title_is_left_out() {
+        let blank = rule("   ");
+        let title = window_title_of(&blank, 1, false);
+        assert_eq!(title, None);
+        assert_eq!(meta_line(None, "chrome.exe", title, 1), "chrome.exe");
+    }
+
+    #[test]
+    fn merged_rows_count_their_windows_and_rows_with_an_item_keep_their_meta() {
+        assert_eq!(window_title_of(&rule("Inbox"), 3, false), None);
+        assert_eq!(meta_line(None, "chrome.exe", None, 3), "chrome.exe, 3 windows");
+        assert_eq!(window_title_of(&rule("Inbox"), 1, true), None);
+        assert_eq!(meta_line(Some("Folder C:\\Work".into()), "explorer.exe", None, 1), "Folder C:\\Work");
+    }
+
+    #[test]
+    fn the_tooltip_gives_the_full_title_before_the_path() {
+        assert_eq!(tooltip_text("Helium", Some("Inbox"), r"C:\h\chrome.exe"), "Helium: Inbox\nC:\\h\\chrome.exe");
+        assert_eq!(tooltip_text("Helium", None, r"C:\h\chrome.exe"), r"Helium: C:\h\chrome.exe");
+    }
+
+    #[test]
+    fn show_window_is_for_rows_with_a_window() {
+        use RowState::*;
+        for state in [InPlace, Moved, Minimized, CantMove, OtherScreen, OtherWorkspace] {
+            assert!(has_window(Some(state)), "{state:?}");
+        }
+        for state in [NotRunning, Background, Off] {
+            assert!(!has_window(Some(state)), "{state:?}");
+        }
+        assert!(!has_window(None));
+    }
 }

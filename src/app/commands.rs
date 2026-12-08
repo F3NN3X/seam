@@ -10,6 +10,20 @@ pub(super) fn busy(message: &str) -> Reply {
     Err(RpcError::new(api::BUSY, message))
 }
 
+/// Bring a row's window to the front: restore it if it is minimized, then focus it through
+/// the same helper a focus move uses, so the foreground lock doesn't hold it back.
+pub(super) fn show_window(h: HWND) {
+    unsafe {
+        if !IsWindow(Some(h)).as_bool() {
+            return;
+        }
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindowAsync(h, SW_RESTORE);
+        }
+    }
+    wincontrol::focus(h, true);
+}
+
 /// The screen a request names, or the tray's rule when it names none (D785).
 fn on(screen: Option<u32>) -> OnScreen {
     screen.map_or(OnScreen::Unnamed, OnScreen::Number)
@@ -323,6 +337,13 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
         Command::WorkspaceStatus { id } => match desk_workspaces(app).into_iter().find(|w| w.id == id) {
             Some(ws) => {
                 live::answer_status(live_of(app, ws), reply);
+                return;
+            }
+            None => Err(RpcError::new(api::NOT_FOUND, "no such workspace on this desk")),
+        },
+        Command::WorkspaceShowRow { id, row } => match desk_workspaces(app).into_iter().find(|w| w.id == id) {
+            Some(ws) => {
+                live::answer_show_row(live_of(app, ws), row, app.hwnd.0 as isize, reply);
                 return;
             }
             None => Err(RpcError::new(api::NOT_FOUND, "no such workspace on this desk")),

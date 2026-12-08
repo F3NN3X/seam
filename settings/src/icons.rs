@@ -53,6 +53,8 @@ pub fn identity(rule: &Rule) -> String {
 
 /// Starts loading every icon in `rules` that hasn't been asked for yet.
 pub fn request(panel: &mut Panel, rules: &[Rule], cx: &mut Context<Panel>) {
+    // The apps' names come with their icons.
+    crate::names::request(rules, cx);
     for rule in rules {
         let key = identity(rule);
         if key.is_empty() || panel.icons.by_app.contains_key(&key) {

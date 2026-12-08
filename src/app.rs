@@ -31,7 +31,7 @@ use crate::config::{Config, MAX_EDGE_RESISTANCE_PX, MAX_GLUE_PUSH_PX, signature}
 use crate::desk::{self, has_neighbours, resolve};
 use crate::hook;
 use crate::layout::{Link, Live};
-use crate::live::{WM_APP_DETECTED, WM_APP_DRIFT, WM_APP_SENT};
+use crate::live::{WM_APP_DETECTED, WM_APP_DRIFT, WM_APP_SENT, WM_APP_SHOW_ROW};
 use crate::log;
 use crate::monitors::{self, Mon};
 use crate::snap::{self, WM_APP_REFIT, WM_APP_REFIT_DONE, WM_APP_SNAP_BLOCKED};
@@ -46,7 +46,7 @@ use crate::{
     altdrag, arrange, dividers, ease, focus_only, hotkey, identify, live, mousewatch, overlay, quicklayout, showlayout,
     spotlight, switch_label, wincontrol, wm,
 };
-use commands::{align_finished, busy, drain_api, patch_config, refused};
+use commands::{align_finished, busy, drain_api, patch_config, refused, show_window};
 use ddc::answered as ddc_answered;
 use messages::wndproc;
 use pause::{set_paused, standby_check, standby_configure};

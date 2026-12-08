@@ -58,7 +58,7 @@ pub use capture::{
     take_session, wait_session,
 };
 pub use close::{CloseJob, Done, Owned, Verb, restore, start as start_close, take_done};
-pub use rows::{LiveWorkspace, place_opened, status};
+pub use rows::{LiveWorkspace, place_opened, row_window, status};
 pub use rules::{AppRules, closed_name, pin_by_rules, place_by_rule, reopen};
 pub use run::{Skip, Starting, SwitchJob, Switched, cancel, outside, switch, switching, take_starting, take_switched};
 

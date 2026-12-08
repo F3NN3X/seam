@@ -276,6 +276,31 @@ pub(super) fn remove_rows(
     update(panel, id, Some(format!("Removed {title}")), window, cx, |ws| *ws = without(&ws.clone(), windows));
 }
 
+/// The rows whose app isn't open: not running, or running with no window to place.
+pub fn not_open_rows(states: &[Option<RowState>]) -> Vec<usize> {
+    let closed = |state: &Option<RowState>| matches!(state, Some(RowState::NotRunning | RowState::Background));
+    states.iter().enumerate().filter(|(_, state)| closed(state)).map(|(i, _)| i).collect()
+}
+
+/// The rows of the workspace that aren't open, as the tray last said.
+pub fn not_open_in(panel: &Panel, ws: &Workspace) -> Vec<usize> {
+    let states: Vec<Option<RowState>> = (0..ws.windows.len()).map(|i| row_state(panel, ws, i)).collect();
+    not_open_rows(&states)
+}
+
+/// Take every row whose app isn't open out of the workspace in one edit, so one Undo puts them back.
+pub fn remove_not_open(panel: &mut Panel, id: &str, window: &mut Window, cx: &mut Context<Panel>) {
+    let Some(ws) = by_id(panel, id) else { return };
+    let rows = not_open_in(panel, &ws);
+    let note = match rows.len() {
+        0 => return,
+        1 => "Removed 1 app that wasn't open".to_string(),
+        n => format!("Removed {n} apps that weren't open"),
+    };
+    panel.editing.expanded = None;
+    update(panel, id, Some(note), window, cx, |ws| *ws = without(&ws.clone(), &rows));
+}
+
 /// Add an app the picker offered, at the end of the start order. One picked from the
 /// windows open now, with "Remember folders and pages" on, then has the tray read that
 /// window's folder or page into the new row (D330). Only the tray reads it.
@@ -371,8 +396,24 @@ pub(super) fn where_it_is(panel: &mut Panel, ws: &Workspace, i: usize, window: &
 
 #[cfg(test)]
 mod tests {
-    use super::{other_screens_note, rows_elsewhere};
-    use seam::workspace::{Rule, Workspace};
+    use super::{not_open_rows, other_screens_note, rows_elsewhere, without};
+    use seam::workspace::{RowState, Rule, Workspace};
+
+    #[test]
+    fn only_rows_that_are_not_open_go() {
+        use RowState::*;
+        let states = [Some(InPlace), Some(NotRunning), None, Some(Background), Some(Off), Some(Minimized)];
+        assert_eq!(not_open_rows(&states), vec![1, 3]);
+        assert!(not_open_rows(&[Some(Moved), Some(OtherScreen), None]).is_empty());
+        assert!(not_open_rows(&[]).is_empty());
+    }
+
+    #[test]
+    fn removing_several_rows_keeps_the_rest_in_order() {
+        let ws = Workspace { windows: vec![row("a"), row("b"), row("c"), row("d")], ..Workspace::default() };
+        let left: Vec<String> = without(&ws, &[1, 3]).windows.into_iter().map(|r| r.monitor).collect();
+        assert_eq!(left, ["a", "c"]);
+    }
 
     fn row(monitor: &str) -> Rule {
         Rule { exe: "a.exe".into(), monitor: monitor.into(), ..Rule::default() }

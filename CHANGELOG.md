@@ -4,6 +4,15 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Added
+
+- **Show window** in a workspace row's **...** brings the row's window to the front, and restores it if it is minimized. The API has `workspace.show_row` (`id`, `row`) for it, for the Seam window only.
+- **Remove apps that aren't open** in a workspace's **...** takes out every row whose app is not running or runs with no window, in one step. The notice says "Removed 3 apps that weren't open", and **Undo** puts them back together.
+
+### Changed
+
+- **Rows of one program can be told apart.** A workspace row under an app with one window shows that window's title after where it runs from ("chrome.exe, Inbox - Mail"), with the full title in the tooltip, and an app is named by its own name when its program has one: Helium, not Chrome. The Update from screen list, menus and notices use the same names.
+
 ### Fixed
 
 - **Windows go back when your screens return after a remote session.** A remote or streaming session that swaps your screens for one virtual screen moves every window onto it, and Windows doesn't move them back when the session ends. Seam now puts the windows of the workspace in use back, without asking, once the screens have settled. On by default, on Workspaces under **All workspaces** as **Put windows back when screens return**. Display changes on the same desk, such as a new resolution or waking the PC, still only get **Offer to restore after screens change**, if it is on. New optional `workspaces_restore_on_return`, left out of the file while it is on.

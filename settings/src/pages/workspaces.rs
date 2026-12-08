@@ -333,8 +333,14 @@ pub fn app_title(rule: &Rule) -> String {
     app_picker::words::title(rule, &app).unwrap_or(app)
 }
 
-/// The app's own name, from its exe, for a row that has an item too.
+/// The app's own name, for a row that has an item too: its exe's description when it has one,
+/// else made from the exe's file name.
 fn app_name(rule: &Rule) -> String {
+    crate::names::pick(crate::names::description(&rule.exe), &rule.exe, stem_name(rule))
+}
+
+/// "Windows Terminal" from `WindowsTerminal.exe`.
+fn stem_name(rule: &Rule) -> String {
     let stem = rule.exe.rsplit('\\').next().unwrap_or(&rule.exe);
     let stem = stem.strip_suffix(".exe").or_else(|| stem.strip_suffix(".EXE")).unwrap_or(stem);
     let mut title = String::new();
@@ -612,6 +618,7 @@ fn more_button(panel: &Panel, ws: &Workspace, cx: &mut Context<Panel>) -> impl I
     let more_ws = ws.clone();
     let is_default = default_id(panel).as_deref() == Some(ws.id.as_str());
     let open = close::any_open(panel, ws);
+    let has_closed = !workspace_editor::not_open_in(panel, ws).is_empty();
     ui::secondary("more-workspace", "", cx)
         .ghost()
         .icon(Icon::new(assets::IconName::Ellipsis))
@@ -656,6 +663,15 @@ fn more_button(panel: &Panel, ws: &Workspace, cx: &mut Context<Panel>) -> impl I
                     });
                 }));
             let menu = close::menu_items(menu, &view, &more_ws, open);
+            let menu = if has_closed {
+                let (removing, removing_id) = (view.clone(), more_ws.id.clone());
+                menu.item(PopupMenuItem::new("Remove apps that aren't open").on_click(move |_, window, cx| {
+                    let id = removing_id.clone();
+                    let _ = removing.update(cx, |panel, cx| workspace_editor::remove_not_open(panel, &id, window, cx));
+                }))
+            } else {
+                menu
+            };
             menu.item(PopupMenuItem::new("Export…").on_click(move |_, window, cx| {
                 let to_export = to_export.clone();
                 let _ = exporting.update(cx, |panel, cx| export(panel, to_export, window, cx));

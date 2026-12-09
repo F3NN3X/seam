@@ -107,8 +107,9 @@ pub fn suggest(items: &[Item]) -> Vec<(String, String)> {
     let back = |keys: &str| hotkey::with_shift(keys).and_then(|c| hotkey::parse(&c));
     taken.extend(items.iter().filter(|i| i.action == "rotate").filter_map(|i| back(i.combo.as_deref()?)));
     let mut chosen = Vec::new();
-    // A screen's input switch and Night light have no suggested keys: they are the owner's to pick.
-    let own = |action: &str| action.starts_with("input:") || action == "night_light";
+    // A screen's input switch, a display preset and Night light have no suggested keys: they are the
+    // owner's to pick.
+    let own = |action: &str| action.starts_with("input:") || action.starts_with("preset:") || action == "night_light";
     for item in items.iter().filter(|i| i.combo.is_none() && !own(&i.action)) {
         let rotate = item.action == "rotate";
         let mut free = |keys: &String| {
@@ -209,6 +210,14 @@ mod tests {
         assert_eq!(suggest(&items).iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["grow"]);
         let items = [item("input:GBT3214/1", Some("Ctrl+Shift+Alt+I"), None), item("grow", None, None)];
         assert_eq!(conflict("Ctrl+Shift+Alt+I", "grow", &items).as_deref(), Some("Also used by INPUT:GBT3214/1"));
+    }
+
+    #[test]
+    fn a_display_preset_gets_no_suggestion_but_clashes_like_any_row() {
+        let items = [item("preset:ws_1", None, Some("Ctrl+Shift+Alt+P")), item("grow", None, None)];
+        assert_eq!(suggest(&items).iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["grow"]);
+        let items = [item("preset:ws_1", Some("Ctrl+Shift+Alt+P"), None), item("grow", None, None)];
+        assert_eq!(conflict("Ctrl+Shift+Alt+P", "grow", &items).as_deref(), Some("Also used by PRESET:WS_1"));
     }
 
     #[test]

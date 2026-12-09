@@ -214,12 +214,16 @@ pub const TOPICS: &[Topic] = &[
                 "A change that can leave a screen black (resolution, refresh rate, orientation, HDR, turning a screen off) applies at once but isn't saved by Windows yet. HDR is the exception: Windows saves it as soon as it is set, and Seam turns it back with the rest. **Keep these display settings?** asks, and **Undo changes**, Esc or doing nothing for 15 s puts the previous settings back, even if the Seam window closes. **Keep changes** saves them.",
                 "**Scale** and **Main screen** apply at once, and a notice offers Undo",
                 "Quitting Seam, signing out and an update put a waiting change back first",
+                "**Presets** keep what the screens are set to (the main screen, resolution and refresh rate, orientation, scale, HDR, color profile and brightness, but not monitor controls) under a name, for this desk. **Save current screens as preset** takes them as they are now. **Apply** puts a preset on the screens without switching workspaces, and a change that can leave a screen black asks to be kept like any other. A screen in the preset that isn't connected is skipped. The **…** menu has **Update from screens**, **Rename**, **Set shortcut** and **Delete**, which offers Undo. Presets are in the tray menu under **Display presets**, and stay on this PC.",
             ]),
             Text(
                 "Windows has no documented way to set the scale, so Seam uses one it doesn't publish. If a Windows update changes it, Scale may refuse a change and say so.",
             ),
         ],
-        settings: &[Setting { title: "Screens", page: Page::Screens, section: "Display" }],
+        settings: &[
+            Setting { title: "Screens", page: Page::Screens, section: "Display" },
+            Setting { title: "Presets", page: Page::Screens, section: "Presets" },
+        ],
         related: &["Monitor controls", "Color profiles", "Workspaces"],
         opens: Some(Page::Screens),
     },

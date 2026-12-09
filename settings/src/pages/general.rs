@@ -38,6 +38,10 @@ fn export(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
         // Folders and pages say where I've been, so they stay on this PC (D330).
         let desks = config.get_mut("desks").and_then(Value::as_object_mut);
         for desk in desks.into_iter().flat_map(|d| d.values_mut()) {
+            // Display presets name this PC's screens too.
+            if let Some(fields) = desk.as_object_mut() {
+                fields.remove("display_presets");
+            }
             if let Some(list) = desk.get_mut("workspaces").and_then(Value::as_array_mut) {
                 // Startup commands stay on this PC too (D737).
                 // So do display settings, which name this PC's screens by serial number.

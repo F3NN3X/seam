@@ -5,6 +5,8 @@ use super::color_profiles;
 use super::levels::{self, BRIGHTNESS};
 use super::monitor_controls;
 use super::screen_chips::{chips, chosen};
+
+pub mod presets;
 use crate::panel::{Page, Panel, error_text, refusal};
 use crate::theme::palette;
 use crate::theme::tokens::{self, text_style};
@@ -508,5 +510,8 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
             .child(section("Color", card(color_rows(&screen, colors.as_ref(), &view, window, cx), p), p))
             .children(brightness)
     });
-    body.child(chips).child(div().flex().items_start().gap(px(ui::SECTION_GAP)).child(display).children(color))
+    let presets = presets::section_of(panel, window, cx);
+    body.child(chips)
+        .child(div().flex().items_start().gap(px(ui::SECTION_GAP)).child(display).children(color))
+        .child(presets)
 }

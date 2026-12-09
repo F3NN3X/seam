@@ -22,6 +22,7 @@ pub(super) use assist::{create_workspace, edit_workspace};
 pub(super) use capture::{captured, quick_save, start_capture, undo_quick_save, update_from_panel, update_workspace};
 pub(super) use close::{Ask, Closing, Minimized, closed, start_close, start_close_here, undo_minimize};
 pub(super) use copy::copy_from_desk;
+pub(in crate::app) use display::presets;
 pub(in crate::app) use display::{DisplayJob, WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled};
 pub(in crate::app) use in_use::InUse;
 pub(super) use in_use::{
@@ -161,6 +162,9 @@ pub(super) fn apply_hotkeys(app: &mut App) {
     }
     for (id, screen) in (HOTKEY_INPUT..).zip(ddc::paired_screens(app)) {
         wanted.push((id, format!("input:{}", screen.key), screen.hotkey));
+    }
+    for (id, preset) in (HOTKEY_PRESET..).zip(presets::desk_presets(app).into_iter().take(PRESET_KEYS)) {
+        wanted.push((id, format!("preset:{}", preset.id), preset.hotkey));
     }
     // Standing by, the keys go back to the app in front. A paused Seam keeps the one that resumes it.
     keep_while_standing_by(&mut wanted, standby::reason());

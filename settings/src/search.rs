@@ -106,6 +106,20 @@ const ENTRIES: &[Entry] = &[
     entry(Page::Screens, "Color profile", "The profile Windows uses to show colors on this screen", "icc"),
     entry(Page::Screens, "Brightness", "How bright this screen is", "dim ddc"),
     entry(
+        Page::Screens,
+        "Presets",
+        "Named sets of the screens' settings, put back in one click or with a shortcut",
+        "display preset save apply scene profile mode scale hdr",
+    ),
+    Entry {
+        page: Page::Screens,
+        title: "Save current screens as preset",
+        about: "Keep what the screens are set to now under a name",
+        keywords: "display preset new add",
+        within: Some("Presets"),
+        topic: None,
+    },
+    entry(
         Page::MonitorControls,
         "Monitor controls",
         "Settings the screen keeps itself, over DDC/CI",
@@ -923,6 +937,7 @@ mod tests {
             (Page::Screens, "Use this screen"),
             (Page::Screens, "Refresh rate"),
             (Page::Screens, "Make this my main screen"),
+            (Page::Screens, "Save current screens as preset"),
             (Page::MonitorControls, "Block DDC/CI on this screen"),
             (Page::MonitorControls, "Brightness code"),
             (Page::MonitorControls, "Lowest brightness"),

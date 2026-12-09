@@ -26,7 +26,8 @@ pub const LOCAL_TOP: &[&str] = &[
 ];
 
 /// Fields of a desk the tray rewrites on every switch, sign-in or desk change, and the wallpapers,
-/// whose pictures are files on this PC (D791), so they stay on this PC.
+/// whose pictures are files on this PC (D791), and the display presets, which name this PC's screens
+/// by serial number as a workspace's display settings do, so they stay on this PC.
 pub const LOCAL_DESK: &[&str] = &[
     "last_seen",
     "last_session",
@@ -36,6 +37,7 @@ pub const LOCAL_DESK: &[&str] = &[
     "wallpaper",
     "workspace_wallpapers",
     "screen_gap_mm",
+    "display_presets",
 ];
 
 /// The stamp only the shared file has.

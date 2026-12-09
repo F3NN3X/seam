@@ -545,6 +545,12 @@ impl Asker {
         Asker { ctx, owner: app.hwnd.0 as isize }
     }
 
+    /// One that knows no screens and posts to no window, for a test of what is built around it.
+    #[cfg(test)]
+    pub(in crate::app) fn idle() -> Asker {
+        Asker { ctx: Ctx { ids: Vec::new(), by_key: BTreeMap::new() }, owner: 0 }
+    }
+
     /// The tray's window, which a thread posts to when it is done.
     pub(super) fn owner(&self) -> isize {
         self.owner
@@ -767,6 +773,17 @@ mod tests {
         // The tray menu: the workspaces' ids stop where the inputs' start.
         assert!(is_input_menu(ID_INPUT) && !is_input_menu(ID_WORKSPACE) && !is_input_menu(ID_INPUT + INPUT_KEYS));
         assert!((ID_WORKSPACE..ID_INPUT + INPUT_KEYS).all(|id| is_workspace_menu(id) != is_input_menu(id)));
+    }
+
+    #[test]
+    fn the_preset_ranges_overlap_no_other_shortcut_or_menu_range() {
+        let keys = HOTKEY_PRESET..HOTKEY_PRESET + PRESET_KEYS as i32;
+        assert!(keys.clone().all(|id| !is_workspace_key(id) && !is_input_key(id)));
+        assert!(keys.start >= HOTKEY_INPUT + INPUT_KEYS as i32);
+        let menu = ID_PRESET..ID_PRESET + PRESET_KEYS;
+        assert!(menu.clone().all(|id| !is_workspace_menu(id) && !is_input_menu(id)));
+        assert!(!menu.contains(&ID_NIGHT_LIGHT) && !menu.contains(&ID_RESET_SCREENS));
+        assert!(menu.start > ID_RESET_SCREENS);
     }
 
     #[test]

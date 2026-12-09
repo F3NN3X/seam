@@ -448,6 +448,11 @@ fn a_config_with_every_part_set_has_no_unknown_keys() {
         wallpaper: pictures.clone(),
         workspace_wallpapers: BTreeMap::from([("w".into(), pictures)]),
         screen_gap_mm: 5,
+        display_presets: vec![crate::workspace::preset::DisplayPreset {
+            id: "ws_1".into(),
+            name: "Night".into(),
+            ..Default::default()
+        }],
     };
     let screen = ScreenPrefs {
         blocked: true,
@@ -477,7 +482,7 @@ fn a_config_with_every_part_set_has_no_unknown_keys() {
     };
     let file = serde_json::to_value(&config).unwrap();
     // The parts really are in the file.
-    assert!(file["desks"]["m|n"].as_object().unwrap().len() >= 18, "{file}");
+    assert!(file["desks"]["m|n"].as_object().unwrap().len() >= 19, "{file}");
     assert!(file["screens"]["s"].as_object().unwrap().len() >= 6, "{file}");
     let p = scratch("every-part", file.to_string().as_bytes());
     let loaded = Config::load_noted(&p);
@@ -1076,6 +1081,46 @@ fn an_unknown_fit_reads_as_fill_and_keeps_the_file() {
     assert_eq!(desk.workspaces.len(), 1);
     assert_eq!(desk.wallpaper.screens["m"], Wallpaper { path: r"C:\a.jpg".into(), fit: Fit::Fill });
     assert_eq!(desk.workspace_wallpapers["w"].screens["m"].fit, Fit::Fill);
+}
+
+#[test]
+fn display_presets_round_trip_and_an_older_file_has_none() {
+    use crate::workspace::display::{DisplaySettings, Keep, SavedScreen};
+    use crate::workspace::preset::DisplayPreset;
+    let screen = SavedScreen { hdr: Some(true), brightness: Some(30), ..SavedScreen::default() };
+    let settings = DisplaySettings {
+        keeps: vec![Keep::Hdr, Keep::Brightness],
+        screens: BTreeMap::from([("M/1".to_string(), screen)]),
+        ..DisplaySettings::default()
+    };
+    let preset = DisplayPreset { id: "ws_1".into(), name: "Night".into(), settings, hotkey: Some("Ctrl+Alt+N".into()) };
+    let desk = Desk { display_presets: vec![preset], ..Desk::default() };
+    let config = Config { desks: BTreeMap::from([("sig".into(), desk)]), ..Config::default() };
+    let saved = serde_json::to_value(&config).unwrap();
+    assert_eq!(saved["desks"]["sig"]["display_presets"][0]["settings"]["screens"]["M/1"]["brightness"], 30);
+    let back: Config = serde_json::from_value(saved).unwrap();
+    assert_eq!(back.desks, config.desks);
+    // A file from before them loads with none, and saving it adds no key.
+    let older = json!({ "desks": { "sig": { "name": "Home" } } });
+    let p = scratch("without_presets", older.to_string().as_bytes());
+    let loaded = Config::load_from(&p);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+    assert!(loaded.desks["sig"].display_presets.is_empty());
+    assert!(serde_json::to_value(&loaded).unwrap()["desks"]["sig"].get("display_presets").is_none());
+    // And none is written while a desk has none.
+    assert!(serde_json::to_value(Desk::default()).unwrap().get("display_presets").is_none());
+}
+
+#[test]
+fn an_imported_file_brings_no_display_presets() {
+    let file = json!({ "desks": { "sig": {
+        "name": "Home",
+        "workspaces": [{ "id": "w", "name": "Dev" }],
+        "display_presets": [{ "id": "ws_1", "name": "Night", "settings": { "screens": { "M/1": { "hdr": true } } } }]
+    } } });
+    let imported = Config::from_import(file.to_string().as_bytes()).unwrap();
+    assert!(imported.desks["sig"].display_presets.is_empty());
+    assert_eq!(imported.desks["sig"].workspaces.len(), 1);
 }
 
 #[test]

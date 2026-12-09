@@ -19,6 +19,8 @@ use seam::workspace::display::{
 };
 use std::sync::Mutex as StdMutex;
 
+pub(in crate::app) mod presets;
+
 /// A switch's windows, waiting for its display settings to be on the screens.
 pub(in crate::app) struct Deferred {
     workspace: Workspace,
@@ -29,8 +31,8 @@ pub(in crate::app) struct Deferred {
     reply: Option<Sender<Reply>>,
 }
 
-/// Display settings going on the screens: for a switch, whose windows wait, or for a desk that
-/// connected, which moves no window.
+/// Display settings going on the screens: for a switch, whose windows wait, for a desk that
+/// connected, or for a display preset, which move no window.
 pub(in crate::app) struct DisplayJob {
     name: String,
     switch: Option<Deferred>,
@@ -43,6 +45,30 @@ pub(in crate::app) struct DisplayJob {
     /// The display refresh after the writes has run.
     refreshed: bool,
     levels: Levels,
+    /// A display preset's apply, which says what it did when it is done.
+    preset: Option<presets::Applying>,
+}
+
+impl DisplayJob {
+    fn new(
+        name: &str,
+        settings: DisplaySettings,
+        switch: Option<Deferred>,
+        from_panel: bool,
+        asker: ddc::Asker,
+    ) -> Self {
+        DisplayJob {
+            name: name.to_string(),
+            switch,
+            from_panel,
+            settings,
+            asker,
+            outcome: None,
+            refreshed: false,
+            levels: Levels::Waiting,
+            preset: None,
+        }
+    }
 }
 
 /// Color profile, brightness and monitor controls, after the display writes.
@@ -52,10 +78,17 @@ enum Levels {
     Done(Report),
 }
 
+/// What a capture of the screens' settings is saved into.
+enum Saves {
+    /// The workspace with this id.
+    Workspace(String),
+    Preset(presets::Save),
+}
+
 /// "Update from screens", read off the tray thread, for the tray thread to save.
 struct Captured {
     sig: String,
-    id: String,
+    saves: Saves,
     screens: BTreeMap<String, SavedScreen>,
     failed: Vec<Item>,
     reply: Sender<Reply>,
@@ -68,7 +101,7 @@ static LEVELS: StdMutex<Option<Report>> = StdMutex::new(None);
 /// A workspace's display settings worker or capture finished.
 pub(in crate::app) const WM_APP_DISPLAY_SET: u32 = WM_APP + 52;
 
-const STILL_SETTING: &str = "The screens are still being set for the last switch";
+const STILL_SETTING: &str = "The screens are still being set";
 
 /// How long the color profile, brightness and monitor controls of a switch take at most. Past it
 /// Seam stops asking the screens and the switch goes on with what was done.
@@ -134,25 +167,22 @@ pub(in crate::app) fn desk_connected(app: &mut App) {
     start_set(app, &ws.name, settings, None, false);
 }
 
-/// Hand the display writes to the display worker. Refused, the job ends now with nothing set.
 fn start_set(app: &mut App, name: &str, settings: DisplaySettings, switch: Option<Deferred>, from_panel: bool) {
-    let asker = ddc::Asker::of(app);
-    log::info!("workspace {name}: setting the screens");
-    let writes = settings.clone();
-    let mut job = DisplayJob {
-        name: name.to_string(),
-        switch,
-        from_panel,
-        settings,
-        asker,
-        outcome: None,
-        refreshed: false,
-        levels: Levels::Waiting,
-    };
+    start_job(app, DisplayJob::new(name, settings, switch, from_panel, ddc::Asker::of(app)));
+}
+
+/// Hand the display writes to the display worker. Refused, the job ends now with nothing set.
+fn start_job(app: &mut App, mut job: DisplayJob) {
+    log::info!("{}: setting the screens", job.name);
+    let writes = job.settings.clone();
     match displays::apply_set(app, move || run_set(&writes)) {
         None => app.display_job = Some(job),
         Some(refusal) => {
-            let why = refusal.err().map_or_else(String::new, |e| e.message);
+            let why = refusal.err().map_or_else(|| "Windows didn't say why".to_string(), |e| e.message);
+            // Said outright: a stopped change or a levels thread that didn't start has the same item.
+            if let Some(applying) = job.preset.as_mut() {
+                applying.refuse(why.clone());
+            }
             let report = Report { skipped: vec![stopped_item(why)], ..Report::default() };
             job.outcome = Some(displays::SetOutcome { report, changed: false });
             job.levels = Levels::Done(Report::default());
@@ -210,9 +240,11 @@ pub(in crate::app) fn display_settled(app: &mut App, refreshed: bool) {
     }
 }
 
-/// The job is a switch from the Seam window, which waits for its answer.
+/// The job is a switch or a preset from the Seam window, which waits for its answer.
 fn answers_panel(job: &DisplayJob) -> bool {
-    job.from_panel && job.switch.as_ref().is_some_and(|s| s.reply.is_some())
+    let waits =
+        job.switch.as_ref().is_some_and(|s| s.reply.is_some()) || job.preset.as_ref().is_some_and(|p| p.waited_for());
+    job.from_panel && waits
 }
 
 /// Color profile, brightness and monitor controls go on their workers, from a thread of its own.
@@ -244,10 +276,13 @@ fn finish(app: &mut App, job: DisplayJob) {
         report.add(levels);
     }
     let (set, skipped, pending) = (report.set.len(), report.skipped.len(), report.pending.len());
-    log::info!("workspace {}: display settings: {set} set, {pending} waiting to be kept, {skipped} skipped", job.name);
+    log::info!("{}: display settings: {set} set, {pending} waiting to be kept, {skipped} skipped", job.name);
     for item in &report.skipped {
         let on = item.screen.map_or_else(|| "a screen not connected".to_string(), |n| format!("screen {n}"));
         log::info!("display settings skipped: {} on {on}: {:?}", item.what, item.why);
+    }
+    if let Some(applying) = job.preset {
+        return presets::finished(app, &job.name, &report, applying);
     }
     let Some(Deferred { workspace, arrange_for, alongside, via, reply }) = job.switch else { return };
     let mut answer = switch_windows(app, workspace, arrange_for, alongside, via);
@@ -517,15 +552,22 @@ pub(in crate::app) fn capture_display(app: &App, id: &str, reply: Sender<Reply>)
         return Some(Err(RpcError::new(api::NOT_FOUND, "no such workspace on this desk")));
     };
     let keeps = ws.display.unwrap_or_default().keeps;
+    read_into(app, &ws.name, keeps, Saves::Workspace(id.to_string()), reply)
+}
+
+/// Read what `keeps` ticks off the screens, on a worker, for the tray thread to save into `saves`.
+/// `None` when the worker took it and will answer.
+fn read_into(app: &App, name: &str, keeps: Vec<Keep>, saves: Saves, reply: Sender<Reply>) -> Option<Reply> {
     let (mons, inactive, asker) = (app.mons.clone(), app.inactive.clone(), ddc::Asker::of(app));
-    let (sig, id, owner) = (app.sig.clone(), id.to_string(), app.hwnd.0 as isize);
-    log::info!("workspace {}: reading the screens' settings", ws.name);
+    let (sig, owner) = (app.sig.clone(), app.hwnd.0 as isize);
+    log::info!("{name}: reading the screens' settings");
     let answer = reply.clone();
     let spawned = std::thread::Builder::new().name("seam-display-capture".into()).spawn(move || {
         let now = seam::display::screens(&mons, &inactive);
         let (read, failed) = read_workers(&keeps, &now, &|s| s.active, Asks { asker: &asker, until: None });
         let screens = wd::capture(&keeps, &BTreeMap::new(), &now, &read);
-        CAPTURED.lock().unwrap_or_else(|e| e.into_inner()).push(Captured { sig, id, screens, failed, reply: answer });
+        let done = Captured { sig, saves, screens, failed, reply: answer };
+        CAPTURED.lock().unwrap_or_else(|e| e.into_inner()).push(done);
         unsafe {
             let _ = PostMessageW(Some(HWND(owner as *mut _)), WM_APP_DISPLAY_SET, WPARAM(0), LPARAM(0));
         }
@@ -536,7 +578,11 @@ pub(in crate::app) fn capture_display(app: &App, id: &str, reply: Sender<Reply>)
 /// Save what a capture read into its workspace, as it is now: an edit meanwhile keeps its
 /// switches and checklist. Screens saved before that aren't connected now stay.
 fn save_capture(app: &mut App, done: Captured) {
-    let Captured { sig, id, screens, failed, reply } = done;
+    let Captured { sig, saves, screens, failed, reply } = done;
+    let id = match saves {
+        Saves::Workspace(id) => id,
+        Saves::Preset(save) => return presets::saved(app, sig, save, screens, failed, reply),
+    };
     let Some(desk) = app.cfg.desks.get(&sig) else {
         let _ = reply.send(refused("This desk has no workspaces"));
         return;
@@ -603,6 +649,32 @@ mod tests {
         let mut saved: Writes<u8> = Writes::default();
         saved.record(&step(Write::Display(Change::Primary)), Change::Primary, true, Ok((1, true)), &mut report);
         assert!(!saved.unsaved);
+    }
+
+    #[test]
+    fn a_preset_job_is_built_as_a_switchs_is_with_no_windows_waiting() {
+        let mut preset =
+            seam::workspace::preset::DisplayPreset { id: "ws_1".into(), name: "Night".into(), ..Default::default() };
+        preset.settings.on_connect = true;
+        let applying = presets::Applying::new(None, true);
+        let job = presets::job_for(&preset, ddc::Asker::idle(), true, applying);
+        let same = DisplayJob::new("Night", preset.to_apply(), None, true, ddc::Asker::idle());
+        assert_eq!((&job.name, &job.settings, job.from_panel), (&same.name, &same.settings, same.from_panel));
+        // No window waits, nothing is set yet, and the settings are on without "when connected".
+        assert!(job.switch.is_none() && job.outcome.is_none() && !job.refreshed);
+        assert!(matches!(job.levels, Levels::Waiting));
+        assert!(job.settings.on && !job.settings.on_connect);
+        assert!(job.preset.is_some_and(|p| !p.waited_for()));
+        // The Seam window waits for a preset it asked for, as for a switch, to show the Keep dialog.
+        let asked = presets::job_for(
+            &preset,
+            ddc::Asker::idle(),
+            true,
+            presets::Applying::new(Some(std::sync::mpsc::channel().0), false),
+        );
+        assert!(answers_panel(&asked));
+        let key = presets::job_for(&preset, ddc::Asker::idle(), false, presets::Applying::new(None, true));
+        assert!(!answers_panel(&key));
     }
 
     #[test]

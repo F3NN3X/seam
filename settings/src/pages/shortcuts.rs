@@ -54,6 +54,7 @@ fn caption(action: &str) -> Option<&'static str> {
         "add_to_next" => Some("Take the focused window out of the workspace in use and add it to the next one"),
         "add_to_prev" => Some("Take the focused window out of the workspace in use and add it to the previous one"),
         a if a.starts_with("input:") => Some("Go between the screen's two inputs, set on Monitor controls"),
+        a if a.starts_with("preset:") => Some("Put this display preset's settings on the screens, set on Screens"),
         a if a.starts_with("add_to_") => {
             Some("Add the focused window to this workspace, counted in the order of the Workspaces page")
         }

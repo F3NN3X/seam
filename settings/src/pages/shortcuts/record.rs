@@ -2,7 +2,7 @@
 
 use super::catalog;
 use super::clash;
-use crate::pages::{monitor_controls, workspaces};
+use crate::pages::{monitor_controls, screens, workspaces};
 use crate::panel::Panel;
 use gpui_kit::*;
 use seam::hotkey;
@@ -45,12 +45,14 @@ pub fn stop_recording(panel: &mut Panel) {
     panel.clash = None;
 }
 
-/// Set or clear one shortcut. A workspace's is saved with the workspace, a screen's input switch with
-/// the screen, the rest with the settings.
+/// Set or clear one shortcut. A workspace's is saved with the workspace, a display preset's with the
+/// preset, a screen's input switch with the screen, the rest with the settings.
 fn save(panel: &mut Panel, action: &str, value: Value, window: &mut Window, cx: &mut Context<Panel>) {
     let combo = value.as_str().map(String::from);
     if let Some(id) = action.strip_prefix("workspace:") {
         workspaces::set_hotkey(panel, id, combo, window, cx);
+    } else if let Some(id) = action.strip_prefix("preset:") {
+        screens::presets::set_hotkey(panel, id, combo, window, cx);
     } else if let Some(key) = action.strip_prefix("input:") {
         monitor_controls::set_input_hotkey(panel, key, combo, window, cx);
     } else {
@@ -60,7 +62,7 @@ fn save(panel: &mut Panel, action: &str, value: Value, window: &mut Window, cx: 
 
 /// The shortcuts that aren't a field of `hotkeys`.
 fn kept_apart(action: &str) -> bool {
-    action.starts_with("workspace:") || action.starts_with("input:")
+    action.starts_with("workspace:") || action.starts_with("preset:") || action.starts_with("input:")
 }
 
 fn finish(panel: &mut Panel, action: &str, value: Value, window: &mut Window, cx: &mut Context<Panel>) {

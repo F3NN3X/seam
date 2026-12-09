@@ -254,6 +254,7 @@ mod tests {
 
     fn screen(number: u32, id: &str) -> ScreenView {
         ScreenView {
+            edid: None,
             id: id.into(),
             key: id.into(),
             number,

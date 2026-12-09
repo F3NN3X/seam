@@ -185,7 +185,9 @@ pub(in crate::app) fn apply(
 pub(in crate::app) fn apply_from_key(app: &mut App, id: &str) {
     if let Some(Err(e)) = apply(app, id, false, None, true) {
         log::info!("display preset: {}", e.message);
-        notify(app, NOT_APPLIED, &e.message, BalloonAction::None);
+        // Refused by safe mode, the click leaves it, as the switch's notice does.
+        let click = if e.message == SAFE_MODE { BalloonAction::LeaveSafeMode } else { BalloonAction::None };
+        notify(app, NOT_APPLIED, &e.message, click);
     }
 }
 

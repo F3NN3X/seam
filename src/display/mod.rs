@@ -14,6 +14,7 @@ mod ccd;
 pub mod color;
 #[cfg(windows)]
 pub mod ddc;
+pub mod edid;
 pub mod icc;
 pub mod identity;
 pub mod marker;
@@ -84,6 +85,9 @@ pub struct ScreenView {
     pub scale: Option<ScaleView>,
     /// `None`: not supported.
     pub hdr: Option<bool>,
+    /// What the screen reports in its EDID. `None` when it can't be read.
+    #[serde(default)]
+    pub edid: Option<edid::EdidView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

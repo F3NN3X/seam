@@ -120,6 +120,12 @@ const ENTRIES: &[Entry] = &[
         topic: None,
     },
     entry(
+        Page::Screens,
+        "Details",
+        "What the screen reports about itself",
+        "edid model serial size inches made week year native mode refresh range peak brightness nits colour gamut copy",
+    ),
+    entry(
         Page::MonitorControls,
         "Monitor controls",
         "Settings the screen keeps itself, over DDC/CI",

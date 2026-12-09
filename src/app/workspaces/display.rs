@@ -700,6 +700,7 @@ mod tests {
             rotation: 0,
             scale: None,
             hdr,
+            edid: None,
         };
         let now = [screen("a", Some(false)), screen("b", Some(true)), screen("c", None)];
         let on = |id: &str, write| WriteStep { id: id.into(), key: String::new(), number: 1, write };

@@ -61,7 +61,7 @@ pub fn keys(seen: &[Seen]) -> BTreeMap<String, String> {
 
 /// A screen's EDID, which Windows keeps under its PnP instance.
 #[cfg(windows)]
-fn edid(path: &str) -> Vec<u8> {
+pub(super) fn edid(path: &str) -> Vec<u8> {
     use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RegGetValueW};
     use windows::core::{HSTRING, w};
     let [_, model, instance, ..] = path.split('#').collect::<Vec<_>>()[..] else { return Vec::new() };

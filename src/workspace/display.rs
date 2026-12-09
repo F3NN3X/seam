@@ -484,6 +484,7 @@ mod tests {
             rotation: 0,
             scale: active.then(|| ScaleView { current: 150, recommended: 150, offered: vec![100, 125, 150, 175] }),
             hdr: active.then_some(false),
+            edid: None,
         }
     }
 

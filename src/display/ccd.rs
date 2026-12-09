@@ -168,6 +168,15 @@ fn bare(number: u32, id: &str, name: &str, primary: bool, active: bool) -> Scree
     }
 }
 
+/// Whether this is the first time this run that the screen's EDID is dumped.
+#[cfg(debug_assertions)]
+fn first_dump(id: &str) -> bool {
+    use std::collections::HashSet;
+    use std::sync::{Mutex, OnceLock};
+    static DONE: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    DONE.get_or_init(Mutex::default).lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string())
+}
+
 /// What Windows has set on each screen: those in use, numbered as Line Up has them, then the
 /// connected ones that are off. A screen Windows has no active path for says only that it is in use.
 pub fn screens(mons: &[Mon], inactive: &[InactiveScreen]) -> Vec<ScreenView> {
@@ -196,7 +205,7 @@ pub fn screens(mons: &[Mon], inactive: &[InactiveScreen]) -> Vec<ScreenView> {
         // Debug builds with SEAM_DUMP_EDID=1 and SEAM_LOG=1 write each screen's EDID to seam.log, for
         // making test fixtures. It has the serial number: keep it out of the repo.
         #[cfg(debug_assertions)]
-        if std::env::var_os("SEAM_DUMP_EDID").is_some_and(|v| v == "1") {
+        if std::env::var_os("SEAM_DUMP_EDID").is_some_and(|v| v == "1") && first_dump(&screen.id) {
             let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
             crate::log::info!("edid {}: {hex}", screen.id);
         }

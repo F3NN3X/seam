@@ -34,6 +34,8 @@ pub struct EdidView {
     pub serial: Option<String>,
     pub week: Option<u32>,
     pub year: Option<u32>,
+    /// The year is the model year, not when this one was made.
+    pub model_year: bool,
     /// `1.4`.
     pub version: String,
     pub size_mm: Option<(u32, u32)>,
@@ -65,6 +67,7 @@ pub fn parse(edid: &[u8]) -> Option<EdidView> {
         model: text_descriptor(edid, 0xFC),
         serial: (!serial.is_empty()).then_some(serial),
         week: Some(edid[16] as u32).filter(|w| (1..=54).contains(w)),
+        model_year: edid[16] == 0xFF,
         year: (edid[17] > 0).then_some(edid[17] as u32 + 1990),
         version: format!("{}.{}", edid[18], edid[19]),
         size_mm: size_mm(edid),
@@ -245,6 +248,7 @@ pub fn lines(e: &EdidView) -> Vec<(&'static str, String)> {
     out.extend(e.serial.clone().map(|s| ("Serial", s)));
     match (e.week, e.year) {
         (Some(week), Some(year)) => out.push(("Made", format!("Week {week}, {year}"))),
+        (None, Some(year)) if e.model_year => out.push(("Model year", year.to_string())),
         (None, Some(year)) => out.push(("Made", year.to_string())),
         _ => {}
     }
@@ -357,6 +361,56 @@ mod tests {
     }
 
     #[test]
+    fn a_week_byte_of_ff_makes_the_year_a_model_year() {
+        let mut e = base();
+        e[16] = 0xFF;
+        let v = parse(&e).unwrap();
+        assert_eq!((v.week, v.year, v.model_year), (None, Some(2023), true));
+        assert!(lines(&v).contains(&("Model year", "2023".to_string())));
+        assert!(!lines(&v).iter().any(|(l, _)| *l == "Made"));
+        e[16] = 0;
+        assert!(lines(&parse(&e).unwrap()).contains(&("Made", "2023".to_string())));
+    }
+
+    #[test]
+    fn a_refresh_range_adds_255_by_its_offset_flags() {
+        let mut e = base();
+        // Flag 2: the maximum is 255 more, so 30 and 105 is 30 to 360 Hz.
+        e[94] = 2;
+        e[95..97].copy_from_slice(&[30, 105]);
+        assert_eq!(parse(&e).unwrap().refresh_hz, Some((30, 360)));
+        // Flag 3: both are, so 10 and 105 is 265 to 360 Hz.
+        e[94] = 3;
+        e[95..97].copy_from_slice(&[10, 105]);
+        assert_eq!(parse(&e).unwrap().refresh_hz, Some((265, 360)));
+        // Flag 0 is as it is, and the horizontal flags in bits 2 and 3 are not the vertical ones.
+        e[94] = 0b1100;
+        e[95..97].copy_from_slice(&[48, 144]);
+        assert_eq!(parse(&e).unwrap().refresh_hz, Some((48, 144)));
+    }
+
+    #[test]
+    fn published_chromaticity_bytes_decode_to_srgb_and_d65() {
+        // Bytes 25 to 34 of a screen with sRGB primaries and a D65 white point.
+        let mut e = base();
+        e[25..35].copy_from_slice(&[0xEE, 0x91, 0xA3, 0x54, 0x4C, 0x99, 0x26, 0x0F, 0x50, 0x54]);
+        let close = |got: Point, want: Point| (got.0 - want.0).abs() < 0.002 && (got.1 - want.1).abs() < 0.002;
+        let [r, g, b] = primaries(&e);
+        assert!(close(r, (0.640, 0.330)), "{r:?}");
+        assert!(close(g, (0.300, 0.600)), "{g:?}");
+        assert!(close(b, (0.150, 0.060)), "{b:?}");
+        // The white point: low bits of x and y in byte 26 bits 3-2 and 1-0, the rest in 33 and 34.
+        let white = (
+            ((e[33] as u32) << 2 | (e[26] as u32 >> 2) & 3) as f64 / 1024.0,
+            ((e[34] as u32) << 2 | e[26] as u32 & 3) as f64 / 1024.0,
+        );
+        assert!(close(white, (0.3127, 0.3290)), "{white:?}");
+        let gamut = parse(&e).unwrap().gamut.unwrap();
+        assert_eq!(gamut.srgb, 100);
+        assert!((68..=76).contains(&gamut.p3), "{}", gamut.p3);
+    }
+
+    #[test]
     fn a_serial_is_left_out_unless_there_is_one() {
         let mut e = base();
         descriptor(&mut e, 108, 0xFF, b"ABC123");
@@ -465,5 +519,26 @@ mod tests {
         }
         assert!(!text.contains("Serial"));
         assert!(!text.contains("Full-screen"));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn random_bytes_behind_a_header_never_panic(
+            body in proptest::collection::vec(proptest::num::u8::ANY, 0..600),
+            count in proptest::num::u8::ANY,
+            len in proptest::num::u8::ANY,
+        ) {
+            let mut e = HEADER.to_vec();
+            e.extend(body);
+            e.resize(e.len().max(256), 0);
+            e[126] = count;
+            // Make the block after the base block look like CTA-861 with a chosen block length.
+            e[128] = 0x02;
+            e[130] = len;
+            e[132] = (7 << 5) | (len & 0x1F);
+            e[133] = 6;
+            let _ = parse(&e);
+            let _ = parse(&e[..128 + (len as usize % 100)]);
+        }
     }
 }

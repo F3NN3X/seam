@@ -16,6 +16,7 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Disableable, WindowExt};
 use gpui_kit::*;
 use seam::display::color::{ColorList, ProfileView};
+use seam::display::edid;
 use seam::display::{BrightnessState, DisplayState, How, ScreenView, seconds_left};
 use serde_json::{Value, json};
 use std::cell::Cell;
@@ -443,6 +444,60 @@ fn color_rows(
     ]
 }
 
+/// The key of the Details disclosure.
+const DETAILS: &str = "Details";
+
+/// The "Details" row, and under it, once opened, what the screen reports in its EDID.
+fn details_rows(
+    screen: &ScreenView,
+    open: bool,
+    view: &Entity<Panel>,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> Vec<Row> {
+    let p = palette(cx);
+    let toggle = {
+        let view = view.clone();
+        move |_: &mut Window, cx: &mut App| {
+            view.update(cx, |panel, cx| {
+                panel.toggle_disclosure(DETAILS);
+                cx.notify();
+            })
+        }
+    };
+    let mut rows = vec![ui::disclosure_row(
+        "screen-details",
+        DETAILS,
+        "What the screen reports about itself",
+        open,
+        window,
+        cx,
+        toggle,
+    )];
+    if !open {
+        return rows;
+    }
+    let Some(report) = &screen.edid else {
+        let line = text_style(div(), tokens::LABEL)
+            .px(px(tokens::SPACE_16))
+            .py(px(tokens::SPACE_12))
+            .text_color(p.text_muted)
+            .child("This screen doesn't report its details");
+        rows.push(line.into_any_element().into());
+        return rows;
+    };
+    rows.extend(edid::lines(report).into_iter().map(|(label, text)| row(label, None, value(text, p), p)));
+    let copied = edid::text(&screen.name, report);
+    let copy = ui::secondary("screen-copy-details", "Copy details", cx).on_click(move |_, window, cx| {
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+        window.push_notification(Notification::new().message("Copied the screen's details"), cx);
+    });
+    let line =
+        div().flex().justify_end().px(px(tokens::SPACE_16)).py(px(tokens::SPACE_8)).child(copy).into_any_element();
+    rows.push(line.into());
+    rows
+}
+
 /// The Brightness section: one slider, for the screens that have something to set.
 fn brightness_section(
     screen: &ScreenView,
@@ -493,11 +548,10 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     let only = panel.display.iter().filter(|s| s.active).count() <= 1;
     let screen = panel.display[at].clone();
     let colors = panel.colors.lists.get(&screen.id).cloned();
-    let display = div().flex().flex_col().flex_1().min_w_0().child(section(
-        "Display",
-        card(display_rows(&screen, only && screen.active, &view, window, cx), p),
-        p,
-    ));
+    let open = panel.disclosure_open(DETAILS, &[]);
+    let mut rows = display_rows(&screen, only && screen.active, &view, window, cx);
+    rows.extend(details_rows(&screen, open, &view, window, cx));
+    let display = div().flex().flex_col().flex_1().min_w_0().child(section("Display", card(rows, p), p));
     // A screen that's off has only the switch to turn it on.
     let color = screen.active.then(|| {
         let brightness = brightness_section(&screen, panel, window, cx);

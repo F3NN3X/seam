@@ -164,6 +164,7 @@ fn bare(number: u32, id: &str, name: &str, primary: bool, active: bool) -> Scree
         rotation: 0,
         scale: None,
         hdr: None,
+        edid: None,
     }
 }
 
@@ -191,6 +192,15 @@ pub fn screens(mons: &[Mon], inactive: &[InactiveScreen]) -> Vec<ScreenView> {
     let mut list: Vec<ScreenView> = on.chain(off).collect();
     let keys = identity::keys_of(list.iter().map(|s| s.id.as_str()));
     for screen in &mut list {
+        let bytes = identity::edid(&screen.id);
+        // Debug builds with SEAM_DUMP_EDID=1 and SEAM_LOG=1 write each screen's EDID to seam.log, for
+        // making test fixtures. It has the serial number: keep it out of the repo.
+        #[cfg(debug_assertions)]
+        if std::env::var_os("SEAM_DUMP_EDID").is_some_and(|v| v == "1") {
+            let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+            crate::log::info!("edid {}: {hex}", screen.id);
+        }
+        screen.edid = super::edid::parse(&bytes);
         if let Some(key) = keys.get(&screen.id) {
             screen.key.clone_from(key);
         }

@@ -273,6 +273,7 @@ mod tests {
             rotation: 0,
             scale: None,
             hdr: None,
+            edid: None,
         }
     }
 

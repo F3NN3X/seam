@@ -3,6 +3,7 @@
 
 use super::*;
 use seam::display::color::{ColorList, Raw};
+use seam::display::history::{self, Draft, Source};
 use seam::display::icc;
 use seam::display::wcs::{self, Target, Which};
 use std::path::PathBuf;
@@ -12,12 +13,31 @@ use std::sync::mpsc::Receiver;
 /// What the worker is asked.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Work {
-    List { id: String },
-    Add { id: String, path: String },
-    Default { id: String, file: String, hdr: bool },
-    Remove { id: String, file: String },
-    Uninstall { file: String },
-    PerUser { id: String, on: bool },
+    List {
+        id: String,
+    },
+    Add {
+        id: String,
+        path: String,
+    },
+    /// `source` is what asked, for the history.
+    Default {
+        id: String,
+        file: String,
+        hdr: bool,
+        source: Source,
+    },
+    Remove {
+        id: String,
+        file: String,
+    },
+    Uninstall {
+        file: String,
+    },
+    PerUser {
+        id: String,
+        on: bool,
+    },
 }
 
 struct Job {
@@ -53,11 +73,25 @@ fn do_work(work: &Work) -> Reply {
     match work {
         Work::List { id } => done(find(id).and_then(list).map(|list| json!(list))),
         Work::Add { id, path } => done(find(id).and_then(|t| add(t, path))),
-        Work::Default { id, file, hdr } => done(find(id).and_then(|t| wcs::make_default(t, file, *hdr)).map(ok)),
+        Work::Default { id, file, hdr, source } => {
+            done(find(id).and_then(|t| set_default(t, file, *hdr, *source)).map(ok))
+        }
         Work::Remove { id, file } => done(find(id).and_then(|t| wcs::untie(t, file, Which::Sdr)).map(ok)),
         Work::Uninstall { file } => done(uninstall(&targets, file).map(ok)),
         Work::PerUser { id, on } => done(find(id).and_then(|t| wcs::set_per_user(t, *on)).map(ok)),
     }
+}
+
+/// Make a file the screen's default, and note an account default that changed in the history.
+fn set_default(t: &Target, file: &str, hdr: bool, source: Source) -> Result<(), String> {
+    // What it was, when it can be read; the HDR default isn't one the history keeps.
+    let before = (!hdr).then(|| wcs::read(t).ok().map(|raw| raw.default_file().cloned().unwrap_or_default())).flatten();
+    wcs::make_default(t, file, hdr)?;
+    if let Some(before) = before.filter(|b| !b.eq_ignore_ascii_case(file)) {
+        let (before, after) = (history::Value::Profile { file: before }, history::Value::Profile { file: file.into() });
+        history::record(source, &[Draft { screen: t.id.clone(), before, after }]);
+    }
+    Ok(())
 }
 
 fn list(t: &Target) -> Result<ColorList, String> {

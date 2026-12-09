@@ -3,6 +3,7 @@
 
 use super::*;
 use seam::display::schedule::{Run, Ticks};
+use seam::safe::{self, Auto};
 use std::sync::atomic::Ordering;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -39,6 +40,9 @@ pub(super) fn start(app: &App) {
 
 /// After a resume, or the start: wait for the screens, then apply.
 pub(super) fn apply_later(app: &App) {
+    if safe::stopped(Auto::Schedule) {
+        return;
+    }
     unsafe { SetTimer(Some(app.hwnd), TIMER_SCHEDULE_APPLY, APPLY_AFTER_MS, None) };
 }
 
@@ -52,6 +56,10 @@ fn ask(app: &App, (glide, level, minute): (bool, u32, u32), retry: bool) {
 /// screens glide.
 pub(super) fn tick(app: &mut App) {
     arm_tick(app);
+    // The ticks go on, to be looked at again once safe mode is left.
+    if safe::stopped(Auto::Schedule) {
+        return;
+    }
     let (day, minute, _) = now();
     let Some(prev) = TICKS.lock().unwrap_or_else(|e| e.into_inner()).next(day, minute) else { return };
     // A step that didn't reach every screen at its own tick is asked again at this one, while it is
@@ -70,6 +78,14 @@ fn apply_at(app: &App, minute: u32, retry: bool) {
     let schedule = &app.cfg.brightness_schedule;
     if let Some(level) = schedule.target(minute).filter(|_| schedule.on) {
         ask(app, (false, level, minute), retry);
+    }
+}
+
+/// `apply_now` when the screens answer after a start or a resume, which is the schedule's own and
+/// not a hand's.
+pub(super) fn apply_due(app: &App) {
+    if !safe::stopped(Auto::Schedule) {
+        apply_now(app);
     }
 }
 

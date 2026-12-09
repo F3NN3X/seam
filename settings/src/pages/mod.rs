@@ -11,6 +11,7 @@ pub mod night_and_timing;
 pub mod overview;
 pub mod screen_chips;
 pub mod screen_editor;
+pub mod screen_history;
 pub mod screens;
 pub mod shortcuts;
 pub mod updates;

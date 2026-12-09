@@ -12,6 +12,7 @@ mod pause;
 mod pointer;
 mod report;
 mod restore;
+mod safe_mode;
 mod schedule;
 mod session;
 mod share;
@@ -182,6 +183,8 @@ const TIMER_RESTORE_OFFER: usize = 15;
 const TIMER_DISPLAY: usize = 17;
 /// Retries the "Screens reset" notice the app was too busy for (menu open).
 const TIMER_RESET_NOTE: usize = 49;
+/// This run has lasted a minute, so stopping later says nothing of how it started (safe mode).
+const TIMER_SAFE_STABLE: usize = 50;
 /// How long after the refresh, with Keep windows in their zones off.
 const RESTORE_OFFER_AFTER_MS: u32 = 3_000;
 /// The same with it on, in case its run never ends: normally its end starts the look.
@@ -315,6 +318,8 @@ const ID_NIGHT_LIGHT: usize = 20_000;
 const ID_RESET_SCREENS: usize = 20_001;
 /// Menu ids of the presets in the Display presets submenu, from here up, `PRESET_KEYS` at most.
 const ID_PRESET: usize = 21_000;
+/// End safe mode, in the status lines' place at the top while it lasts.
+const ID_LEAVE_SAFE: usize = 20_002;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -342,6 +347,8 @@ enum BalloonAction {
     UndoFree,
     /// Restore the windows the last Minimize this workspace took.
     UndoMinimize,
+    /// End safe mode, after the start that began in it.
+    LeaveSafeMode,
 }
 
 /// Writes config.json on its own thread, so the main thread never does file I/O. With the settings

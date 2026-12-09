@@ -155,6 +155,9 @@ pub(super) fn job_for(preset: &DisplayPreset, asker: ddc::Asker, from_panel: boo
     job
 }
 
+const SAFE_MODE: &str =
+    "Seam is in safe mode, so it isn't changing your screens. Leave safe mode, or apply it from the Seam window";
+
 /// `display.preset.apply`, a shortcut or the tray menu. `reply` is answered when the screens are
 /// set; `say` has the tray say what it did, for a call nobody waits on. `None` when it started.
 pub(in crate::app) fn apply(
@@ -165,6 +168,11 @@ pub(in crate::app) fn apply(
     say: bool,
 ) -> Option<Reply> {
     let Some(preset) = desk_presets(app).into_iter().find(|p| p.id == id) else { return Some(not_found()) };
+    // From a shortcut, the tray or another app a preset is an automatic write; the Seam window's is the user's own.
+    if seam::safe::stopped(seam::safe::Auto::Switch { from_panel }) {
+        log::info!("display preset {id}: safe mode, not applied");
+        return Some(refused(SAFE_MODE));
+    }
     if let Some(refusal) = still_setting(app) {
         return Some(refusal);
     }
@@ -177,7 +185,9 @@ pub(in crate::app) fn apply(
 pub(in crate::app) fn apply_from_key(app: &mut App, id: &str) {
     if let Some(Err(e)) = apply(app, id, false, None, true) {
         log::info!("display preset: {}", e.message);
-        notify(app, NOT_APPLIED, &e.message, BalloonAction::None);
+        // Refused by safe mode, the click leaves it, as the switch's notice does.
+        let click = if e.message == SAFE_MODE { BalloonAction::LeaveSafeMode } else { BalloonAction::None };
+        notify(app, NOT_APPLIED, &e.message, click);
     }
 }
 

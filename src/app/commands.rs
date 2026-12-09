@@ -218,6 +218,23 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             }
             return;
         }
+        Command::SafeModeLeave => {
+            safe_mode::leave(app);
+            let _ = reply.send(Ok(json!({ "ok": true })));
+            return;
+        }
+        Command::DisplayHistory => {
+            if let Some(refusal) = displays::history(app, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
+        Command::DisplayHistoryRevert { id } => {
+            if let Some(refusal) = displays::revert_entry(app, id, reply.clone()) {
+                let _ = reply.send(refusal);
+            }
+            return;
+        }
         Command::DisplayReset => {
             if let Some(refusal) = displays::reset(app.hwnd, Some(reply.clone())) {
                 let _ = reply.send(refusal);
@@ -271,7 +288,12 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
         }
         Command::ColorList { id } => return ask_color(color::Work::List { id }, reply),
         Command::ColorAdd { id, path } => return ask_color(color::Work::Add { id, path }, reply),
-        Command::ColorDefault { id, file, hdr } => return ask_color(color::Work::Default { id, file, hdr }, reply),
+        Command::ColorDefault { id, file, hdr } => {
+            return ask_color(
+                color::Work::Default { id, file, hdr, source: seam::display::history::Source::Screens },
+                reply,
+            );
+        }
         Command::ColorRemove { id, file } => return ask_color(color::Work::Remove { id, file }, reply),
         Command::ColorUninstall { file } => return ask_color(color::Work::Uninstall { file }, reply),
         Command::ColorPerUser { id, on } => return ask_color(color::Work::PerUser { id, on }, reply),

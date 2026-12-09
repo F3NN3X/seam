@@ -341,6 +341,14 @@ pub enum Command {
     DisplayRevert,
     /// `display.undo`: put back the last change that didn't wait to be kept.
     DisplayUndo,
+    /// `app.safe_mode` with `on: false`: leave safe mode.
+    SafeModeLeave,
+    /// `display.history`: the last display changes Seam made, newest first.
+    DisplayHistory,
+    /// `display.history.revert`: put the values before one of them back.
+    DisplayHistoryRevert {
+        id: u64,
+    },
     /// `display.reset`: put the screens back, from the tray, whatever state they are in.
     DisplayReset,
     /// `display.preset.list`: this desk's display presets.

@@ -12,9 +12,11 @@
 //! the first risky write and cleared once the change is kept or put back, lets the next start put
 //! the screens back instead.
 
+mod profiles;
 mod reset;
 
 use super::*;
+use seam::display::history::{self, Draft, Source};
 use seam::display::marker::{self, AtStart, Marker};
 use seam::display::{self, Applied, Change, DisplayState, PendingView, REVERT_AFTER, Saved, Snapshot};
 use seam::workspace::display::{Item, Report};
@@ -31,6 +33,8 @@ struct Pending {
     save_back: bool,
     /// Times putting the screens back has failed.
     failed: u8,
+    /// What the changes that wait set, so what puts them back can be noted.
+    drafts: Vec<Draft>,
 }
 
 /// What a worker is doing.
@@ -46,15 +50,19 @@ enum What {
     TimedOut,
     Undo,
     Reset,
+    /// Leaving safe mode puts back what a stopped Seam left changed.
+    PutBackAtStart,
 }
 
 /// What a worker wrote.
 enum Wrote {
     Nothing,
-    One(Applied),
+    One(Box<Applied>),
     Set(Box<SetDone>),
     /// A reset is done: whether it put back a change that waited.
     Reset(bool),
+    /// The put-back after safe mode is done: whether it put the screens back.
+    PutBack(bool),
 }
 
 /// What a workspace's display settings did on the screens.
@@ -63,6 +71,8 @@ pub(super) struct SetDone {
     pub before: Option<Snapshot>,
     /// The changes made that wait to be kept, by screen.
     pub risky: Vec<(String, Change)>,
+    /// What those set.
+    pub waiting: Vec<Draft>,
     /// A change that doesn't wait was made unsaved, with risky ones.
     pub unsaved: bool,
     /// Something of the screens' configuration changed, so a display refresh follows.
@@ -293,6 +303,37 @@ pub(super) fn recover_at_start() -> bool {
     }
 }
 
+/// Leaving safe mode: put back the screens a stopped Seam left changed, as the start would have,
+/// on the display worker. Never on the tray thread: the display change it makes is for the tray
+/// to see. Not while a change waits to be kept or a write is running (`safe::put_back_on_leave`),
+/// and not when no marker was left.
+pub(super) fn put_back_after_safe_mode(hwnd: HWND) {
+    if !marker::path().exists() {
+        return;
+    }
+    let (waits, writing) = {
+        let sh = shared();
+        (sh.pending.is_some(), sh.busy)
+    };
+    if !seam::safe::put_back_on_leave(waits, writing) {
+        log::info!("safe mode: left, but a change is waiting or being made, so the screens aren't put back");
+        // A change that waits takes the marker's place, and keeping it clears the old one. A write
+        // that is only running leaves the stranded screens as they are, which the user is told.
+        if !waits {
+            reset::say(hwnd, NOT_PUT_BACK, NOT_PUT_BACK_WHY);
+        }
+        return;
+    }
+    let work = || Ok(Wrote::PutBack(recover_at_start()));
+    if let Some(refusal) = start(hwnd, What::PutBackAtStart, None, work) {
+        log::info!("safe mode: couldn't put the screens back: {refusal:?}");
+        reset::say(hwnd, NOT_PUT_BACK, NOT_PUT_BACK_WHY);
+    }
+}
+
+const NOT_PUT_BACK: &str = "Screens not put back";
+const NOT_PUT_BACK_WHY: &str = "Seam was busy setting the screens. Use Reset screens if one looks wrong";
+
 /// Seam is changing the screens, or did and they haven't settled since.
 pub(super) fn own_change() -> bool {
     own().holds(Instant::now())
@@ -366,6 +407,18 @@ fn inverse(id: &str, change: Change, before: &Snapshot) -> Option<(String, Chang
     }
 }
 
+/// One change to a screen, on a worker: noted on disk first if it can blank the screen, and in the
+/// history once it is made.
+fn make(screen: &str, change: Change, source: Source) -> Result<Wrote, String> {
+    if change.risky() {
+        let hdr = matches!(change, Change::Hdr(_)).then(|| display::hdr_now(screen)).flatten();
+        mark(hdr.map(|was| (screen.to_string(), was)).into_iter().collect());
+    }
+    let done = display::apply(screen, change)?;
+    history::record(source, done.moved.as_slice());
+    Ok(Wrote::One(Box::new(done)))
+}
+
 /// `display.set`. `None` when a worker took it and will answer.
 pub(super) fn set(app: &App, id: String, change: Change, reply: Sender<Reply>) -> Option<Reply> {
     if let Some(refusal) = quitting() {
@@ -377,12 +430,54 @@ pub(super) fn set(app: &App, id: String, change: Change, reply: Sender<Reply>) -
     }
     log::info!("display: set {id}: {change:?}");
     let (screen, what) = (id.clone(), What::Apply { id: id.clone(), change });
+    start(app.hwnd, what, Some(reply), move || make(&screen, change, Source::Screens))
+}
+
+/// `display.history`: the changes made, newest first, with whether each can be put back now. The
+/// screens are read on a worker. `None` when it started.
+pub(super) fn history(app: &App, reply: Sender<Reply>) -> Option<Reply> {
+    let (mons, inactive) = (app.mons.clone(), app.inactive.clone());
+    let spawned = std::thread::Builder::new().name("seam-display-history".into()).spawn(move || {
+        let screens = display::screens(&mons, &inactive);
+        // Each screen's profiles are asked of the color worker once for the whole list.
+        let mut profiles = profiles::Seen::default();
+        let entries: Vec<_> = history::list()
+            .into_iter()
+            .map(|e| {
+                let revert = match e.before {
+                    history::Value::Profile { .. } => profiles.can_revert(&e, &screens),
+                    _ => history::plan(&e, &screens).is_ok(),
+                };
+                let mut entry = json!(e);
+                entry["revert"] = json!(revert);
+                entry
+            })
+            .collect();
+        let _ = reply.send(Ok(json!({ "entries": entries })));
+    });
+    spawned.is_err().then(|| busy("Couldn't read the changes"))
+}
+
+/// `display.history.revert`: put an entry's "before" values back, as `display.set` would, so a
+/// risky one waits to be kept. `None` when a worker took it and will answer.
+pub(super) fn revert_entry(app: &App, id: u64, reply: Sender<Reply>) -> Option<Reply> {
+    if let Some(refusal) = quitting() {
+        return Some(refusal);
+    }
+    if shared().pending.is_some() {
+        return Some(refused(KEEP_FIRST));
+    }
+    let Some(entry) = history::find(id) else { return Some(refused("That change is no longer in the list")) };
+    let (mons, inactive) = (app.mons.clone(), app.inactive.clone());
+    log::info!("display: put back change {id}: {:?}", entry.before);
+    // A color profile goes through the color worker, not the display worker.
+    let Some((_, change)) = history::change_of(&entry.before) else {
+        return profiles::revert(entry, mons, inactive, reply);
+    };
+    let what = What::Apply { id: entry.screen.clone(), change };
     start(app.hwnd, what, Some(reply), move || {
-        if change.risky() {
-            let hdr = matches!(change, Change::Hdr(_)).then(|| display::hdr_now(&screen)).flatten();
-            mark(hdr.map(|was| (screen.clone(), was)).into_iter().collect());
-        }
-        display::apply(&screen, change).map(Wrote::One)
+        let (screen, change) = history::plan(&entry, &display::screens(&mons, &inactive))?;
+        make(&screen, change, Source::History)
     })
 }
 
@@ -392,6 +487,8 @@ pub(super) fn written(hwnd: HWND) {
     let Some(job) = sh.writing.take() else { return };
     sh.busy = false;
     let mut event = None;
+    // What a revert put back, to be noted once the lock is let go.
+    let mut put_back_drafts: Option<Vec<Draft>> = None;
     // Unless the worker changed nothing, a display refresh follows, which ends Seam's own change.
     let mut changed = true;
     let reply = match (job.what, job.result) {
@@ -402,7 +499,8 @@ pub(super) fn written(hwnd: HWND) {
                 sh.undo = None;
                 let until = Instant::now() + REVERT_AFTER;
                 let saves = saves_of(&[(id, change)], false);
-                sh.pending = Some(Pending { before: done.before, until, saves, save_back: false, failed: 0 });
+                let drafts = done.moved.into_iter().collect();
+                sh.pending = Some(Pending { before: done.before, until, saves, save_back: false, failed: 0, drafts });
                 arm(hwnd, REVERT_AFTER);
             } else if done.changed {
                 sh.undo = inverse(&id, change, &done.before);
@@ -412,7 +510,7 @@ pub(super) fn written(hwnd: HWND) {
         (What::Set, result) => {
             let outcome = match result {
                 Some(Ok(Wrote::Set(done))) => {
-                    let SetDone { before, risky, unsaved, changed: made, report } = *done;
+                    let SetDone { before, risky, waiting, unsaved, changed: made, report } = *done;
                     changed = made;
                     if made {
                         sh.undo = None;
@@ -420,7 +518,8 @@ pub(super) fn written(hwnd: HWND) {
                     if let Some(before) = before.filter(|_| !risky.is_empty()) {
                         let until = Instant::now() + REVERT_AFTER;
                         let saves = saves_of(&risky, unsaved);
-                        sh.pending = Some(Pending { before, until, saves, save_back: unsaved, failed: 0 });
+                        let drafts = waiting;
+                        sh.pending = Some(Pending { before, until, saves, save_back: unsaved, failed: 0, drafts });
                         arm(hwnd, REVERT_AFTER);
                         log::info!("display: {} changes wait to be kept", risky.len());
                     }
@@ -445,7 +544,8 @@ pub(super) fn written(hwnd: HWND) {
             Ok(json!({ "ok": true }))
         }
         (what @ (What::Revert | What::TimedOut), Some(Ok(_))) => {
-            sh.pending = None;
+            let drafts = sh.pending.take().map(|p| p.drafts).unwrap_or_default();
+            put_back_drafts = Some(drafts.iter().map(Draft::undone).collect());
             disarm(hwnd);
             log::info!("display: the screens are back");
             let by = if matches!(what, What::TimedOut) { "timeout" } else { "request" };
@@ -454,6 +554,12 @@ pub(super) fn written(hwnd: HWND) {
         }
         (What::Undo, Some(Ok(_))) => {
             sh.undo = None;
+            Ok(json!({ "ok": true }))
+        }
+        (What::PutBackAtStart, Some(Ok(Wrote::PutBack(put)))) => {
+            if put {
+                reset::say(hwnd, "Seam", PUT_BACK_AT_START);
+            }
             Ok(json!({ "ok": true }))
         }
         (What::Reset, Some(Ok(wrote))) => {
@@ -515,6 +621,9 @@ pub(super) fn written(hwnd: HWND) {
     };
     let settled = sh.pending.is_none() && !sh.stranded;
     drop(sh);
+    if let Some(drafts) = put_back_drafts {
+        history::record(Source::Revert, &drafts);
+    }
     // Nothing waits to be kept: kept, put back, or never made.
     if settled {
         marker::clear(&marker::path());
@@ -579,7 +688,7 @@ pub(super) fn undo(app: &App, reply: Sender<Reply>) -> Option<Reply> {
     };
     drop(sh);
     log::info!("display: undo {id}: {change:?}");
-    start(app.hwnd, What::Undo, Some(reply), move || display::apply(&id, change).map(Wrote::One))
+    start(app.hwnd, What::Undo, Some(reply), move || make(&id, change, Source::Undo))
 }
 
 /// The 15 s are up: put the screens back. `false` while a write is running, so it is tried again.

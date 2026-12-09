@@ -2,6 +2,7 @@
 //! use and which one is main. One write at a time, and each can be undone from a `Snapshot`.
 
 use super::ccd::{Config, DpiGet, GET_DPI_SCALE, hdr_info, header, info, is_active, query, scale_info, source_mode};
+use super::history::{Draft, Value};
 use super::modes::{devmode, gdi_modes, gdi_name};
 use super::rules::{
     Back, after_main, as_listed, can_turn_off, change_error, config_error, pick_rate, turned_size, way_back,
@@ -480,6 +481,45 @@ pub fn snapshot() -> Result<Snapshot, String> {
 pub struct Applied {
     pub before: Snapshot,
     pub changed: bool,
+    /// What it set, from what, when it changed something and the values could be read.
+    pub moved: Option<Draft>,
+}
+
+/// What a screen has that `change` sets, before it is made. `None` when Windows won't say.
+fn value_before(id: &str, change: Change, snap: &Snapshot) -> Option<Value> {
+    let mode_now = || {
+        let (_, path) = in_use(id).ok()?;
+        gdi_now(&path).ok().map(|(_, now)| now)
+    };
+    match change {
+        Change::Mode { .. } => mode_now().map(|now| Value::Mode {
+            width: now.dmPelsWidth,
+            height: now.dmPelsHeight,
+            hz: now.dmDisplayFrequency,
+        }),
+        Change::Rotation(_) => mode_now()
+            .map(|now| Value::Rotation { degrees: unsafe { now.Anonymous1.Anonymous2.dmDisplayOrientation.0 } * 90 }),
+        Change::Scale(_) => snap.scale_of(id).map(|percent| Value::Scale { percent }),
+        // A write that changed nothing isn't noted, so what it was is what it isn't now.
+        Change::Hdr(on) => Some(Value::Hdr { on: !on }),
+        Change::Active(on) => Some(Value::Active { on: !on }),
+        Change::Primary => snap.main_id().map(|id| Value::Main { id }),
+    }
+}
+
+/// What `change` set, as the screen has it now: a mode may be another refresh rate than asked.
+fn value_after(id: &str, change: Change) -> Value {
+    match change {
+        Change::Mode { width, height, hz } => in_use(id).ok().and_then(|(_, path)| gdi_now(&path).ok()).map_or(
+            Value::Mode { width, height, hz },
+            |(_, now)| Value::Mode { width: now.dmPelsWidth, height: now.dmPelsHeight, hz: now.dmDisplayFrequency },
+        ),
+        Change::Rotation(degrees) => Value::Rotation { degrees },
+        Change::Scale(percent) => Value::Scale { percent },
+        Change::Hdr(on) => Value::Hdr { on },
+        Change::Active(on) => Value::Active { on },
+        Change::Primary => Value::Main { id: id.to_string() },
+    }
 }
 
 /// Make one change to the screen `id`. A change that can blank a screen is not saved by Windows,
@@ -494,6 +534,7 @@ pub fn apply_as(id: &str, change: Change, save: bool) -> Result<Applied, String>
     let _w = lock(&WRITE);
     let before = snapshot_now()?;
     forget_modes();
+    let was = value_before(id, change, &before);
     let changed = match change {
         Change::Mode { width, height, hz } => set_mode(id, (width, height, hz), save),
         Change::Rotation(degrees) => set_rotation(id, degrees, save),
@@ -503,7 +544,12 @@ pub fn apply_as(id: &str, change: Change, save: bool) -> Result<Applied, String>
         Change::Primary => set_primary(id, save),
     }?;
     forget_modes();
-    Ok(Applied { before, changed })
+    let moved = was.filter(|_| changed).map(|was| Draft {
+        screen: id.to_string(),
+        before: was,
+        after: value_after(id, change),
+    });
+    Ok(Applied { before, changed, moved })
 }
 
 /// Save a change that waited to be kept, the way it was made: a mode through GDI, which saves

@@ -51,13 +51,22 @@ impl Marker {
 
 /// Where the marker lives: `%LOCALAPPDATA%\Seam`.
 pub fn path() -> PathBuf {
+    beside("display-pending.json")
+}
+
+/// A file of the same kind as the marker, in its folder: local to this PC, which doesn't roam.
+pub fn beside(name: &str) -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
-    base.join("Seam").join("display-pending.json")
+    base.join("Seam").join(name)
 }
 
 /// Write the marker, whole or not at all.
 pub fn write(path: &Path, marker: &Marker) -> std::io::Result<()> {
-    let text = serde_json::to_string(marker).map_err(std::io::Error::other)?;
+    write_text(path, &serde_json::to_string(marker).map_err(std::io::Error::other)?)
+}
+
+/// Write a file, whole or not at all: to a temporary file beside it, then renamed over it.
+pub fn write_text(path: &Path, text: &str) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

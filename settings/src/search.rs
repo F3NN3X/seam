@@ -126,6 +126,12 @@ const ENTRIES: &[Entry] = &[
         "edid model serial size inches made week year native mode refresh range peak brightness nits colour gamut copy",
     ),
     entry(
+        Page::Screens,
+        "Recent changes",
+        "The last display changes Seam made, with a way to put one back",
+        "history revert undo resolution scale orientation hdr main screen",
+    ),
+    entry(
         Page::MonitorControls,
         "Monitor controls",
         "Settings the screen keeps itself, over DDC/CI",

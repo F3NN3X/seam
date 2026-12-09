@@ -16,6 +16,7 @@ pub mod log;
 pub mod margins;
 pub mod overview;
 pub mod palette;
+pub mod safe;
 pub mod stack;
 pub mod state;
 pub mod strip;

@@ -118,6 +118,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
             }
             WM_ENDSESSION => {
                 if wparam.0 != 0 {
+                    seam::safe::clean();
                     displays::settle_before_exit(displays::SIGN_OUT_WAITS);
                     with_app(end_session);
                 } else {
@@ -238,6 +239,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 if with_app(displays::announce_reset).is_none() {
                     SetTimer(Some(hwnd), TIMER_RESET_NOTE, 100, None);
                 }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_SAFE_STABLE => {
+                let _ = KillTimer(Some(hwnd), TIMER_SAFE_STABLE);
+                seam::safe::stable();
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_RESET_NOTE => {
@@ -421,7 +427,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_SCHEDULE_APPLY => {
-                if with_app(|a| schedule::apply_now(a)).is_some() {
+                if with_app(|a| schedule::apply_due(a)).is_some() {
                     let _ = KillTimer(Some(hwnd), TIMER_SCHEDULE_APPLY);
                 }
                 LRESULT(0)
@@ -515,6 +521,9 @@ unsafe fn on_balloon_click(hwnd: HWND) {
             }
             Some(BalloonAction::UndoFree) => {
                 with_app(tiling::undo_free);
+            }
+            Some(BalloonAction::LeaveSafeMode) => {
+                with_app(safe_mode::leave);
             }
             Some(BalloonAction::CancelSwitch) => {
                 switcher::cancel();
@@ -733,6 +742,8 @@ unsafe fn on_display_change(hwnd: HWND, lparam: LPARAM) {
 
 unsafe fn on_destroy() {
     unsafe {
+        // Every orderly exit comes through here: a quit, an update, a restart for the Seam window.
+        seam::safe::clean();
         hook::enable(false);
         // A change that wasn't kept goes back first: nothing else can after Seam is gone.
         displays::settle_before_exit(displays::QUIT_WAITS);

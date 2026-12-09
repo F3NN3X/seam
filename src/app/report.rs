@@ -144,6 +144,7 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
         stepped_aside_for: standby::full_screen_app(),
         backup_failed: backup.failed,
         last_backup: backup.last_good,
+        safe_mode: seam::safe::is_on(),
     };
     Snapshot { state, config: serde_json::to_value(&app.cfg).unwrap_or_default() }
 }

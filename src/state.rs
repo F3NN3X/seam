@@ -245,6 +245,9 @@ pub struct State {
     /// When the last backup was written since the tray started, as `Backup::made_at`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_backup: Option<String>,
+    /// Seam started in safe mode and it isn't over: it changes no screen by itself. Left out while false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub safe_mode: bool,
 }
 
 /// What API reads are served from. The tray replaces it whole, so a reader
@@ -280,6 +283,7 @@ mod tests {
                 at: "2026-12-08T11:47:03+01:00".into(),
             }),
             last_backup: Some("2026-12-07T09:12:00+01:00".into()),
+            safe_mode: true,
             ..State::default()
         };
         let back: State = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
@@ -299,12 +303,13 @@ mod tests {
         assert_eq!((ws.drifted, ws.moved, ws.not_open), (true, None, None));
         assert_eq!(state.screens[0].workspace.as_ref().map(|w| w.moved), Some(None));
         assert_eq!((state.stepped_aside_for, state.backup_failed, state.last_backup), (None, None, None));
+        assert!(!state.safe_mode);
     }
 
     #[test]
     fn what_is_missing_is_left_out_of_the_state() {
         let state = serde_json::to_value(State::default()).unwrap();
-        for field in ["stepped_aside_for", "backup_failed", "last_backup"] {
+        for field in ["stepped_aside_for", "backup_failed", "last_backup", "safe_mode"] {
             assert!(state.get(field).is_none(), "{field}");
         }
         let ws = WorkspaceRef { id: "a".into(), name: "A".into(), drifted: false, moved: None, not_open: None };

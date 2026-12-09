@@ -526,7 +526,7 @@ pub fn chevron(open: bool, p: Palette) -> Icon {
 pub fn disclosure_row(
     id: impl Into<ElementId>,
     title: &'static str,
-    about: &'static str,
+    about: impl Into<SharedString>,
     open: bool,
     window: &mut Window,
     cx: &mut App,

@@ -216,6 +216,8 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "display.keep" => Command::DisplayKeep,
         "display.revert" => Command::DisplayRevert,
         "display.undo" => Command::DisplayUndo,
+        "display.history" => Command::DisplayHistory,
+        "display.history.revert" => display_history_revert(p)?,
         "display.reset" => Command::DisplayReset,
         "display.preset.list" => Command::DisplayPresetList,
         "display.preset.save" => Command::DisplayPresetSave { name: name_param(p)? },
@@ -326,6 +328,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         ),
         "update.ready" => Command::UpdateReady,
         "app.quit" => Command::AppQuit,
+        "app.safe_mode" => safe_mode(p)?,
         _ => return Err(RpcError::new(METHOD_NOT_FOUND, format!("no method {method}"))),
     })
 }
@@ -345,6 +348,12 @@ fn workspace_switch(p: &Value) -> Result<Command, RpcError> {
     }
     let alongside = p.get("alongside").and_then(Value::as_bool).unwrap_or(false);
     Ok(Command::WorkspaceSwitch { id, name, alongside })
+}
+
+/// `display.history.revert`: the `id` of an entry of `display.history`.
+fn display_history_revert(p: &Value) -> Result<Command, RpcError> {
+    let id = p.get("id").and_then(Value::as_u64).ok_or_else(|| RpcError::new(INVALID_PARAMS, "id must be a number"))?;
+    Ok(Command::DisplayHistoryRevert { id })
 }
 
 /// `display.set`: the screen's `id` and exactly one change to it.
@@ -391,6 +400,14 @@ fn display_set(p: &Value) -> Result<Command, RpcError> {
     match changes[..] {
         [change] => Ok(Command::DisplaySet { id, change }),
         _ => Err(bad("give exactly one of mode, rotation, scale, hdr, active and primary")),
+    }
+}
+
+/// `app.safe_mode`: only `on: false`, to leave it. Seam decides itself when to begin it.
+fn safe_mode(p: &Value) -> Result<Command, RpcError> {
+    match p.get("on").and_then(Value::as_bool) {
+        Some(false) => Ok(Command::SafeModeLeave),
+        _ => Err(RpcError::new(INVALID_PARAMS, "on must be false: safe mode can only be left")),
     }
 }
 
@@ -768,6 +785,9 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::DisplayKeep
         | Command::DisplayRevert
         | Command::DisplayUndo
+        | Command::DisplayHistory
+        | Command::DisplayHistoryRevert { .. }
+        | Command::SafeModeLeave
         | Command::DisplayReset
         | Command::DisplayPresetList
         | Command::DisplayPresetSave { .. }
@@ -986,11 +1006,21 @@ mod tests {
             ("display.revert", Command::DisplayRevert),
             ("display.undo", Command::DisplayUndo),
             ("display.reset", Command::DisplayReset),
+            ("display.history", Command::DisplayHistory),
         ] {
             let request = line(method, "{}");
             assert_eq!(parse_request(&request, panel).map(|(_, c)| c), Ok(command.clone()));
             assert_eq!(parse_request(&request, own).map(|(_, c)| c), Ok(command));
             assert_eq!(parse_request(&request, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+        }
+        let revert = line("display.history.revert", r#"{"id":7}"#);
+        let want = Command::DisplayHistoryRevert { id: 7 };
+        assert_eq!(parse_request(&revert, panel).map(|(_, c)| c), Ok(want.clone()));
+        assert_eq!(parse_request(&revert, own).map(|(_, c)| c), Ok(want));
+        assert_eq!(parse_request(&revert, anyone).map_err(|(_, e)| e.code), Err(FORBIDDEN));
+        for params in ["{}", r#"{"id":"7"}"#, r#"{"id":-1}"#, r#"{"id":null}"#] {
+            let refused = parse_request(&line("display.history.revert", params), panel).map_err(|(_, e)| e.code);
+            assert_eq!(refused, Err(INVALID_PARAMS), "{params}");
         }
     }
 
@@ -1303,6 +1333,8 @@ mod tests {
             (request("layout.show", r#"{"view":"windows"}"#), panel, Command::LayoutShow(LayoutView::Windows)),
             (request("app.quit", "{}"), panel, Command::AppQuit),
             (request("app.quit", "{}"), own, Command::AppQuit),
+            (request("app.safe_mode", r#"{"on":false}"#), panel, Command::SafeModeLeave),
+            (request("app.safe_mode", r#"{"on":false}"#), own, Command::SafeModeLeave),
             (request("update.ready", "{}"), own, Command::UpdateReady),
             (request("app.info", "{}"), own, Command::AppInfo),
             (
@@ -1317,6 +1349,9 @@ mod tests {
 
         let rejected = [
             ("not json".to_string(), anyone, PARSE_ERROR),
+            (request("app.safe_mode", r#"{"on":true}"#), panel, INVALID_PARAMS),
+            (request("app.safe_mode", "{}"), panel, INVALID_PARAMS),
+            (request("app.safe_mode", r#"{"on":false}"#), anyone, FORBIDDEN),
             ("[]".to_string(), anyone, INVALID_REQUEST),
             (r#"{"id":1,"method":"state.get"}"#.to_string(), anyone, INVALID_REQUEST),
             (r#"{"jsonrpc":"2.0","id":1}"#.to_string(), anyone, INVALID_REQUEST),
@@ -1493,6 +1528,7 @@ mod tests {
             ("workspace.copy_from_desk", r#"{"from":"a|b"}"#),
             ("overview.show", "{}"),
             ("app.quit", "{}"),
+            ("app.safe_mode", r#"{"on":false}"#),
             ("session.restore", "{}"),
             ("layout.show", r#"{"view":"seam"}"#),
             ("workspace.windows", r#"{"id":"ws_1"}"#),

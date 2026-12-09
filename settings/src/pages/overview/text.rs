@@ -36,6 +36,7 @@ fn count(n: usize, one: &str, many: &str) -> String {
 /// A row of Needs you, in the order the section lists them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Need {
+    SafeMode,
     NewScreen,
     SavesHeld,
     BackupFailed,
@@ -47,6 +48,7 @@ pub enum Need {
 /// Seam hasn't seen.
 pub fn needs(state: &State, new_screen: bool) -> Vec<Need> {
     let rows = [
+        (state.safe_mode, Need::SafeMode),
         (new_screen, Need::NewScreen),
         (state.saves_held, Need::SavesHeld),
         (state.backup_failed.is_some(), Need::BackupFailed),
@@ -113,6 +115,13 @@ pub fn describe(need: &Need, state: &State, title_of: &dyn Fn(&str) -> Option<St
         within: None,
     };
     match need {
+        Need::SafeMode => row(
+            "Seam is in safe mode",
+            "It stopped twice soon after starting, so it isn't changing your screens",
+            None,
+            Some("Leave safe mode"),
+            Page::Overview,
+        ),
         Need::NewScreen => row(
             "A screen Seam hasn't seen is connected",
             "Line it up so the pointer crosses where it meets the others",
@@ -395,6 +404,9 @@ mod tests {
         let all = vec![Need::NewScreen, Need::SavesHeld, Need::BackupFailed, Need::Shortcuts, Need::FolderGone];
         assert_eq!(needs(&state, true), all);
         assert_eq!(needs(&state, false), all[1..].to_vec());
+        // Safe mode is the first thing that needs the user.
+        state.safe_mode = true;
+        assert_eq!(needs(&state, true)[..2], [Need::SafeMode, Need::NewScreen]);
     }
 
     #[test]
@@ -447,13 +459,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_new_screen_row_has_a_button() {
+    fn only_the_new_screen_and_safe_mode_rows_have_a_button() {
         let state = State::default();
-        let buttons: Vec<_> = [Need::NewScreen, Need::SavesHeld, Need::FolderGone]
+        let buttons: Vec<_> = [Need::NewScreen, Need::SavesHeld, Need::FolderGone, Need::SafeMode]
             .iter()
             .map(|n| describe(n, &state, &|_| None).button)
             .collect();
-        assert_eq!(buttons, vec![Some("Line up the new screen"), None, None]);
+        assert_eq!(buttons, vec![Some("Line up the new screen"), None, None, Some("Leave safe mode")]);
     }
 
     #[test]

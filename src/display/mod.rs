@@ -15,6 +15,7 @@ pub mod color;
 #[cfg(windows)]
 pub mod ddc;
 pub mod edid;
+pub mod history;
 pub mod icc;
 pub mod identity;
 pub mod marker;

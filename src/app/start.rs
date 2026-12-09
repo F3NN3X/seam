@@ -64,12 +64,23 @@ pub fn run() {
         // After the instance check: only the running instance owns the log.
         log::apply(cfg.debug_log);
         log::info!("seam {} started", env!("CARGO_PKG_VERSION"));
+        let began = seam::safe::begin();
+        let safe = began.safe;
+        if safe {
+            log::info!("safe mode: Seam stopped twice soon after starting, so it changes no screens by itself");
+        }
         // The load came before the log, so what it found is written now.
         for note in load_notes {
             log::info!("{note}");
         }
         // Before anything reads the screens: a change left waiting when Seam stopped goes back.
-        let put_back = displays::recover_at_start();
+        let put_back = if seam::safe::stopped(seam::safe::Auto::PutBack) {
+            // The marker stays as it is: its own count of tries is of starts that tried.
+            log::info!("safe mode: the screens a stopped Seam left changed are not put back");
+            false
+        } else {
+            displays::recover_at_start()
+        };
 
         let Some(hwnd) = create_window() else {
             return;
@@ -83,6 +94,10 @@ pub fn run() {
         if put_back {
             with_app(|a| notify(a, "Seam", displays::PUT_BACK_AT_START, BalloonAction::None));
         }
+        if safe {
+            with_app(safe_mode::announce);
+        }
+        SetTimer(Some(hwnd), TIMER_SAFE_STABLE, seam::safe::STABLE.as_millis() as u32, None);
 
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {

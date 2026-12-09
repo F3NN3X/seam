@@ -222,8 +222,13 @@ fn needs_section(
             row = row.control(status_of(Status { word, tone: Tone::Negative, filled: false }, p)).chevron();
         }
         if let Some(label) = words.button {
+            // The button does what the row says: leaves safe mode, or lines up the new screen.
+            let (method, params) = match need {
+                text::Need::SafeMode => ("app.safe_mode", json!({ "on": false })),
+                _ => ("lineup.start", json!({})),
+            };
             let button = ui::secondary(format!("overview-need-{i}"), label, cx)
-                .on_click(cx.listener(|panel, _, window, cx| panel.command("lineup.start", json!({}), window, cx)));
+                .on_click(cx.listener(move |panel, _, window, cx| panel.command(method, params.clone(), window, cx)));
             row = row.control(button);
         }
         rows.push(line(row, p, window, cx));

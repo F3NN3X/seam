@@ -170,6 +170,8 @@ pub struct Panel {
     pub display_keep: Option<Rc<Cell<bool>>>,
     /// Counts the answers to the Keep dialog, so a `display.state` asked before one is dropped.
     pub display_seq: u64,
+    /// The display changes Seam made, newest first, as the tray last said. Not saved.
+    pub display_history: Vec<pages::screen_history::Change>,
     /// The Where apps open rule whose details are open, by the app's identity.
     pub rule_open: Option<String>,
     /// "Show all screens" under Your layouts: every custom layout, not only those for
@@ -398,6 +400,7 @@ impl Panel {
             display_until: None,
             display_keep: None,
             display_seq: 0,
+            display_history: Vec::new(),
             rule_open: None,
             all_layouts: false,
             editor: None,

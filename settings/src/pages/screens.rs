@@ -7,6 +7,7 @@ use super::monitor_controls;
 use super::screen_chips::{chips, chosen};
 
 pub mod presets;
+use super::screen_history;
 use crate::panel::{Page, Panel, error_text, refusal};
 use crate::theme::palette;
 use crate::theme::tokens::{self, text_style};
@@ -81,6 +82,9 @@ fn learn(panel: &mut Panel, state: DisplayState, window: &mut Window, cx: &mut C
     }
     if matches!(panel.page, Page::Screens | Page::ColorProfiles) {
         color_profiles::ensure(panel, window, cx);
+    }
+    if panel.page == Page::Screens {
+        screen_history::refresh(panel, window, cx);
     }
     if changed {
         cx.notify();
@@ -237,7 +241,7 @@ fn keep_dialog(dialog: Dialog, view: &WeakEntity<Panel>, answered: &Rc<Cell<bool
         .on_close(move |_, window, cx| answer(&esc_view, &esc_answered, false, false, window, cx))
 }
 
-fn orientation(rotation: u32) -> &'static str {
+pub(super) fn orientation(rotation: u32) -> &'static str {
     match rotation {
         90 => "Portrait",
         180 => "Landscape, flipped",
@@ -565,7 +569,9 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
             .children(brightness)
     });
     let presets = presets::section_of(panel, window, cx);
+    let history = card(screen_history::rows(panel, &view, window, cx), p);
     body.child(chips)
         .child(div().flex().items_start().gap(px(ui::SECTION_GAP)).child(display).children(color))
         .child(presets)
+        .child(history)
 }

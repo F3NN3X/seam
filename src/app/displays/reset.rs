@@ -71,6 +71,12 @@ fn note() -> std::sync::MutexGuard<'static, Option<Note>> {
     NOTE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Say something on the tray thread, as a reset does.
+pub(super) fn say(owner: HWND, title: &'static str, body: &str) {
+    *note() = Some(Note { title, body: body.to_string() });
+    done(owner);
+}
+
 /// Ask the tray thread to show the note.
 pub(super) fn done(owner: HWND) {
     unsafe {
@@ -90,7 +96,7 @@ pub(in crate::app) fn announce(app: &mut App) {
 fn execute(direct: bool) -> Result<bool, String> {
     let (back, undo) = {
         let sh = shared();
-        (sh.pending.as_ref().map(|p| (p.before.clone(), p.save_back)), sh.undo.clone())
+        (sh.pending.as_ref().map(|p| (p.before.clone(), p.save_back, p.drafts.clone())), sh.undo.clone())
     };
     let pending = back.is_some();
     let mut failed = None;
@@ -99,13 +105,26 @@ fn execute(direct: bool) -> Result<bool, String> {
     for step in steps(pending, undo.is_some(), direct) {
         log::info!("display reset: {step:?}");
         let done = match step {
-            Step::RevertPending => back.as_ref().map_or(Ok(()), |(before, save)| {
+            Step::RevertPending => back.as_ref().map_or(Ok(()), |(before, save, drafts)| {
                 let first = display::restore(before, *save);
                 exact = first.is_ok();
+                if exact {
+                    let undone: Vec<_> = drafts.iter().map(history::Draft::undone).collect();
+                    history::record(history::Source::Reset, &undone);
+                }
                 first.or_else(|why| {
                     // What Windows has saved is still from before the change.
                     log::info!("display reset: the change was not put back ({why}), trying what Windows saved");
-                    display::restore_saved(&[])
+                    display::restore_saved(&[])?;
+                    // It puts back the modes, places and screens in use, which the waiting change
+                    // hadn't saved, but not HDR, which Windows saved as soon as it was set.
+                    let undone: Vec<_> = drafts
+                        .iter()
+                        .filter(|d| !matches!(d.before, history::Value::Hdr { .. }))
+                        .map(history::Draft::undone)
+                        .collect();
+                    history::record(history::Source::Reset, &undone);
+                    Ok(())
                 })
             }),
             Step::PutBackSaved if direct => display::restore_saved_unlocked(),
@@ -116,7 +135,9 @@ fn execute(direct: bool) -> Result<bool, String> {
                 }
                 Ok(())
             }
-            Step::UndoLast => undo.clone().map_or(Ok(()), |(id, change)| display::apply(&id, change).map(|_| ())),
+            Step::UndoLast => undo.clone().map_or(Ok(()), |(id, change)| {
+                display::apply(&id, change).map(|done| history::record(history::Source::Reset, done.moved.as_slice()))
+            }),
         };
         if let Err(why) = done {
             log::info!("display reset: {step:?} failed: {why}");

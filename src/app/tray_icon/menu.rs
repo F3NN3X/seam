@@ -203,6 +203,9 @@ pub(in crate::app) fn show_menu(app: &mut App) {
     unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         add_status(app, menu);
+        if seam::safe::is_on() {
+            let _ = AppendMenuW(menu, MF_STRING, ID_LEAVE_SAFE, w!("Leave safe mode"));
+        }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         let workspaces = desk_workspaces(app);
         if !workspaces.is_empty() {
@@ -280,6 +283,9 @@ pub(in crate::app) fn show_menu(app: &mut App) {
                 if let Some(preset) = desk_presets.get(id - ID_PRESET) {
                     presets::apply_from_key(app, &preset.id);
                 }
+            }
+            ID_LEAVE_SAFE => {
+                safe_mode::leave(app);
             }
             id if ddc::is_input_menu(id) => {
                 if let Some(screen) = inputs.get(id - ID_INPUT) {

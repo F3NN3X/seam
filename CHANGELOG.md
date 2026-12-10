@@ -4,6 +4,8 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-10
+
 ### Added
 
 - **Display presets.** Save what the screens are set to (the main screen, resolution and refresh rate, orientation, scale, HDR, color profile and brightness, but not monitor controls) under a name, and put it back without switching workspaces. **Presets**, on Screens, has **Save current screens as preset** and, for each preset, **Apply** and a **...** menu with **Update from screens**, **Rename**, **Set shortcut** and **Delete**, which offers Undo. The tray menu has a **Display presets** submenu while the desk has any, and each preset can have a shortcut on Shortcuts, with no key until you set one. A screen in a preset that isn't connected is skipped, and a change that can leave a screen black asks to be kept like any other. Presets are kept for the desk and stay on this PC. New `desks.<sig>.display_presets` (left out while empty) and the API methods `display.preset.list`, `save`, `update`, `rename`, `delete` and `apply`, for the Seam window only
@@ -22,6 +24,10 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 ### Fixed
 
 - **Windows go back when your screens return after a remote session.** A remote or streaming session that swaps your screens for one virtual screen moves every window onto it, and Windows doesn't move them back when the session ends. Seam now puts the windows of the workspace in use back, without asking, once the screens have settled. On by default, on Workspaces under **All workspaces** as **Put windows back when screens return**. Display changes on the same desk, such as a new resolution or waking the PC, still only get **Offer to restore after screens change**, if it is on. New optional `workspaces_restore_on_return`, left out of the file while it is on.
+
+### Security
+
+- **Safer reading of what Seam receives.** The JSON and URL parsers Seam uses are updated to fix a stack overflow on deeply nested input (RUSTSEC-2026-0650, RUSTSEC-2026-0592) and two smaller parsing issues (RUSTSEC-2026-0649, RUSTSEC-2026-0659). Seam reads JSON from its local API and from the update check.
 
 ## [0.12.0] - 2026-12-08
 

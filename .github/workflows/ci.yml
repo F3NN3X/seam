@@ -92,11 +92,11 @@ jobs:
         shell: bash
         run: echo "SEAM_BUILD=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
       - run: cargo fmt --all --check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
       # Catches a break that only the release profile shows.
       - if: github.event_name != 'pull_request'
-        run: cargo build --release --workspace
+        run: cargo build --locked --release --workspace
       # A broken seam.iss shows up before a tag. Nothing keeps the setup.
       - name: Install Inno Setup
         if: github.event_name != 'pull_request'
@@ -143,11 +143,24 @@ jobs:
       - name: Short build id
         shell: bash
         run: echo "SEAM_BUILD=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
-      - run: cargo clippy --workspace --all-targets --target aarch64-pc-windows-msvc -- -D warnings
+      - run: cargo clippy --locked --workspace --all-targets --target aarch64-pc-windows-msvc -- -D warnings
       - if: github.event_name == 'pull_request'
-        run: cargo build --workspace --target aarch64-pc-windows-msvc
+        run: cargo build --locked --workspace --target aarch64-pc-windows-msvc
       - if: github.event_name != 'pull_request'
-        run: cargo build --release --workspace --target aarch64-pc-windows-msvc
+        run: cargo build --locked --release --workspace --target aarch64-pc-windows-msvc
+
+  # Known vulnerabilities, yanked versions, licences and sources, per deny.toml.
+  # The weekly run catches an advisory published after the last merge.
+  deny:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          arguments: --workspace
 
   # The Stream Deck plugin, from its lockfile, with the scripts it defines.
   streamdeck:

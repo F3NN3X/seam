@@ -106,7 +106,7 @@ jobs:
       - name: Latest stable Rust
         run: rustup update stable --no-self-update
 
-      - run: cargo build --release --workspace
+      - run: cargo build --locked --release --workspace
 
       # A cross build on this x64 runner. ring compiles for ARM64 with clang only,
       # which the runner ships.
@@ -116,7 +116,7 @@ jobs:
           rustup target add aarch64-pc-windows-msvc
           export PATH="/c/Program Files/LLVM/bin:$PATH"
           clang --version
-          cargo build --release --workspace --target aarch64-pc-windows-msvc
+          cargo build --locked --release --workspace --target aarch64-pc-windows-msvc
 
       # dist\ holds what's uploaded. A release asset name is unique, so the ARM64
       # exes go up as seam-arm64.exe and seam-settings-arm64.exe, and dist-arm64\

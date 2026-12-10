@@ -1,0 +1,22 @@
+# Weekly update PRs. Minor and patch bumps come grouped in one PR per
+# ecosystem; a major bump gets its own. gpui-kit is pinned on purpose and is
+# bumped by hand.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      - dependency-name: gpui-kit
+    groups:
+      cargo:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]

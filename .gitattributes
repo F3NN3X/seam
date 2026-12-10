@@ -1,0 +1,2 @@
+# Signed fixtures must stay byte-exact, whatever core.autocrlf says.
+settings/src/testdata/** binary

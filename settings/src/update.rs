@@ -641,6 +641,35 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// v0.12.0's manifest and signature, exactly as the release published them.
+    const RELEASED: &[u8] = include_bytes!("testdata/latest.json");
+    const RELEASED_SIG: &str = include_str!("testdata/latest.json.minisig");
+
+    #[test]
+    fn a_released_manifest_verifies_against_seams_key() {
+        assert_eq!(verify(RELEASED, RELEASED_SIG), Ok(()));
+    }
+
+    #[test]
+    fn a_manifest_changed_by_one_byte_is_refused() {
+        let mut changed = RELEASED.to_vec();
+        changed[20] ^= 1;
+        assert!(verify(&changed, RELEASED_SIG).is_err());
+    }
+
+    #[test]
+    fn an_unreadable_signature_is_refused() {
+        assert!(verify(RELEASED, "not a signature").is_err());
+    }
+
+    #[test]
+    fn sha256_hex_is_lowercase_hex_of_the_digest() {
+        assert_eq!(
+            sha256_hex(Sha256::digest(b"abc")),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
     #[test]
     fn an_update_installs_nothing_when_the_settings_couldnt_be_backed_up() {
         let dir = std::env::temp_dir().join(format!("seam-update-backup-{}", std::process::id()));

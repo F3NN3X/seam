@@ -76,6 +76,12 @@ strip = true
 
 [profile.dev]
 panic = "abort"
+# Line tables keep file:line in panics and backtraces at a fraction of the size.
+debug = "line-tables-only"
+
+# Nobody steps into dependencies, so they get no debug info at all.
+[profile.dev.package."*"]
+debug = false
 
 [dev-dependencies]
 proptest = "1.12.0"

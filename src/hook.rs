@@ -161,6 +161,7 @@ fn crossing(from: (i32, i32), pt: (i32, i32)) -> Option<(Move, i32)> {
         Move::Cross(c) => live.push_needed(c.glue.is_some(), buttons_down),
         Move::Block(_) => 0,
     };
+    drop(live);
     Some((m, need))
 }
 

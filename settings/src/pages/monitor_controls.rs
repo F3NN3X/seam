@@ -69,7 +69,7 @@ pub fn load(panel: &mut Panel, again: bool, window: &mut Window, cx: &mut Contex
         cx.notify();
         return;
     }
-    let id = screen.id.clone();
+    let id = screen.id;
     panel.controls.reading = Some(id.clone());
     cx.notify();
     panel.call("ddc.caps", json!({ "id": id, "refresh": again }), window, cx, move |panel, result, window, cx| {
@@ -477,7 +477,7 @@ fn advanced(
         ui::switch("ddc-block", "Block DDC/CI on this screen", prefs.blocked, window, cx, toggle)
     };
     let add = {
-        let (view, key, listed) = (view.clone(), key.clone(), prefs.extra_codes.clone());
+        let (view, key, listed) = (view.clone(), key, prefs.extra_codes.clone());
         ui::secondary("ddc-add-code", "Add code", cx)
             .on_click(move |_, window, cx| view.update(cx, |_, cx| add_code(key.clone(), listed.clone(), window, cx)))
     };

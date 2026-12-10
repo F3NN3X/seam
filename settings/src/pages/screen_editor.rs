@@ -27,7 +27,7 @@ const RETRIES: u8 = 3;
 /// tray snaps windows into.
 pub fn work_of(mon: &Mon) -> Rect {
     panelwin::work_area(Rect { x: mon.rect.left, y: mon.rect.top, w: mon.rect.width(), h: mon.rect.height() })
-        .unwrap_or(Rect { x: mon.rect.left, y: mon.rect.top, w: mon.rect.width(), h: mon.rect.height() })
+        .unwrap_or_else(|| Rect { x: mon.rect.left, y: mon.rect.top, w: mon.rect.width(), h: mon.rect.height() })
 }
 
 /// The window the panel has open, and what it was opened for.
@@ -198,7 +198,7 @@ impl Render for ScreenEditor {
         let (panel, focus) = (self.panel.clone(), self.focus.clone());
         let drag = panel.clone();
         let (up, out) = (panel.clone(), panel.clone());
-        let (esc, back) = (panel.clone(), panel.clone());
+        let (esc, back) = (panel.clone(), panel);
         root.id("screen-editor")
             .key_context(CONTEXT)
             .track_focus(&focus)
@@ -321,7 +321,7 @@ impl ScreenEditor {
             };
             if !mirror {
                 let panel = self.panel.clone();
-                let path = d.path.clone();
+                let path = d.path;
                 handle = if vertical { handle.cursor_col_resize() } else { handle.cursor_row_resize() }
                     .hover(|d| d.bg(p.accent.opacity(0.25)))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {

@@ -96,7 +96,7 @@ impl Engine {
         // Its place before tiling: a parked window's stamp keeps it, and a frame off every
         // screen (a window a crash left parked) is never one.
         let screens: Vec<Rect> = self.screens.iter().map(|s| s.bounds).collect();
-        let before = winutil::park_stamp(h).or(Some(a.frame).filter(|f| !seam::strip::stranded(&screens, *f)));
+        let before = winutil::park_stamp(h).or_else(|| Some(a.frame).filter(|f| !seam::strip::stranded(&screens, *f)));
         let t = &mut self.tiling.trees[i];
         if let Some(before) = before {
             t.before.entry(a.hwnd).or_insert(before);

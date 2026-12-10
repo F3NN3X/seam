@@ -39,6 +39,7 @@ fn register(sealed: &str, clear: Option<String>) -> String {
     });
     seals.by_seal.insert(sealed.to_string(), reference.clone());
     seals.by_ref.insert(reference.clone(), (sealed.to_string(), clear));
+    drop(guard);
     reference
 }
 

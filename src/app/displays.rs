@@ -199,6 +199,7 @@ impl Drop for Done {
 }
 
 /// Run `work` off the tray thread. `None` when it started, else the refusal.
+#[expect(clippy::significant_drop_tightening, reason = "the lock is held from the busy check to the spawn result")]
 fn start(
     hwnd: HWND,
     what: What,
@@ -384,7 +385,7 @@ pub(super) fn take_set() -> Option<SetOutcome> {
 /// `display.state`, read on a worker. `None` when it started.
 pub(super) fn state(app: &App, reply: Sender<Reply>) -> Option<Reply> {
     let (mons, inactive) = (app.mons.clone(), app.inactive.clone());
-    let answer = reply.clone();
+    let answer = reply;
     let spawned = std::thread::Builder::new().name("seam-display-state".into()).spawn(move || {
         let screens = display::screens(&mons, &inactive);
         let sh = shared();
@@ -429,7 +430,7 @@ pub(super) fn set(app: &App, id: String, change: Change, reply: Sender<Reply>) -
         return Some(refused(KEEP_FIRST));
     }
     log::info!("display: set {id}: {change:?}");
-    let (screen, what) = (id.clone(), What::Apply { id: id.clone(), change });
+    let (screen, what) = (id.clone(), What::Apply { id, change });
     start(app.hwnd, what, Some(reply), move || make(&screen, change, Source::Screens))
 }
 

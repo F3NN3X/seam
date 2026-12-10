@@ -390,7 +390,7 @@ fn stamp_windows(key: u32, windows: &[(isize, usize)], whole: bool) {
 
 fn restamp_windows(key: u32, moves: &[Option<usize>]) {
     let (mut moved, mut cleared) = (0, 0);
-    for (h, row) in stamped(key).collect::<Vec<_>>() {
+    for (h, row) in stamped(key) {
         match moves.get(row).copied().flatten() {
             Some(to) if to == row => {}
             Some(to) => {

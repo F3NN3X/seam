@@ -388,7 +388,7 @@ fn display_rows(
     let main = if screen.primary {
         value("This is your main screen", p).into_any_element()
     } else {
-        let (view, id, number) = (view.clone(), id.clone(), screen.number);
+        let (view, id, number) = (view.clone(), id, screen.number);
         ui::secondary("screen-make-main", "Make this my main screen", cx)
             .on_click(move |_, window, cx| {
                 let id = id.clone();

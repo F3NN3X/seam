@@ -418,7 +418,7 @@ impl Strip {
     /// The column next to the focused one, or to the view's first when none is focused,
     /// focused and in view. None when the strip ends that way.
     pub fn walked(&self, left: bool) -> Option<(Strip, isize)> {
-        let from = self.focus.and_then(|f| self.index(f)).unwrap_or(self.shown().start);
+        let from = self.focus.and_then(|f| self.index(f)).unwrap_or_else(|| self.shown().start);
         let to = if left { from.checked_sub(1)? } else { from + 1 };
         let hwnd = self.cols.get(to)?.hwnd;
         let mut next = self.clone();

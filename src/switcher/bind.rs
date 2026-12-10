@@ -149,6 +149,7 @@ pub(super) fn bindings(ws: &Workspace, remember: bool) -> (Vec<Option<Bound>>, H
     };
     let rows = ws.windows.iter().enumerate().map(|(i, r)| bindable(r, remember).then(|| of(i))).collect();
     let elsewhere = bound.iter().filter(|(w, _, _)| *w != ws.id).filter_map(|(_, _, h)| h.map(|h| h.hwnd)).collect();
+    drop(bound);
     (rows, elsewhere)
 }
 

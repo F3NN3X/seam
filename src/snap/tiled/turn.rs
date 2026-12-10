@@ -95,8 +95,8 @@ impl Engine {
             return Err("The splits are even already".into());
         }
         let (before, after) = (tree.rects(work, gap), even.rects(work, gap));
-        let held: Vec<(usize, isize)> = tree.tiles.iter().enumerate().filter_map(|(z, t)| Some((z, t.hwnd?))).collect();
-        let (moving, left): (Vec<_>, Vec<_>) = held.into_iter().partition(|(_, k)| movable.contains(k));
+        let held = tree.tiles.iter().enumerate().filter_map(|(z, t)| Some((z, t.hwnd?)));
+        let (moving, left): (Vec<_>, Vec<_>) = held.partition(|(_, k)| movable.contains(k));
         let mut back = Vec::new();
         for (zone, key) in &moving {
             back.extend(self.turn_back(*key, screen, *zone, before[*zone], after[*zone], dpi));

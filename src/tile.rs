@@ -312,7 +312,7 @@ pub(super) fn pick(job: &Job, p: &Pick) -> Result<Outcome, String> {
     let focused = seen.iter().position(|(h, _)| h.0 as isize == front);
     let loose = (0..seen.len()).filter(|w| old[*w].is_none());
     let loose = focused.filter(|f| old[*f].is_none()).into_iter().chain(loose.filter(|w| Some(*w) != focused));
-    picks.extend(nearest(&zones, &mut open, loose.map(|w| (w, centre(seen[w].1))).collect::<Vec<_>>()));
+    picks.extend(nearest(&zones, &mut open, loose.map(|w| (w, centre(seen[w].1)))));
 
     let list = picks.iter().map(|(w, z)| into_zone(seen[*w].0, g, *z, *z, zones[*z])).collect();
     let back = picks

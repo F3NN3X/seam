@@ -178,7 +178,7 @@ mod tests {
         assert!(name_of(&padded, "a.icc").is_ok(), "trailing bytes after the size the header gives");
         assert!(name_of(&good[..good.len() - 1], "a.icc").is_err(), "cut short of the size the header gives");
         assert!(name_of(&good[..100], "a.icc").is_err(), "cut off in the header");
-        let mut sig = good.clone();
+        let mut sig = good;
         sig[36..40].copy_from_slice(b"nope");
         assert!(name_of(&sig, "a.icc").is_err());
         assert!(name_of(&[], "a.icc").is_err());

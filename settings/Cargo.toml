@@ -7,6 +7,9 @@ license = "MIT"
 publish = false
 build = "../build.rs"
 
+[lints]
+workspace = true
+
 [dependencies]
 seam = { path = ".." }
 gpui-kit = "=0.9.1"

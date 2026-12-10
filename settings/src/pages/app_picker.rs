@@ -223,7 +223,7 @@ pub fn button(
                     // A window says which one it is. An app already there can be added again, for a second window.
                     let detail = match (already, installed) {
                         (true, _) => Some(there.to_string()),
-                        (false, false) => Some(rule.title_hint.clone()),
+                        (false, false) => Some(rule.title_hint),
                         (false, true) => None,
                     };
                     let icon = match icon {

@@ -38,7 +38,7 @@ fn exe_name(exe: &str) -> String {
 
 fn exe_stem(exe: &str) -> String {
     let name = exe_name(exe);
-    name.strip_suffix(".exe").map_or(name.clone(), str::to_string)
+    name.strip_suffix(".exe").map_or_else(|| name.clone(), str::to_string)
 }
 
 /// A folder as it's stored, or why not: a full path on a drive letter, as `safe_open_with`

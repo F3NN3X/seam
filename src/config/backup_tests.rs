@@ -51,7 +51,7 @@ fn a_backup_keeps_everything_this_pc_has() {
         "version": CURRENT_VERSION,
         "enabled": false,
         "config_folder": "D:\\Sync",
-        "desks": { "a|b": { "name": "Home", "workspaces": [workspace.clone()] } }
+        "desks": { "a|b": { "name": "Home", "workspaces": [workspace] } }
     });
     let shared = json!({ "enabled": false });
     let backup =
@@ -325,7 +325,7 @@ fn a_restore_keeps_this_pcs_folder_and_its_sealed_commands() {
         "version": CURRENT_VERSION,
         "config_folder": "D:\\Old",
         "sync": { "pc": "OTHER", "at": 1 },
-        "desks": { "a": { "workspaces": [workspace.clone()] } }
+        "desks": { "a": { "workspaces": [workspace] } }
     });
     let backup = made(&dir, &config, Reason::Manual, at(8, 0, 0));
     let current = Config { config_folder: Some(r"E:\Now".into()), ..Config::default() };

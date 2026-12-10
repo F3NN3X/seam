@@ -175,8 +175,9 @@ fn main() {
         };
         // A screen smaller than the window needs a smaller least size, or the
         // window couldn't shrink to fit (64 is room for the title bar and frame).
-        let room =
-            |work: Option<Pixels>, least: f32| work.map_or(px(least), |v| px(least).min(v - px(64.)).max(px(300.)));
+        let room = |work: Option<Pixels>, least: f32| {
+            work.map_or_else(|| px(least), |v| px(least).min(v - px(64.)).max(px(300.)))
+        };
         // The title bar is drawn by the app, so the options are the kit's with ours on top.
         let kit = component::TitleBar::window_options();
         let options = WindowOptions {

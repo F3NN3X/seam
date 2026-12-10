@@ -406,6 +406,7 @@ impl Engine {
     /// of them, by `strip::land`. A minimized one is left to restore where Windows puts it.
     fn land_lost(&mut self, t: &Tiled, screens: &[(Rect, Rect)]) {
         let mut keys = t.all();
+        #[expect(clippy::needless_collect, reason = "extending keys while the filter borrows it")]
         keys.extend(t.offscreen.keys().filter(|k| !keys.contains(k)).copied().collect::<Vec<_>>());
         let own = self.screens.iter().find(|s| s.id == t.screen).map(|s| s.bounds);
         for key in keys {

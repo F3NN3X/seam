@@ -335,7 +335,7 @@ fn border_row(
         Kind::LinedUp => (
             p.positive,
             true,
-            lined_up_on(panel, state).map_or("Lined up".to_string(), |when| format!("Lined up {when}")),
+            lined_up_on(panel, state).map_or_else(|| "Lined up".to_string(), |when| format!("Lined up {when}")),
         ),
         Kind::Glued => (p.positive, true, "Glued".to_string()),
         Kind::NotOnDesk => (p.text_muted, false, "Pointer stops".to_string()),

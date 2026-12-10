@@ -377,7 +377,7 @@ fn start_choice(running: bool, default: ClosedApps) -> ClosedApps {
 
 /// The line under a row's app: its screen and the window's title.
 fn row_note(screen: Option<u64>, title: &str) -> String {
-    let screen = screen.map_or("Screen not connected".to_string(), |n| format!("Screen {n}"));
+    let screen = screen.map_or_else(|| "Screen not connected".to_string(), |n| format!("Screen {n}"));
     let title = title.trim();
     format!("{screen}, {}", if title.is_empty() { "Another window" } else { title })
 }

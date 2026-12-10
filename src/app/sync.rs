@@ -634,7 +634,7 @@ pub(super) fn set_folder(app: &mut App, path: Option<String>, take: Option<Folde
     let ours = serde_json::to_string_pretty(&app.cfg).unwrap_or_default();
     let hwnd = app.hwnd.0 as isize;
     let worker = {
-        let (chosen, reply) = (chosen.clone(), reply.clone());
+        let (chosen, reply) = (chosen, reply.clone());
         std::thread::Builder::new()
             .name("seam-sync-pick".into())
             .spawn(move || read_choice(chosen, take, ours, hwnd, reply))

@@ -57,7 +57,7 @@ pub fn group(windows: &[Rule], screens: &[Screen], split: impl Fn(&Rule) -> bool
 /// the primary screen, else the first. `None` with no screen connected.
 pub fn home_screen(windows: &[Rule], screens: &[Screen]) -> Option<String> {
     let last = group(windows, screens, |_| false).into_iter().rev().find(|g| screens.iter().any(|s| s.id == g.monitor));
-    let primary = || screens.iter().find(|s| s.primary).or(screens.first());
+    let primary = || screens.iter().find(|s| s.primary).or_else(|| screens.first());
     last.map(|g| g.monitor).or_else(|| primary().map(|s| s.id.clone()))
 }
 

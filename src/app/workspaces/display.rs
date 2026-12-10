@@ -596,7 +596,7 @@ fn read_into(app: &App, name: &str, keeps: Vec<Keep>, saves: Saves, reply: Sende
     let (mons, inactive, asker) = (app.mons.clone(), app.inactive.clone(), ddc::Asker::of(app));
     let (sig, owner) = (app.sig.clone(), app.hwnd.0 as isize);
     log::info!("{name}: reading the screens' settings");
-    let answer = reply.clone();
+    let answer = reply;
     let spawned = std::thread::Builder::new().name("seam-display-capture".into()).spawn(move || {
         let now = seam::display::screens(&mons, &inactive);
         let (read, failed) =

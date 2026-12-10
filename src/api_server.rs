@@ -625,6 +625,7 @@ fn queue_event(kind: &str, data: &Value, panels_only: bool) {
         } else {
             lines.push_back(line.clone());
         }
+        drop(lines);
         unsafe {
             let _ = SetEvent(HANDLE(conn.outbox.wake as *mut c_void));
         }

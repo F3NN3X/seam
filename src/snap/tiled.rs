@@ -575,8 +575,8 @@ impl Engine {
             let before: Vec<isize> = self.tiling.trees[i].tree.windows().collect();
             self.tiled_unstack(i);
             // A stacked window that took a share now is placed too, by the same rule.
-            let fresh: Vec<isize> = self.tiling.trees[i].tree.windows().filter(|k| !before.contains(k)).collect();
-            moves.extend(fresh.into_iter().filter(|k| tiling::may_move(&self.tile_seen(*k, &hidden))));
+            let fresh = self.tiling.trees[i].tree.windows().filter(|k| !before.contains(k));
+            moves.extend(fresh.filter(|k| tiling::may_move(&self.tile_seen(*k, &hidden))));
         }
         moves
     }

@@ -962,7 +962,7 @@ mod tests {
         assert!(stale("A", &[b.clone(), b.clone()]));
         assert!(stale("A", &[b.clone(), None]));
         // One still there keeps it.
-        assert!(!stale("A", &[b.clone(), a.clone()]));
+        assert!(!stale("A", &[b, a.clone()]));
         assert!(!stale("A", &[a]));
         // All closed, or none: it can't tell, so it stays.
         assert!(!stale("A", &[None, None]));
@@ -1059,7 +1059,7 @@ mod tests {
         }
         // Main + stack goes back to its default main share, whatever a handle gave it.
         let main = grow(Family::MainStack, 3);
-        let dragged = Tree { node: Some(zones::set_ratio(&main.layout(), &[], 0.8)), ..main.clone() };
+        let dragged = Tree { node: Some(zones::set_ratio(&main.layout(), &[], 0.8)), ..main };
         assert_eq!(ratio_of(&dragged), 0.8);
         assert_eq!(ratio_of(&dragged.evened()), MAIN_SHARE);
         // Smart: every split back to halves, deep ones too, with the same shape.

@@ -82,6 +82,7 @@ impl Engine {
                 self.scroll_rest_after_switch(i, now);
                 continue;
             }
+            #[expect(clippy::needless_collect, reason = "the loop mutates self.tiling")]
             let windows: Vec<isize> = self.tiling.trees[i].tree.windows().collect();
             for key in windows.into_iter().filter(|k| winutil::is_minimized(hwnd_of(*k))) {
                 let t = &mut self.tiling.trees[i];

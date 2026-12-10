@@ -74,7 +74,9 @@ pub fn start(job: Job) {
         return;
     }
     let mut slot = SLOT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(earlier) = slot.replace(job) {
+    let earlier = slot.replace(job);
+    drop(slot);
+    if let Some(earlier) = earlier {
         answer(earlier.reply, Err(RpcError::new(api::BUSY, "A newer window command replaced this one")));
     }
     WAKE.notify_one();

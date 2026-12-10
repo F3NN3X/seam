@@ -248,7 +248,7 @@ mod tests {
         PrefsChange { inputs: Some(None), ..PrefsChange::default() }.apply(&mut s);
         assert_eq!((s.inputs, s.input_hotkey), (None, None));
         // A hand edit: one input twice, keys without a pair, keys Seam can't register.
-        let mut s = ScreenPrefs { inputs: Some((3, 3)), input_hotkey: keys.clone(), ..ScreenPrefs::default() };
+        let mut s = ScreenPrefs { inputs: Some((3, 3)), input_hotkey: keys, ..ScreenPrefs::default() };
         s.repair();
         assert!(s.is_default());
         let mut s =

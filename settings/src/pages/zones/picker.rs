@@ -35,13 +35,11 @@ pub(super) fn section_of(
     let in_use = saved.and_then(|l| l.custom.clone());
     let fits: Vec<&str> = library::for_screen(&library, &mon.id).map(|e| e.id.as_str()).collect();
     let all = panel.all_layouts;
-    let shown: Vec<(library::Entry, Option<SharedString>)> = library
+    let shown = library
         .iter()
         .filter(|e| all || fits.contains(&e.id.as_str()) || in_use.as_ref() == Some(&e.id))
-        .map(|e| (e.clone(), (!fits.contains(&e.id.as_str())).then(|| for_screens(e, panel))))
-        .collect();
+        .map(|e| (e.clone(), (!fits.contains(&e.id.as_str())).then(|| for_screens(e, panel))));
     let picks = shown
-        .into_iter()
         .map(|(e, note)| (Pick::Library(e), note))
         .chain(own.clone().map(|tree| (Pick::Changed(tree), None)))
         .chain([(Pick::New, None)]);

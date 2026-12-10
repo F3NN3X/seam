@@ -224,7 +224,8 @@ fn leave() -> bool {
 /// What decided a step aside or a return, for the log: the window's class and exe, its
 /// rect against its screen, and Windows' notification state. No title.
 fn describe(h: HWND) -> String {
-    let window = winutil::window_rect(h).map_or("none".to_string(), |r| format!("{},{} {}x{}", r.x, r.y, r.w, r.h));
+    let window =
+        winutil::window_rect(h).map_or_else(|| "none".to_string(), |r| format!("{},{} {}x{}", r.x, r.y, r.w, r.h));
     let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
     let found = unsafe { GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info) }.as_bool();
     let s = info.rcMonitor;

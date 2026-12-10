@@ -120,7 +120,7 @@ fn local_fields_never_reach_the_shared_file() {
     assert!(joined.get("api").is_none() && joined.get("config_folder").is_none());
     assert_eq!(joined["desks"]["sig"]["last_seen"], 3);
     assert_eq!(joined["desks"]["sig"]["active_workspace"], "mine");
-    let mut taken = hostile.clone();
+    let mut taken = hostile;
     guard(&mut taken, &BTreeSet::new());
     assert!(taken.get("hotkeys").is_none() && taken["desks"]["sig"].get("last_seen").is_none());
 }
@@ -146,7 +146,7 @@ fn display_presets_stay_on_this_pc() {
     let theirs = json!({ "desks": { "sig": { "display_presets": [{ "id": "evil", "name": "Evil" }] } } });
     let mine = json!({ "desks": { "sig": { "display_presets": [{ "id": "mine", "name": "Mine" }] } } });
     assert_eq!(join(&theirs, &mine)["desks"]["sig"]["display_presets"][0]["id"], "mine");
-    let mut taken = theirs.clone();
+    let mut taken = theirs;
     guard(&mut taken, &BTreeSet::new());
     assert!(taken["desks"]["sig"].get("display_presets").is_none());
 }
@@ -420,7 +420,7 @@ fn startup_commands_never_reach_the_shared_file_and_stay_local() {
     let (shared, local) = split(&whole);
     assert!(!shared.to_string().contains("command_sealed") && !shared.to_string().contains("c2VhbGVk"));
     // The local copy is the complete one.
-    let mine = whole.clone();
+    let mine = whole;
     // Another PC's file carries a command it sealed, and a clear one: neither survives.
     let mut theirs = with_row(terminal_row(Some("b3RoZXI=")));
     theirs["desks"]["sig"]["workspaces"][0]["windows"][0]["item"]["tabs"][0]["command"] = json!("calc");
@@ -446,7 +446,7 @@ fn startup_commands_never_reach_the_shared_file_and_stay_local() {
         assert!(!join(&changed, &mine).to_string().contains("c2VhbGVk"), "{field}");
     }
     // A planted copy of the row with another folder doesn't take it, and the real row keeps it.
-    let mut copied = shared.clone();
+    let mut copied = shared;
     let row = copied["desks"]["sig"]["workspaces"][0]["windows"][0].clone();
     let mut planted = row.clone();
     planted["item"]["tabs"][0]["folder"] = json!(r"D:\evil");
@@ -484,14 +484,14 @@ fn a_row_the_folder_brings_arrives_with_launch_off_until_this_pc_accepts_it() {
     guard(&mut again, &accepted);
     assert!(!launches(&again));
     // The user turns the row on here: that is accepted, for the row as it is here.
-    let mut on = held.clone();
+    let mut on = held;
     on["desks"]["sig"]["workspaces"][0]["windows"][0]["launch"] = json!(true);
     let accepted = accepted_of(&on);
     let mut next = file.clone();
     guard(&mut next, &accepted);
     assert!(launches(&next));
     // A change to the row, by app, item or "Open with", is a new row again.
-    let mut changed = file.clone();
+    let mut changed = file;
     changed["desks"]["sig"]["workspaces"][0]["windows"][0]["exe"] = json!(r"C:\Windows\calc.exe");
     guard(&mut changed, &accepted);
     assert!(!launches(&changed));
@@ -506,7 +506,7 @@ fn other_windows_close_arrives_as_leave_unless_accepted() {
     assert_eq!(got["desks"]["sig"]["workspaces"][0]["other_windows"], "leave");
     // The same workspace set to Close on this PC stays so.
     let accepted = accepted_of(&file);
-    let mut kept = file.clone();
+    let mut kept = file;
     guard(&mut kept, &accepted);
     assert_eq!(kept["desks"]["sig"]["workspaces"][0]["other_windows"], "close");
     let mut minimize = json!({ "desks": { "sig": { "workspaces": [{ "id": "w1", "other_windows": "minimize" }] } } });
@@ -721,7 +721,7 @@ fn acceptance_is_the_whole_identity_not_a_hash_of_it() {
     let sneaky = json!({ "desks": { "sig": { "workspaces": [{ "id": "w1\u{1}\"C:\\Windows\\notepad.exe\"", "windows": [{ "launch": true }] }] } } });
     assert!(accepted_of(&sneaky).is_disjoint(&set));
     // Only an identical row passes, whatever else a file says.
-    let mut other = file.clone();
+    let mut other = file;
     other["desks"]["sig"]["workspaces"][0]["windows"][0]["exe"] = json!(r"C:\Windows\notepad.exe ");
     guard(&mut other, &set);
     assert!(!launches(&other));
@@ -741,7 +741,7 @@ fn turning_a_held_row_on_changes_only_what_this_pc_changed() {
     guard(&mut held, &accepted_of(&accepts));
     assert_eq!(rows_of(&held)[1]["launch"], false);
     // Off in the file, on here: the folder's row has it on already, so make it off there first.
-    let mut raw_off = raw.clone();
+    let mut raw_off = raw;
     raw_off["desks"]["sig"]["workspaces"][0]["windows"][1]["launch"] = json!(false);
     let mut held_off = raw_off.clone();
     guard(&mut held_off, &accepted_of(&accepts));
@@ -840,7 +840,7 @@ fn turning_on_one_of_two_same_app_rows_keeps_the_other_pcs_fields_on_both() {
     ]);
     let (h, r) = (workspace_with(held.clone()), workspace_with(raw.clone()));
     // The second is turned on here.
-    let mut ours = held.clone();
+    let mut ours = held;
     ours[1]["launch"] = json!(true);
     let out = rows_of(&outgoing(&h, &workspace_with(ours), &r));
     assert_eq!(out[0], raw[0]);

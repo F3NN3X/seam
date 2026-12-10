@@ -164,7 +164,7 @@ pub fn zones_section(
         .aria_label(format!("Zones, {about}"))
         .cursor_pointer()
         .when(ui::focused(&focus, window), |d| ui::focus_ring(d, 0., 0., p))
-        .child(row("Zones", Some(about.clone().into()), Icon::new(chevron).size(px(16.)).text_color(p.text_muted), p))
+        .child(row("Zones", Some(about.into()), Icon::new(chevron).size(px(16.)).text_color(p.text_muted), p))
         .on_click(cx.listener(move |panel, _, _, cx| toggle(panel, &click, cx)))
         .on_key_down(cx.listener(move |panel, e: &KeyDownEvent, _, cx| {
             if matches!(e.keystroke.key.as_str(), "space" | "enter") {

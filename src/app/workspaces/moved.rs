@@ -177,7 +177,7 @@ mod tests {
     fn undo_puts_both_workspaces_back() {
         let (list, after, before, source) = moved();
         let back = undone(&list, "b", &after, Some(&before), Some(&source)).unwrap();
-        assert_eq!(back, [source.before.clone(), before, value("c", &[])]);
+        assert_eq!(back, [source.before, before, value("c", &[])]);
     }
 
     #[test]

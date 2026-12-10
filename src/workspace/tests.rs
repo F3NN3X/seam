@@ -36,7 +36,7 @@ fn app_rules_need_a_place_or_a_pin() {
     let list = [
         saved("a.exe", "m", zone(), None),
         saved("b.exe", "", keep.clone(), Some(Pin::Top)),
-        saved("c.exe", "m", keep.clone(), None),
+        saved("c.exe", "m", keep, None),
         saved("d.exe", "m", zone(), Some(Pin::Both)),
         saved("", "m", zone(), Some(Pin::Top)),
     ];
@@ -101,7 +101,7 @@ fn rules_get_the_right_windows() {
     // It stays when its app has a window the capture made no row of, or nothing else is left.
     let other =
         Candidate { hwnd: 9, exe: spotify.into(), aumid: None, class: String::new(), title: String::new(), z: 0 };
-    assert_eq!(merge_capture(&old, fresh.clone(), &[], &none, &[other], &remove).removed, 0);
+    assert_eq!(merge_capture(&old, fresh, &[], &none, &[other], &remove).removed, 0);
     assert_eq!(merge_capture(&old, vec![rule("notepad.exe", None, "", "")], &[], &none, &[], &remove).removed, 0);
 
     // Two Explorer place rows, the first one's window closed: it goes, the second keeps its
@@ -138,7 +138,7 @@ fn three_apps() -> (Workspace, Vec<Rule>) {
         rule(r"C:\Spotify.exe", None, "", ""),
         rule(r"C:\Slack.exe", None, "", ""),
     ];
-    let old = Workspace { windows: rules.clone(), ..Workspace::default() };
+    let old = Workspace { windows: rules, ..Workspace::default() };
     (old, vec![rule("notepad.exe", None, "", "Notes")])
 }
 
@@ -518,7 +518,7 @@ fn open_with_is_checked_on_edit_and_left_out_of_files() {
     let bad = Workspace { windows: vec![typed], ..old.clone() };
     assert!(checked_update(&old, bad, &|_| 0).is_err());
 
-    let with = Workspace { windows: saved.windows.clone(), ..old };
+    let with = Workspace { windows: saved.windows, ..old };
     let value = serde_json::to_value(&with).unwrap();
     assert_eq!(value["windows"][0]["open_with"], r"C:\src\seam");
     let stripped = without_open_with(&[value]);
@@ -757,7 +757,7 @@ fn off_rows_and_open_windows_round_trip_and_old_files_are_unchanged() {
     assert!(written.get("open_windows").is_none());
     assert!(written["windows"][0].get("off").is_none());
     // Both are kept when set, and read back.
-    let mut set = ws.clone();
+    let mut set = ws;
     set.windows[0].off = true;
     set.open_windows = OpenWindows::Leave;
     let written = to_value(&set);
@@ -782,7 +782,7 @@ fn an_off_row_is_neither_started_nor_placed() {
     assert_eq!(row_action(&placed_only, Some(1), OpenWindows::Move, false, None), RowAction::Place);
     // An off row matches no window and takes none from another row.
     let wins = [win(1, "a.exe", None, "", "", 0)];
-    let rules = [off.clone(), rule("a.exe", None, "", "")];
+    let rules = [off, rule("a.exe", None, "", "")];
     assert_eq!(assign_bound(&rules, &wins, &[], &HashSet::new()), [None, Some(1)]);
     assert_eq!(assign_bound_all(&rules, &wins, &[], &HashSet::new()), [Some(1), None]);
 }
@@ -1026,7 +1026,7 @@ fn client_sent_command_sealed_is_ignored() {
     assert_eq!(sealed_of(&saved).as_deref(), Some("sealed:npm run dev"));
     assert!(!serde_json::to_string(&saved).unwrap().contains("\"command\""));
     // A seal that fails refuses the save, so a command is never kept in clear.
-    let mut again = Workspace { windows: vec![terminal(None)], ..old.clone() };
+    let mut again = Workspace { windows: vec![terminal(None)], ..old };
     if let Some(Item::Terminal { tabs }) = &mut again.windows[0].item {
         tabs[0].command = Some("ls".into());
     }

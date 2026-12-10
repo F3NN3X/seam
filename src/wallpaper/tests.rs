@@ -123,7 +123,7 @@ fn screen_picture_beats_span_in_the_same_set() {
     assert_eq!(paths(&got), [("s1", Some("dev1.jpg"), Origin::Workspace), ("s2", Some("devwide.jpg"), Origin::Span)]);
     // The next choice for s1 is the desk default's own picture, or with none, its span.
     assert_eq!(choices(&d, "s1")[1].0.path, "desk1.jpg");
-    let mut bare = d.clone();
+    let mut bare = d;
     bare.wallpaper.screens.clear();
     assert_eq!(choices(&bare, "s1")[1], (picture("deskwide.jpg"), Origin::Span));
 }

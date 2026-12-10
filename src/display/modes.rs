@@ -62,6 +62,7 @@ pub(super) fn native_mode(key: &str, t: &DISPLAYCONFIG_PATH_TARGET_INFO) -> Opti
     if FORGOTTEN.load(Ordering::SeqCst) == generation {
         native.insert(key.to_string(), n);
     }
+    drop(native);
     Some(n)
 }
 

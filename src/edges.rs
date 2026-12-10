@@ -306,7 +306,7 @@ impl Engine {
             given: None,
             hidden: self.stack_hidden(),
         };
-        self.follow(ask, layout.clone(), None)
+        self.follow(ask, layout, None)
     }
 
     /// A drag began on a window in an ad-hoc group: its members follow it the same
@@ -432,7 +432,8 @@ impl Engine {
     /// The window is in the same zones, at a new place. Its size from before it was
     /// snapped stays what it was.
     pub(super) fn keep_snapped(&mut self, key: isize, screen: &str, (from, to): (usize, usize), at: Rect) {
-        let entry = self.snapped.entry(key).or_insert(Snapped { old: None, screen: screen.to_string(), from, to, at });
+        let entry =
+            self.snapped.entry(key).or_insert_with(|| Snapped { old: None, screen: screen.to_string(), from, to, at });
         (entry.screen, entry.from, entry.to, entry.at) = (screen.to_string(), from, to, at);
     }
 }

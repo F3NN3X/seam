@@ -1,0 +1,4 @@
+# rust-lld links faster than link.exe and ships with the Rust toolchain. It
+# embeds build.rs's icon .res the same way.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"

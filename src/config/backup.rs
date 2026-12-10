@@ -243,7 +243,7 @@ pub fn dir() -> PathBuf {
 
 /// The shared part to keep with a backup, while the settings are in a folder.
 fn shared_now() -> Option<Value> {
-    folder::folder().and(folder::base())
+    folder::folder().and_then(|_| folder::base())
 }
 
 fn is_link(path: &Path) -> bool {

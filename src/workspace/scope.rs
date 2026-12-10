@@ -88,7 +88,8 @@ pub fn after_switch(desk: &mut Desk, id: &str, scope: Option<&str>, screens: &[&
             let before = in_use_on(desk, screen).map(str::to_string);
             let entry = desk.screen_in_use.entry(screen.to_string()).or_default();
             if before.as_deref() != Some(id) {
-                entry.previous = before.or(entry.previous.take());
+                let earlier = entry.previous.take();
+                entry.previous = before.or(earlier);
             }
             entry.workspace = Some(id.to_string());
         }

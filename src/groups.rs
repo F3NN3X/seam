@@ -598,5 +598,5 @@ fn ratio_at(at: i32, area: Rect, dir: Dir) -> f32 {
     let (lo, len) = span_of(area, dir);
     let off = |m: f32| (lo + (len as f32 * m).round() as i32 - at).abs();
     let mark = MARKS.into_iter().filter(|m| off(*m) <= SNAP_PX).min_by_key(|m| off(*m));
-    mark.unwrap_or(((at - lo) as f32 / len as f32).clamp(LOW, HIGH))
+    mark.unwrap_or_else(|| ((at - lo) as f32 / len as f32).clamp(LOW, HIGH))
 }

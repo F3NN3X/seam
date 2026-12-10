@@ -536,7 +536,7 @@ fn divider_handles(
         let held = dragging == Some(&d.path);
         let (x, y) = if vertical { (d.area.x + first, d.area.y) } else { (d.area.x, d.area.y + first) };
         let (length_w, length_h) = (at(scale, d.area.w), at(scale, d.area.h));
-        let path = d.path.clone();
+        let path = d.path;
         let line = div().bg(if held { p.accent } else { p.text_secondary });
         let handle = div()
             .id(("divider", k))

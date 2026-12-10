@@ -33,6 +33,7 @@ static GIVEN: Mutex<Option<HashMap<String, Given>>> = Mutex::new(None);
 
 /// A group command's layout was saved: drop what Priority kept for the screen, and
 /// keep what a new Priority gave.
+#[expect(clippy::significant_drop_tightening, reason = "the lock covers the whole body, which ends at its last use")]
 pub(super) fn saved(screen: &str, keep: Option<Given>) {
     let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
     let given = given.get_or_insert_with(HashMap::new);
@@ -168,7 +169,9 @@ pub(super) fn run(job: &Job, verb: GroupVerb) -> Result<Outcome, String> {
     let earlier = {
         let given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
         let found = given.as_ref().and_then(|m| m.get(&g.id)).filter(|p| p.after == layout.tree);
-        found.map(|p| (p.template, p.custom.clone(), p.from.clone(), p.stash.clone()))
+        let earlier = found.map(|p| (p.template, p.custom.clone(), p.from.clone(), p.stash.clone()));
+        drop(given);
+        earlier
     };
     let (new, keep) = match verb {
         GroupVerb::Grow(step) => {

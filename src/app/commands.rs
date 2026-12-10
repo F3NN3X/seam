@@ -427,7 +427,7 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
                 Some(id) => Which::Id(id),
                 None => Which::Number(number.unwrap_or(0) as usize),
             };
-            start_add_window(app, which, hwnd, Some(reply.clone()));
+            start_add_window(app, which, hwnd, Some(reply));
             return;
         }
         Command::WorkspaceCapture { name, into, save: Some(save), .. } => {
@@ -453,7 +453,7 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             return;
         }
         Command::ConfigSetFolder { path, take } => {
-            sync::set_folder(app, path, take, reply.clone());
+            sync::set_folder(app, path, take, reply);
             return;
         }
         Command::WorkspaceSwitch { id, name, alongside } => {

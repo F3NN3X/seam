@@ -176,7 +176,7 @@ fn open_list((id, name): (String, String), listed: Listed, window: &mut Window, 
         let mut screen = None;
         for (i, item) in listed.windows.iter().enumerate() {
             if several && screen != Some(item.screen) {
-                let heading = item.screen.map_or("Other screens".to_string(), |n| format!("Screen {n}"));
+                let heading = item.screen.map_or_else(|| "Other screens".to_string(), |n| format!("Screen {n}"));
                 list = list.child(ui::description(heading, p));
                 screen = Some(item.screen);
             }

@@ -47,7 +47,8 @@ fn workspace_items(
         .map(|ws| {
             let held = in_use.contains(&ws.id);
             let own = ws.scope.as_deref().map(screen);
-            let screen_hint = own.map(|n| n.map_or("Screen not connected".to_string(), |n| format!("Screen {n}")));
+            let screen_hint =
+                own.map(|n| n.map_or_else(|| "Screen not connected".to_string(), |n| format!("Screen {n}")));
             let moved = (held && drifted(&ws.id)).then(|| "moved".to_string());
             let hints: Vec<String> = screen_hint.into_iter().chain(hint(&ws.hotkey)).chain(moved).collect();
             let label = with_hint(&ws.name.replace('&', "&&"), (!hints.is_empty()).then(|| hints.join(", ")));

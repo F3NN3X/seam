@@ -1,6 +1,14 @@
 [workspace]
 members = ["settings", "mcp"]
 
+# A few nursery lints that catch real waste or lock scope, without the noise of
+# the whole group.
+[workspace.lints.clippy]
+needless_collect = "warn"
+or_fun_call = "warn"
+redundant_clone = "warn"
+significant_drop_tightening = "warn"
+
 [package]
 name = "seam"
 version = "0.12.0"
@@ -8,6 +16,9 @@ edition = "2024"
 rust-version = "1.100"
 description = "Line up your screens on Windows 11 so the pointer crosses where they physically meet."
 license = "MIT"
+
+[lints]
+workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

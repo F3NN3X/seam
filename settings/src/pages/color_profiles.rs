@@ -130,7 +130,7 @@ fn choose(id: String, window: &mut Window, cx: &mut Context<Panel>) {
         let Some(path) = paths.first().map(|p| p.display().to_string()) else { return };
         let _ = this.update_in(cx, move |panel, window, cx| {
             let params = json!({ "id": id, "path": path });
-            send(panel, id.clone(), "color.add", params, window, cx, |_, _, _| {});
+            send(panel, id, "color.add", params, window, cx, |_, _, _| {});
         });
     })
     .detach();

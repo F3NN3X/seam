@@ -24,9 +24,9 @@ pub fn in_order(order: &[u32], steps: &[Step]) -> Vec<Step> {
         seen.push(**m);
         first
     });
-    let known: Vec<Step> = known.filter_map(|m| steps.iter().find(|s| s.minute == *m).copied()).collect();
+    let known = known.filter_map(|m| steps.iter().find(|s| s.minute == *m).copied());
     let rest = steps.iter().filter(|s| !order.contains(&s.minute)).copied();
-    known.into_iter().chain(rest).collect()
+    known.chain(rest).collect()
 }
 
 /// The step "Add a step" makes: an hour after the last row, at its level, or the next free time of the grid

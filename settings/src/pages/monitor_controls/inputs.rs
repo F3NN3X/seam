@@ -31,7 +31,7 @@ fn second_after(listed: &[u8], first: u8, second: u8) -> u8 {
 
 /// "DisplayPort 1 and HDMI 2, Ctrl + Alt + I", or "no shortcut yet".
 fn pair_line(first: &str, second: &str, keys: Option<&str>) -> String {
-    let keys = keys.map_or("no shortcut yet".to_string(), |k| k.replace('+', " + "));
+    let keys = keys.map_or_else(|| "no shortcut yet".to_string(), |k| k.replace('+', " + "));
     format!("{first} and {second}, {keys}")
 }
 

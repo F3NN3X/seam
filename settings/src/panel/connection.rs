@@ -376,6 +376,7 @@ impl Panel {
             let mut client = client.lock().ok()?;
             let rows = client.call("workspace.status", params.clone()).ok();
             let last = client.call("workspace.last_switch", params).ok();
+            drop(client);
             Some((rows.and_then(|rows| serde_json::from_value(rows).ok()), last))
         });
         cx.spawn(async move |this, cx| {

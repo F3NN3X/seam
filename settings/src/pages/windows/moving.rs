@@ -88,7 +88,7 @@ fn size_rows(
         },
     );
     let about = size_caption(panel, size_mode)
-        .unwrap_or("Real size keeps it the same width in centimetres across screens".into());
+        .unwrap_or_else(|| "Real size keeps it the same width in centimetres across screens".into());
     let on_drag = row(
         "Also when I drag a window to another screen",
         Some("Needs Keep pixel size or Keep real size".into()),

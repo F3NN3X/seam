@@ -305,7 +305,7 @@ pub(super) fn wallpaper_state(app: &App) -> Value {
         .iter()
         .map(|m| {
             let found = app.wallpaper.shown.iter().find(|s| s.screen == m.id).filter(|_| on);
-            found.cloned().unwrap_or(Shown {
+            found.cloned().unwrap_or_else(|| Shown {
                 screen: m.id.clone(),
                 path: String::new(),
                 fit: Fit::Fill,

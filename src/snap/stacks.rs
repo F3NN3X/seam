@@ -571,6 +571,7 @@ impl Engine {
         for id in ids {
             self.stack_stamps(&[], Some(id));
         }
+        #[expect(clippy::needless_collect, reason = "stack_order needs self mutably")]
         for top in self.stacks.iter().map(|s| s.top()).collect::<Vec<_>>() {
             self.stack_order(top);
         }

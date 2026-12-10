@@ -59,7 +59,7 @@ pub fn all(panel: &Panel) -> Vec<Workspace> {
 fn selected(panel: &Panel) -> Option<Workspace> {
     let all = all(panel);
     let picked = panel.workspace.as_ref().and_then(|id| all.iter().find(|w| w.id == *id));
-    picked.or(all.first()).cloned()
+    picked.or_else(|| all.first()).cloned()
 }
 
 /// The id of the workspace on show, for its live status.
@@ -190,7 +190,7 @@ fn duplicate(panel: &mut Panel, ws: &Workspace, window: &mut Window, cx: &mut Co
     shortcuts::stop_recording(panel);
     panel.workspace = Some(copy.id.clone());
     // The pictures are this PC's, apart from the workspace, so they follow once the copy is saved.
-    let (from, to) = (ws.id.clone(), copy.id.clone());
+    let (from, to) = (ws.id.clone(), copy.id);
     let sig = desk_sig(panel);
     let copy_pictures = move |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| {
         wallpaper::copy_pictures(panel, &from, to, window, cx)

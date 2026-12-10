@@ -24,7 +24,7 @@ pub(super) fn standby_configure(app: &mut App) {
 /// Pause or resume, or toggle with `None`. Returns whether Seam is paused now.
 pub(super) fn set_paused(app: &mut App, on: Option<bool>) -> bool {
     let before = standby::reason();
-    let now = on.unwrap_or(!standby::paused());
+    let now = on.unwrap_or_else(|| !standby::paused());
     if now != standby::paused() {
         standby::set_paused(now);
         log::info!("seam {}", if now { "paused" } else { "resumed" });

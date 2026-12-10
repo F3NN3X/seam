@@ -29,7 +29,7 @@ const MAX_BESIDE: usize = 10;
 /// written. Where it went, or why it went nowhere.
 fn keep_copy(p: &Path, bytes: &[u8]) -> Result<String, String> {
     let value = serde_json::from_slice::<serde_json::Value>(bytes).ok();
-    let kept = value.as_ref().map_or(backup::Kept::bytes(bytes), backup::Kept::json);
+    let kept = value.as_ref().map_or_else(|| backup::Kept::bytes(bytes), backup::Kept::json);
     let Err(first) = backup::keep_unreadable(&p.with_file_name(backup::DIR), kept) else {
         return Ok("the backups folder".to_string());
     };

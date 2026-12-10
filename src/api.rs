@@ -766,7 +766,7 @@ pub fn zones_layouts(snapshot: &Snapshot, number: Option<u32>, pointer: (i32, i3
                 let (x, y) = pointer;
                 x >= s.rect.x && x < s.rect.x + s.rect.w && y >= s.rect.y && y < s.rect.y + s.rect.h
             })
-            .or(screens.first()),
+            .or_else(|| screens.first()),
     };
     let Some(screen) = screen else { return Err(RpcError::new(NOT_FOUND, "no such screen")) };
     let Some(desk) = snapshot.config["desks"].get(&snapshot.state.desk.sig) else {

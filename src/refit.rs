@@ -377,7 +377,7 @@ impl Engine {
         let crosses = winutil::monitor_dpi(hwnd) != dpi;
         let moved = self.place(hwnd, target, crosses, true);
         // The size it had before it was snapped stays what it was.
-        let entry = self.snapped.entry(hwnd.0 as isize).or_insert(Snapped {
+        let entry = self.snapped.entry(hwnd.0 as isize).or_insert_with(|| Snapped {
             old: None,
             screen: screen.clone(),
             from: *from,

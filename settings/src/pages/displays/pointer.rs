@@ -65,7 +65,7 @@ pub(super) fn card_of(panel: &mut Panel, p: Palette, window: &mut Window, cx: &m
             window,
             cx,
             {
-                let view = view.clone();
+                let view = view;
                 move |_, cx| {
                     view.update(cx, |panel, cx| {
                         panel.toggle_disclosure(MORE);

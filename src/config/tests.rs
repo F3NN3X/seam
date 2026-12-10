@@ -642,7 +642,7 @@ fn a_v1_file_becomes_v2_without_losing_anything() {
 
     // Connecting the desk names it, and a name the user chose stays.
     let mons: Vec<Mon> = ["PG32UCDM", "LG HDR QHD", "HDMI panel", "U3477"].map(mon).into();
-    let mut named = back.clone();
+    let mut named = back;
     note_active(&mut named, "A|B|C|D", &mons, 1793890000);
     assert_eq!(named.desks["A|B|C|D"].name, "PG32UCDM + 3 more");
     assert_eq!(named.desks["A|B|C|D"].last_seen, 1793890000);
@@ -856,7 +856,7 @@ fn a_settings_file_brings_no_startup_commands() {
 fn a_config_file_loads_without_clear_commands_or_session_items() {
     let tab = json!({ "profile": "P", "command": "calc", "unreadable": true, "command_sealed": "c2Vh" });
     let row = json!({ "exe": "C:\\wt.exe", "item": { "kind": "terminal", "tabs": [tab] } });
-    let desk = json!({ "sign_in": { "mode": "last_session" }, "workspaces": [{ "id": "w", "windows": [row.clone()] }], "last_session": { "id": "s", "windows": [row] } });
+    let desk = json!({ "sign_in": { "mode": "last_session" }, "workspaces": [{ "id": "w", "windows": [row] }], "last_session": { "id": "s", "windows": [row] } });
     let file = json!({ "version": CURRENT_VERSION, "desks": { "a": desk } });
     let path = std::env::temp_dir().join(format!("seam-load-{}.json", std::process::id()));
     std::fs::write(&path, file.to_string()).unwrap();

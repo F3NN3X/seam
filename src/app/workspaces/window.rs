@@ -104,7 +104,7 @@ pub(in crate::app) fn start_focus_only(app: &App, scope: FocusScope, reply: Opti
 
 /// Turn spotlight on or off, or over when `on` is `None`. Returns whether it's on now.
 pub(in crate::app) fn set_spotlight(app: &mut App, on: Option<bool>) -> bool {
-    let wanted = on.unwrap_or(!(spotlight::is_on() || app.spotlight_resume));
+    let wanted = on.unwrap_or_else(|| !(spotlight::is_on() || app.spotlight_resume));
     // Standing by, it waits and comes back with the rest.
     if standby::reason().is_some() {
         app.spotlight_resume = wanted;

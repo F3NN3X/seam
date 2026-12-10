@@ -441,7 +441,7 @@ fn workspace_choice(
     cx: &mut Context<Panel>,
 ) -> AnyElement {
     let shown = workspaces.iter().find(|w| Some(&w.id) == current.as_ref());
-    let label = shown.map_or("Choose a workspace".to_string(), |w| w.name.clone());
+    let label = shown.map_or_else(|| "Choose a workspace".to_string(), |w| w.name.clone());
     let weak = cx.entity().downgrade();
     let sig = sig.to_string();
     let menu = move |mut menu: gpui_kit::component::menu::PopupMenu, _: &mut Window, _: &mut Context<_>| {

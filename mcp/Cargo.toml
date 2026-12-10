@@ -7,6 +7,9 @@ description = "Lets an AI assistant use Seam over MCP, through Seam's local API.
 license = "MIT"
 publish = false
 
+[lints]
+workspace = true
+
 [dependencies]
 seam = { path = ".." }
 serde_json = "1"

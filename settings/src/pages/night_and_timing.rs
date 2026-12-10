@@ -292,7 +292,7 @@ fn step_row(
         panel.levels.show(key.clone(), step.level);
     }
     let pick = {
-        let view = view.clone();
+        let view = view;
         move |to: &str, window: &mut Window, cx: &mut App| {
             let Ok(to) = to.parse::<u32>() else { return };
             view.update(cx, |panel, cx| retime_step(panel, minute, to, window, cx));

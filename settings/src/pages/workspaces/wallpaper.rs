@@ -459,12 +459,12 @@ fn picture_row(
     let control = match &chosen {
         None => ui::secondary(("wallpaper-choose", slot), "Choose picture", cx)
             .on_click({
-                let (id, screen) = (id.clone(), on.id.clone());
+                let (id, screen) = (id, on.id.clone());
                 let named = noted(on);
                 cx.listener(move |_, _, window, cx| choose(id.clone(), screen.clone(), named.clone(), window, cx))
             })
             .into_any_element(),
-        Some(w) => chosen_controls(w, id.clone(), on, slot, missing, cx),
+        Some(w) => chosen_controls(w, id, on, slot, missing, cx),
     };
     let row = row_with(title, Some(about.into_any_element()), control);
     let why = if !panel.config.wallpapers_enabled {

@@ -88,6 +88,7 @@ fn refuse(h: HWND, rule: &Rule) {
         list.remove(0);
     }
     list.push(Refused { hwnd: h.0 as isize, started: started_of(h), retried: false });
+    drop(list);
     log::info!("app rules: the window thread refused to pin {}, so the passes stop asking", app_name(rule));
 }
 

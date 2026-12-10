@@ -110,7 +110,7 @@ impl Panel {
         match (asked, summary) {
             (Some(asked), summary) if asked.undoable => {
                 let (title, message) =
-                    summary.map_or((None, format!("Switched to {}", asked.name)), |(t, m)| (Some(t), m));
+                    summary.map_or_else(|| (None, format!("Switched to {}", asked.name)), |(t, m)| (Some(t), m));
                 self.offer_undo_titled(title, message, undo, window, cx);
             }
             (_, Some((title, message))) => {

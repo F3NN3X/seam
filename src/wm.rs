@@ -226,6 +226,7 @@ pub fn spotlight(on: bool) {
 }
 
 /// The hooks for smart tiling exist only while it is on for a screen. Told only when it changes.
+#[expect(clippy::significant_drop_tightening, reason = "the lock is held across the send so changes go out in order")]
 pub fn tiling(on: bool) {
     static SENT: Mutex<Option<bool>> = Mutex::new(None);
     let mut sent = SENT.lock().unwrap_or_else(|e| e.into_inner());

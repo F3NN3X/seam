@@ -103,7 +103,9 @@ pub fn of(h: HWND, dpi: u32) -> (i32, i32) {
     let cached = {
         let mut guard = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
         let known = guard.get_or_insert_with(Known::default);
-        key.as_ref().and_then(|k| known.asked.get(k)).copied()
+        let cached = key.as_ref().and_then(|k| known.asked.get(k)).copied();
+        drop(guard);
+        cached
     };
     // Asked with the cache free, so a slow app holds up no other worker.
     let asked = match cached {
@@ -123,6 +125,7 @@ pub fn of(h: HWND, dpi: u32) -> (i32, i32) {
     if known.asked.len() > MAX_KEPT || known.seen.len() > MAX_KEPT {
         *known = Known::default();
     }
+    drop(guard);
     (scale(at96.0, 96, dpi), scale(at96.1, 96, dpi))
 }
 
@@ -135,6 +138,7 @@ pub fn cached(h: HWND, dpi: u32) -> (i32, i32) {
     let known = guard.get_or_insert_with(Known::default);
     let asked = key.as_ref().and_then(|k| known.asked.get(k)).copied().unwrap_or(floor);
     let seen = key.and_then(|k| known.seen.get(&k).map(|(size, _)| *size)).unwrap_or_default();
+    drop(guard);
     (scale(asked.0.max(seen.0), 96, dpi), scale(asked.1.max(seen.1), 96, dpi))
 }
 

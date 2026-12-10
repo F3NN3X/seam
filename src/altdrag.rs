@@ -505,6 +505,7 @@ fn look(h: HWND) {
 
 /// Forget processes that are gone, then look at the apps of every window on screen.
 fn sweep() {
+    #[expect(clippy::needless_collect, reason = "ends the lock before the per-process system calls")]
     let pids: Vec<(u32, u64)> =
         VERDICTS.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|v| (v.pid, v.created)).collect();
     let gone: Vec<u32> = pids.into_iter().filter(|(pid, at)| created(*pid) != Some(*at)).map(|(pid, _)| pid).collect();

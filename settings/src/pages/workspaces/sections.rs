@@ -72,14 +72,19 @@ pub(super) fn switch_section(
         OtherWindows::Minimize => 1,
         OtherWindows::Close => 2,
     };
-    let others = segmented("other-windows", "Other windows", &["Leave", "Minimize", "Close"], selected, window, cx, {
-        let id = id.clone();
+    let others = segmented(
+        "other-windows",
+        "Other windows",
+        &["Leave", "Minimize", "Close"],
+        selected,
+        window,
+        cx,
         move |i, window, cx| {
             let id = id.clone();
             let mode = [OtherWindows::Leave, OtherWindows::Minimize, OtherWindows::Close][i.min(2)];
             view.update(cx, |panel, cx| edit(panel, &id, window, cx, |ws| ws.other_windows = mode));
-        }
-    });
+        },
+    );
     let screens = panel.state.as_ref().map(|s| s.screens.clone()).unwrap_or_default();
     // A one-screen desk has nothing to choose, unless a scope was set elsewhere (brief J).
     let scope_row = (screens.len() > 1 || ws.scope.is_some()).then(|| scope_row(ws, &screens, p, cx));

@@ -165,7 +165,7 @@ pub fn walk(mons: &[Mon], links: &[Link], gap: f64) -> (Vec<Placed>, Vec<bool>) 
         let (w, h) = size(i);
         Placed { index: i, x, y, w, h, sized: mons[i].raw_dpi > 0.0 }
     };
-    let Some(first) = mons.iter().position(|m| m.primary).or((!mons.is_empty()).then_some(0)) else {
+    let Some(first) = mons.iter().position(|m| m.primary).or_else(|| (!mons.is_empty()).then_some(0)) else {
         return (Vec::new(), Vec::new());
     };
     let mut placed = vec![at(first, 0.0, 0.0)];

@@ -142,7 +142,7 @@ pub fn set_rules(rules: Option<AppRules>, standing_by: bool) {
 fn gained(before: &[workspace::Rule], rule: &workspace::Rule) -> bool {
     let bits = |r: &workspace::Rule| r.pin.map_or(0, |p| p.bits());
     let same = |p: &&workspace::Rule| {
-        p.exe.eq_ignore_ascii_case(&rule.exe)
+        workspace::same_exe(&p.exe, &rule.exe)
             && p.aumid == rule.aumid
             && p.class == rule.class
             && p.title_hint == rule.title_hint

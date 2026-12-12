@@ -6,9 +6,10 @@ fn squirrel_version(segment: &str) -> Option<&str> {
     dotted(version).then_some(version)
 }
 
-/// Digits and dots, with at least one digit.
+/// A version of two or more numbers with dots between them, as `1.0.9271`.
 fn dotted(s: &str) -> bool {
-    s.bytes().any(|b| b.is_ascii_digit()) && s.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+    let parts: Vec<&str> = s.split('.').collect();
+    parts.len() >= 2 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// A Store package folder, `Name_Version_Arch__PublisherId`, as its family: `Name_PublisherId`.
@@ -98,6 +99,7 @@ mod tests {
         assert!(same_exe(r"C:\Tools\x.exe", r"c:\tools\X.EXE"));
         assert!(!same_exe(r"C:\Tools\v2\x.exe", r"C:\Tools\v3\x.exe"));
         assert!(!same_exe(r"C:\Tools\app-x\x.exe", r"C:\Tools\app-y\x.exe"));
+        assert!(!same_exe(r"C:\Games\app-1\Game.exe", r"C:\Games\app-2\Game.exe"));
         // A package-shaped folder elsewhere than under WindowsApps is a plain folder.
         assert!(!same_exe(r"C:\A_1.0_x64__p\x.exe", r"C:\A_2.0_x64__p\x.exe"));
     }

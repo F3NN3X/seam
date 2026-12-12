@@ -99,10 +99,10 @@ fn start_app(rule: &Rule, places: bool) -> Result<(), &'static str> {
 
 /// The row's program as it is installed now: the saved path when it's there, else the
 /// newest version of a Squirrel app that has moved to a new `app-<version>` folder. Only
-/// a program Seam would start from a drive of this PC.
+/// a program Seam would start, and a moved one only from a drive of this PC.
 fn current_exe(rule: &Rule) -> Option<String> {
-    let exe = if Path::new(&rule.exe).is_file() {
-        rule.exe.clone()
+    let (exe, moved) = if Path::new(&rule.exe).is_file() {
+        (rule.exe.clone(), false)
     } else {
         let (above, _, below) = workspace::split_version(&rule.exe)?;
         let names: Vec<String> =
@@ -110,9 +110,9 @@ fn current_exe(rule: &Rule) -> Option<String> {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let newest = workspace::newest_version(&names, |n| Path::new(&format!("{above}{n}\\{below}")).is_file())?;
         log::info!("{}: saved version is gone, starting {newest}", app_name(rule));
-        format!("{above}{newest}\\{below}")
+        (format!("{above}{newest}\\{below}"), true)
     };
-    (workspace::safe_exe(&exe) && !is_network_drive(&exe) && places::local_drive(&exe)).then_some(exe)
+    (workspace::safe_exe(&exe) && !is_network_drive(&exe) && (!moved || places::local_drive(&exe))).then_some(exe)
 }
 
 /// What the log calls a place: never the folder or page itself.

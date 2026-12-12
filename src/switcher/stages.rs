@@ -112,7 +112,7 @@ impl Starts {
 
 /// Give the rows still waiting the windows in `cands` that no row has, and place
 /// each one that got its window at once.
-fn catch(run: &Run, cands: Vec<Candidate>, waits: &mut Waits, starts: &mut Starts, tally: &mut Tally) {
+pub(super) fn catch(run: &Run, cands: Vec<Candidate>, waits: &mut Waits, starts: &mut Starts, tally: &mut Tally) {
     let claimed: HashSet<isize> = waits.found.iter().flatten().copied().collect();
     let fresh: Vec<Candidate> =
         cands.iter().filter(|c| !claimed.contains(&c.hwnd) && !run.held.contains(&c.hwnd)).cloned().collect();

@@ -54,8 +54,7 @@ use refresh::{keep, refresh_matched, refresh_of};
 use rows::move_opened;
 use run::pin_again;
 use run::{begin_starting, end_starting, stopped};
-use stages::{place_rules, run_stages, usable_place};
-use startup::wait_for_startup;
+use stages::{catch, place_rules, run_stages, usable_place};
 
 pub use bind::{bind_rows, capture_bindings, forget_edited, keep_bindings, know_item_rows, rebind};
 pub use capture::{

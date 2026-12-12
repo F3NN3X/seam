@@ -18,10 +18,25 @@ const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_32: &str = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run";
 const APPROVED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved";
 
+/// Programs that start another one: their name says nothing about which app runs.
+const HOSTS: [&str; 11] = [
+    "rundll32.exe",
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "wscript.exe",
+    "cscript.exe",
+    "explorer.exe",
+    "conhost.exe",
+    "mshta.exe",
+    "msiexec.exe",
+    "start.exe",
+];
+
 /// The file names (lower case) of the programs Windows starts at sign-in, read now.
 pub fn read() -> HashSet<String> {
     let mut names = HashSet::new();
-    // Each Run key has its StartupApproved twin: `Run` for the first two, `Run32` for the 32-bit one.
+    // Each Run key has its StartupApproved twin: `Run`, or `Run32` for the 32-bit view.
     let keys =
         [(HKEY_CURRENT_USER, RUN, "Run"), (HKEY_LOCAL_MACHINE, RUN, "Run"), (HKEY_LOCAL_MACHINE, RUN_32, "Run32")];
     for (root, path, twin) in keys {
@@ -47,7 +62,8 @@ pub fn read() -> HashSet<String> {
 }
 
 /// Every `.exe` file name in a command line, lower case: `"C:\x\Update.exe" --processStart
-/// Discord.exe` holds `update.exe` and `discord.exe`. A path inside quotes may hold spaces;
+/// Discord.exe` holds `update.exe` and `discord.exe`. Programs that only start another, like
+/// `rundll32.exe` or `cmd.exe`, are left out. A path inside quotes may hold spaces;
 /// outside them a name ends at the first one. Variables like `%LOCALAPPDATA%` stay as they are.
 pub fn exe_names(command: &str) -> Vec<String> {
     // ASCII lower case keeps every byte offset of `command`.
@@ -64,8 +80,9 @@ pub fn exe_names(command: &str) -> Vec<String> {
         let start = before
             .rfind(|c: char| matches!(c, '\\' | '/' | '"') || (!quoted && (c.is_whitespace() || c == '=')))
             .map_or(0, |i| i + 1);
-        if start < at {
-            found.push(command[start..end].to_lowercase());
+        let name = command[start..end].to_lowercase();
+        if start < at && !HOSTS.contains(&name.as_str()) {
+            found.push(name);
         }
     }
     found
@@ -201,6 +218,13 @@ mod tests {
         assert!(exe_names(r"C:\x\.exe").is_empty());
         assert!(exe_names("cmd /c start").is_empty());
         assert!(exe_names("").is_empty());
+    }
+
+    #[test]
+    fn a_host_program_adds_nothing() {
+        assert!(exe_names(r"C:\Windows\System32\rundll32.exe shell32.dll,Control_RunDLL").is_empty());
+        assert_eq!(exe_names(r#"cmd.exe /c "C:\Tools\Tray.exe""#), ["tray.exe"]);
+        assert_eq!(exe_names(r"powershell.exe -File x.ps1 Wave.exe"), ["wave.exe"]);
     }
 
     #[test]

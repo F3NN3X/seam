@@ -435,9 +435,13 @@ fn place_then_start(run: &Run, mine: u64, waits: &mut Waits, starts: &mut Starts
         let (app, kind) = (app_name(&ws.windows[i]), usable_place(&ws.windows[i]).map_or("place", place_kind));
         log::info!("{app}: its window was closed, starting on its saved {kind}");
     }
-    if !starting.is_empty() {
-        wait_for_startup(run, &starting)?;
-        run_stages(run, mine, &starting, waits, starts, tally)?;
+    // At sign-in, an app Windows starts itself waits until the others have started.
+    let (now, late) = startup::split(run, &starting);
+    if !now.is_empty() {
+        run_stages(run, mine, &now, waits, starts, tally)?;
+    }
+    if !late.is_empty() && !tally.cancelled {
+        startup::wait_then_start(run, mine, &late, waits, starts, tally)?;
     }
     // An app this switch doesn't start and that has no window is reported when its
     // program still runs, closed to the tray.

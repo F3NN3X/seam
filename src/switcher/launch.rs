@@ -93,26 +93,48 @@ fn start_app(rule: &Rule, places: bool) -> Result<(), &'static str> {
     if !workspace::safe_exe(&rule.exe) || is_network_drive(&rule.exe) {
         return Err("refused");
     }
-    let exe = current_exe(rule).ok_or("not installed")?;
+    let Some(exe) = current_exe(rule) else { return start_by_package(rule).ok_or("not installed") };
     shell_open(&exe, None).then_some(()).ok_or("not installed")
 }
 
 /// The row's program as it is installed now: the saved path when it's there, else the
-/// newest version of a Squirrel app that has moved to a new `app-<version>` folder. Only
-/// a program Seam would start, and a moved one only from a drive of this PC.
+/// newest version of an app that has moved to a new version folder (`app-<version>`, a
+/// bare `1.2.3`). Only a program Seam would start, and a moved one only from a drive of
+/// this PC.
 fn current_exe(rule: &Rule) -> Option<String> {
     let (exe, moved) = if Path::new(&rule.exe).is_file() {
         (rule.exe.clone(), false)
     } else {
-        let (above, _, below) = workspace::split_version(&rule.exe)?;
-        let names: Vec<String> =
-            std::fs::read_dir(above).ok()?.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+        let (above, saved, below) = workspace::version_splits(&rule.exe)
+            .into_iter()
+            .find(|(above, name, _)| !Path::new(&format!("{above}{name}")).is_dir())?;
+        let names: Vec<String> = std::fs::read_dir(above)
+            .ok()?
+            .filter_map(|e| e.ok()?.file_name().into_string().ok())
+            .filter(|n| workspace::same_series(n, saved))
+            .collect();
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         let newest = workspace::newest_version(&names, |n| Path::new(&format!("{above}{n}\\{below}")).is_file())?;
         log::info!("{}: saved version is gone, starting {newest}", app_name(rule));
         (format!("{above}{newest}\\{below}"), true)
     };
     (workspace::safe_exe(&exe) && !is_network_drive(&exe) && (!moved || places::local_drive(&exe))).then_some(exe)
+}
+
+/// Starts a Store app saved by its exe path, whose package folder is gone with an update,
+/// by the package's current application id.
+fn start_by_package(rule: &Rule) -> Option<()> {
+    let (family, tail) = workspace::windows_apps_split(&rule.exe)?;
+    let id = winutil::package_folders(&family).iter().find_map(|folder| {
+        let manifest = std::fs::read_to_string(Path::new(folder).join("AppxManifest.xml")).ok()?;
+        workspace::application_id(&manifest, tail).map(str::to_string)
+    })?;
+    let aumid = format!("{family}!{id}");
+    if !workspace::safe_aumid(&aumid) {
+        return None;
+    }
+    log::info!("{}: saved version is gone, starting it by its package", app_name(rule));
+    shell_open(&explorer_path(), Some(&format!(r"shell:AppsFolder\{aumid}"))).then_some(())
 }
 
 /// What the log calls a place: never the folder or page itself.

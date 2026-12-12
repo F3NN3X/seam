@@ -83,21 +83,24 @@ fn start_writer() {
     }
     let (tx, rx) = channel();
     let writer = std::thread::Builder::new().name("seam-log".into()).spawn(move || {
+        let mut file = Some(file);
+        // Bytes written before a rename that failed: the next try is a whole cap later.
+        let mut kept = 0;
         for msg in rx {
             match msg {
                 Msg::Line(s) => {
-                    if should_rotate(written, s.len()) {
+                    if should_rotate(written - kept, s.len()) {
                         // Windows won't rename an open file. If the rename fails, keep appending.
-                        drop(file);
-                        if rotate(&path) {
-                            written = 0;
-                        }
-                        match open(&path) {
-                            Some(f) => file = f,
-                            None => return,
-                        }
+                        file = None;
+                        (written, kept) = if rotate(&path) { (0, 0) } else { (written, written) };
                     }
-                    if file.write_all(s.as_bytes()).is_ok() {
+                    // A file that didn't open is tried again with the next line.
+                    if file.is_none() {
+                        file = open(&path);
+                    }
+                    if let Some(f) = file.as_mut()
+                        && f.write_all(s.as_bytes()).is_ok()
+                    {
                         written += s.len() as u64;
                     }
                 }
@@ -206,6 +209,10 @@ mod tests {
         assert!(!path.exists());
         assert_eq!(fs::read_to_string(dir.join("seam.log.1")).unwrap(), "new");
         assert!(!rotate(&path));
+        // Another process's handle (the settings window logs here too) doesn't stop the rename.
+        let other = open(&path).unwrap();
+        assert!(rotate(&path));
+        drop(other);
         let _ = fs::remove_dir_all(&dir);
     }
 

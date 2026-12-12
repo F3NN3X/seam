@@ -309,7 +309,10 @@ unsafe fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
                                     c.dst,
                                     c.side
                                 ),
-                                None => log::info!("hold {from:?} at {to:?} (raw {pt:?}) hook {us:.1}us"),
+                                None if log::trace_enabled() => {
+                                    log::info!("hold {from:?} at {to:?} (raw {pt:?}) hook {us:.1}us")
+                                }
+                                None => {}
                             }
                         }
                         return LRESULT(1); // swallow the original move

@@ -11,7 +11,7 @@ significant_drop_tightening = "warn"
 
 [package]
 name = "seam"
-version = "0.13.0"
+version = "0.14.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Line up your screens on Windows 11 so the pointer crosses where they physically meet."

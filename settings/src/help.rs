@@ -600,6 +600,9 @@ pub const TOPICS: &[Topic] = &[
                 "**Put apps in place when they open** sends an app of the workspace in use to its place once, a moment after you open it yourself.",
             ),
             Text(
+                "An app that updates itself into a new folder, such as Discord, or a Store app such as Terminal, is still found after an update. A switch moves its window, or starts the version that is installed now, and the row is changed to that version. A row from a synced settings folder keeps the path it was saved with.",
+            ),
+            Text(
                 "**Remember folders and pages** is off until you turn it on. Then a capture also saves the folder each Explorer window shows and the page each browser shows, and a switch that starts the app opens it there. An app that's already open is never sent anywhere. Only folders on this PC's own drives (not mapped ones) and http or https pages are kept. Private windows are skipped when their title says so. Export leaves them out, and import drops them. With it off, nothing is read, and **Forget saved folders and pages** removes the ones saved.",
             ),
             Text(
@@ -710,7 +713,7 @@ pub const TOPICS: &[Topic] = &[
                 "**Offer my last session** keeps a hidden last session for each desk: which apps are where, and which are pinned. At sign-in Seam asks whether to restore it. A click puts the windows back in their zones and pins them again. Nothing starts without the click.",
             ),
             Text(
-                "**Open a workspace** switches to the workspace you pick, like any workspace switch. **Ask first** is on by default: Seam shows \"Open <workspace>? Click to open\" and waits for the click. Off, it switches about 10 seconds after the taskbar is up. If a full-screen app is in front it waits, up to 3 minutes after Seam starts. A pause by hand cancels it. It acts on the desk that is current then.",
+                "**Open a workspace** switches to the workspace you pick, like any workspace switch. **Ask first** is on by default: Seam shows \"Open <workspace>? Click to open\" and waits for the click. Off, it switches about 10 seconds after the taskbar is up. If a full-screen app is in front it waits, up to 3 minutes after Seam starts. A pause by hand cancels it. It acts on the desk that is current then. An app Windows starts by itself at sign-in gets up to a minute after Seam starts to show its window: Seam starts the other apps first, and starts that one only if it hasn't shown up by then.",
             ),
             Text(
                 "**Who reopens the apps** picks **Windows**, where Seam puts each window back as it appears, or **Seam**, where Seam starts the missing apps itself.",

@@ -4,6 +4,21 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-12
+
+### Added
+
+- **Seam waits for the apps Windows starts at sign-in.** When **Open a workspace** switches at sign-in, an app of the workspace that Windows starts by itself (from Startup apps, the Run keys or a Startup folder, and turned on there) is no longer started twice or reported as not installed. Seam starts the other apps first, then waits until a minute after it started for that app's window, and starts it only if it hasn't shown up. **Esc** or a click on the notice stops the wait. A switch you make yourself never waits.
+- **Rows keep up with app updates.** After a switch finds an app at a newer version, its row is changed to the path installed now and the log says "row updated to the installed version". A Store app with a desktop window, such as Terminal, Notepad or Wave Link, gets its app ID saved from the running app. Rows from a synced settings folder are left as saved, so other PCs see no change.
+
+### Changed
+
+- **The debug log stays small.** `seam.log` moves to `seam.log.1` at 5 MiB and starts again, so at most two files are kept. The line for every window move while you drag or snap is only written with `seam.exe --log-trace` or `SEAM_LOG=2`. A workspace switch logs each app it skipped and why.
+
+### Fixed
+
+- **Apps that update into a new folder are found again.** A workspace saved with Discord at `app-1.0.9267` said "Discord isn't installed" once Discord had updated, even while it was running. Seam now treats any install folder that carries a version (`app-1.2.3`, `1.2.3`, `v1.2`, a Store app's `WindowsApps\Name_1.2.3.0_x64__publisher`) as the same app, for switches, Put windows back, capture, Update from screen and the **Now** column, and starts the version installed now. A Store app whose saved version is gone starts through its package.
+
 ## [0.13.0] - 2026-12-10
 
 ### Added

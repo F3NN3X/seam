@@ -15,7 +15,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
-use windows::Win32::Storage::Packaging::Appx::GetPackageFamilyName;
+use windows::Win32::Storage::Packaging::Appx::{
+    GetPackageFamilyName, GetPackagePathByFullName, GetPackagesByPackageFamily,
+};
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -602,6 +604,43 @@ pub fn package_family_of(pid: u32) -> Option<String> {
         let found = GetPackageFamilyName(process, &mut len, Some(PWSTR(buf.as_mut_ptr())));
         let _ = CloseHandle(process);
         (found == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1)]))
+    }
+}
+
+/// The folders a Store app's package family is installed in now, or none if it isn't.
+pub fn package_folders(family: &str) -> Vec<String> {
+    let family: Vec<u16> = family.encode_utf16().chain(std::iter::once(0)).collect();
+    let family = PCWSTR(family.as_ptr());
+    unsafe {
+        let (mut count, mut size) = (0u32, 0u32);
+        // The first call only measures: it fails for want of room and says how much.
+        let _ = GetPackagesByPackageFamily(family, &mut count, None, &mut size, None);
+        if count == 0 {
+            return Vec::new();
+        }
+        let (mut names, mut buf) = (vec![PWSTR::null(); count as usize], vec![0u16; size as usize]);
+        let listed = GetPackagesByPackageFamily(
+            family,
+            &mut count,
+            Some(names.as_mut_ptr()),
+            &mut size,
+            Some(PWSTR(buf.as_mut_ptr())),
+        );
+        if listed != ERROR_SUCCESS {
+            return Vec::new();
+        }
+        names
+            .iter()
+            .take(count as usize)
+            .filter_map(|name| {
+                let mut len = 0u32;
+                let _ = GetPackagePathByFullName(PCWSTR(name.0), &mut len, None);
+                let mut path = vec![0u16; len as usize];
+                let found = GetPackagePathByFullName(PCWSTR(name.0), &mut len, Some(PWSTR(path.as_mut_ptr())));
+                (len > 0 && found == ERROR_SUCCESS)
+                    .then(|| String::from_utf16_lossy(&path[..(len as usize).saturating_sub(1)]))
+            })
+            .collect()
     }
 }
 

@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashSet, hash_map::RandomState};
 use std::hash::{BuildHasher, Hasher};
 use std::path::{Component, Path, Prefix};
 
+mod appx_manifest;
 mod assist;
 mod capture;
 mod close;
@@ -33,6 +34,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 
+pub use appx_manifest::application_id;
 pub use assist::{Edit, MAX_ASSISTANT_WORKSPACES, MAX_NAME, RowChange, checked_name, edited, survivors};
 pub use capture::{
     Added, Joined, add_window, checked_rows, checked_update, join_window, merge_capture, moved_rows, numbered,
@@ -43,7 +45,7 @@ pub use copy::{
     AfterScreens, CopyError, OfferFacts, after_screens, copy_between, copy_sources, copy_workspaces, map_screens,
     should_offer, sign_in_pending,
 };
-pub use exe_path::{newest_version, same_exe, split_version};
+pub use exe_path::{newest_version, same_exe, same_series, split_version, version_splits, windows_apps_split};
 pub use export::{
     Export, OpenWith, ScreenInfo, explorer_arg, has_places, import, open_with_for, page_of, safe_aumid, safe_exe,
     safe_folder, safe_open_with, safe_url, without_open_with, without_places,

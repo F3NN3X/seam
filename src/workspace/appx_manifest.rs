@@ -59,5 +59,9 @@ mod tests {
         assert_eq!(application_id(manifest, "a.exe"), Some("A"));
         assert_eq!(application_id("<Applications Executable=\"a.exe\" Id=\"X\">", "a.exe"), None);
         assert_eq!(application_id("", "a.exe"), None);
+        // A namespaced attribute isn't the one asked for.
+        let namespaced = r#"<Application Id="B" uap10:Executable="b.exe" Executable="c.exe">"#;
+        assert_eq!(application_id(namespaced, "b.exe"), None);
+        assert_eq!(application_id(namespaced, "c.exe"), Some("B"));
     }
 }

@@ -94,9 +94,10 @@ fn open_workspace(app: &mut App, chosen: &SignIn) -> bool {
     if unsafe { FindWindowW(w!("Shell_TrayWnd"), PCWSTR::null()) }.is_err() {
         return waiting(app, "the taskbar didn't appear");
     }
-    let up = app.sign_in_run.as_mut().map(|run| *run.shell_up.get_or_insert_with(Instant::now));
-    if up.is_some_and(|up| up.elapsed() >= SHELL_SETTLE) {
-        switch_to(app, &workspace.id);
+    let up = app.sign_in_run.as_mut().map(|run| (run.started, *run.shell_up.get_or_insert_with(Instant::now)));
+    if let Some((run_started, _)) = up.filter(|(_, up)| up.elapsed() >= SHELL_SETTLE) {
+        let via = Via::local().signing_in(run_started);
+        switch_to(app, &workspace.id, via);
         return true;
     }
     waiting(app, "Windows was still settling")
@@ -113,7 +114,7 @@ pub(super) fn open_offered(app: &mut App) {
     } else if !desk_workspaces(app).iter().any(|w| w.id == id) {
         log::info!("sign-in workspace: the workspace is gone, so nothing opens");
     } else {
-        switch_to(app, &id);
+        switch_to(app, &id, Via::local());
     }
 }
 
@@ -133,8 +134,8 @@ pub(super) fn cancel_sign_in(app: &mut App) {
     }
 }
 
-fn switch_to(app: &mut App, id: &str) {
-    if let Err(e) = start_switch(app, Some(id), None, false, Via::local()) {
+fn switch_to(app: &mut App, id: &str, via: Via) {
+    if let Err(e) = start_switch(app, Some(id), None, false, via) {
         log::info!("sign-in workspace: {}", e.message);
     }
 }

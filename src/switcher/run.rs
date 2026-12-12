@@ -31,6 +31,9 @@ pub struct SwitchJob {
     pub away: Vec<String>,
     /// Windows another screen's workspace holds, which this switch never claims (D783).
     pub held: HashSet<isize>,
+    /// Sign-in asked for it, when Seam started: an app Windows starts at sign-in is waited for
+    /// before the switch starts it.
+    pub signed_in: Option<Instant>,
 }
 
 /// How a switch went: what the event says.
@@ -222,6 +225,7 @@ fn run_switch(job: &SwitchJob, mine: u64) -> Option<Switched> {
         other_app: job.other_app,
         away: &job.away,
         held: &job.held,
+        signed_in: job.signed_in,
     };
     let mut tally = Tally::default();
     let mut procs = Procs::new();
@@ -431,8 +435,21 @@ fn place_then_start(run: &Run, mine: u64, waits: &mut Waits, starts: &mut Starts
         let (app, kind) = (app_name(&ws.windows[i]), usable_place(&ws.windows[i]).map_or("place", place_kind));
         log::info!("{app}: its window was closed, starting on its saved {kind}");
     }
-    if !starting.is_empty() {
-        run_stages(run, mine, &starting, waits, starts, tally)?;
+    // At sign-in, an app Windows starts itself waits until the others have started.
+    let (now, late) = startup::split(run, &starting);
+    if !now.is_empty() {
+        run_stages(run, mine, &now, waits, starts, tally)?;
+    }
+    if tally.cancelled {
+        // The user stopped the switch: the rows that waited for Windows weren't started either.
+        for &i in &late {
+            tally.skipped.push(Skip::row(i, &ws.windows[i], CANCELLED));
+            if run.bound[i].is_some() {
+                unbind(&ws.id, i);
+            }
+        }
+    } else if !late.is_empty() {
+        startup::wait_then_start(run, mine, &late, waits, starts, tally)?;
     }
     // An app this switch doesn't start and that has no window is reported when its
     // program still runs, closed to the tray.

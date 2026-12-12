@@ -53,17 +53,24 @@ pub(super) struct Via {
     pub from_panel: bool,
     /// An API client other than the Seam window asked, so no startup command runs (D737).
     pub other_app: bool,
+    /// Sign-in asks, when Seam started: an app Windows starts at sign-in is waited for.
+    pub signed_in: Option<Instant>,
 }
 
 impl Via {
     /// The tray's own menu, a shortcut, sign-in or a restore: Seam itself asks.
     pub fn local() -> Via {
-        Via { put_back: false, from_panel: false, other_app: false }
+        Via { put_back: false, from_panel: false, other_app: false, signed_in: None }
     }
 
     /// An API request: the Seam window, or else another app.
     pub fn api(from_panel: bool) -> Via {
-        Via { put_back: false, from_panel, other_app: !from_panel }
+        Via { put_back: false, from_panel, other_app: !from_panel, signed_in: None }
+    }
+
+    /// The same, as sign-in asks for it, with Seam's start.
+    pub fn signing_in(self, since: Instant) -> Via {
+        Via { signed_in: Some(since), ..self }
     }
 
     /// The same, as Snap back.
@@ -293,7 +300,7 @@ fn switch_windows(
     let (pins_stay, size_mode) = (app.cfg.windows.pins_stay_on_switch, app.cfg.window_size_on_move);
     // The last session never saves a folder or page, so it never opens one either.
     let places = app.cfg.workspaces_remember_places && workspace.id != SESSION_ID;
-    let Via { put_back, from_panel, other_app } = via;
+    let Via { put_back, from_panel, other_app, signed_in } = via;
     let job = SwitchJob {
         owner,
         workspace,
@@ -309,6 +316,7 @@ fn switch_windows(
         other_app,
         away,
         held,
+        signed_in,
     };
     if switcher::switch(job) {
         Ok(match number {

@@ -31,6 +31,9 @@ pub struct SwitchJob {
     pub away: Vec<String>,
     /// Windows another screen's workspace holds, which this switch never claims (D783).
     pub held: HashSet<isize>,
+    /// Sign-in asked for it, when Seam started: an app Windows starts at sign-in is waited for
+    /// before the switch starts it.
+    pub signed_in: Option<Instant>,
 }
 
 /// How a switch went: what the event says.
@@ -222,6 +225,7 @@ fn run_switch(job: &SwitchJob, mine: u64) -> Option<Switched> {
         other_app: job.other_app,
         away: &job.away,
         held: &job.held,
+        signed_in: job.signed_in,
     };
     let mut tally = Tally::default();
     let mut procs = Procs::new();
@@ -432,6 +436,7 @@ fn place_then_start(run: &Run, mine: u64, waits: &mut Waits, starts: &mut Starts
         log::info!("{app}: its window was closed, starting on its saved {kind}");
     }
     if !starting.is_empty() {
+        wait_for_startup(run, &starting)?;
         run_stages(run, mine, &starting, waits, starts, tally)?;
     }
     // An app this switch doesn't start and that has no window is reported when its

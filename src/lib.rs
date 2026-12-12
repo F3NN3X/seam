@@ -54,6 +54,8 @@ pub mod restart_apps;
 #[cfg(windows)]
 pub mod seal;
 #[cfg(windows)]
+pub mod startup_apps;
+#[cfg(windows)]
 pub mod tray;
 #[cfg(windows)]
 pub mod winutil;

@@ -1495,15 +1495,17 @@ fn a_row_without_an_aumid_still_matches_a_window_that_has_one() {
 fn a_row_is_refreshed_only_where_it_is_stale() {
     let old = r"C:\Users\a\AppData\Local\Discord\app-1.0.9100\Discord.exe";
     let new = r"C:\Users\a\AppData\Local\Discord\app-1.0.9200\Discord.exe";
-    assert_eq!(refresh_row(old, None, old, None), None);
-    assert_eq!(refresh_row(old, None, &old.to_uppercase(), None), None);
+    assert_eq!(refresh_row(old, None, old, (None, false)), None);
+    assert_eq!(refresh_row(old, None, &old.to_uppercase(), (None, false)), None);
     let moved = Refresh { exe: Some(new.into()), aumid: None };
-    assert_eq!(refresh_row(old, None, new, None), Some(moved));
+    assert_eq!(refresh_row(old, None, new, (None, false)), Some(moved));
     let named = Refresh { exe: None, aumid: Some("A!B".into()) };
-    assert_eq!(refresh_row(old, None, old, Some("A!B")), Some(named));
+    assert_eq!(refresh_row(old, None, old, (Some("A!B"), true)), Some(named));
     let both = Refresh { exe: Some(new.into()), aumid: Some("A!B".into()) };
-    assert_eq!(refresh_row(old, None, new, Some("A!B")), Some(both));
+    assert_eq!(refresh_row(old, None, new, (Some("A!B"), true)), Some(both));
+    // A window's own AUMID, a PWA's, is never taken: only the process's.
+    assert_eq!(refresh_row(old, None, old, (Some("Chrome._crx_x"), false)), None);
     // An AUMID the row has is never replaced, and another app is never touched.
-    assert_eq!(refresh_row(old, Some("A!B"), old, Some("C!D")), None);
-    assert_eq!(refresh_row(old, None, r"C:\Other\Other.exe", Some("A!B")), None);
+    assert_eq!(refresh_row(old, Some("A!B"), old, (Some("C!D"), true)), None);
+    assert_eq!(refresh_row(old, None, r"C:\Other\Other.exe", (Some("A!B"), true)), None);
 }

@@ -45,12 +45,19 @@ pub struct Refresh {
 
 /// What a row saved as (`exe`, `aumid`) should become, given the window it matched, or `None`
 /// if it is right as it is. Only the same app is touched, and an AUMID the row has is kept.
-pub fn refresh_row(exe: &str, aumid: Option<&str>, win_exe: &str, win_aumid: Option<&str>) -> Option<Refresh> {
+/// The AUMID is taken only when it is the process's (`from_process`): one the window has of its
+/// own, a PWA's, would bind a browser row to that one app.
+pub fn refresh_row(
+    exe: &str,
+    aumid: Option<&str>,
+    win_exe: &str,
+    (win_aumid, from_process): (Option<&str>, bool),
+) -> Option<Refresh> {
     if !same_exe(exe, win_exe) {
         return None;
     }
     let exe = (!exe.eq_ignore_ascii_case(win_exe)).then(|| win_exe.to_string());
-    let aumid = win_aumid.filter(|_| aumid.is_none()).map(str::to_string);
+    let aumid = win_aumid.filter(|_| aumid.is_none() && from_process).map(str::to_string);
     (exe.is_some() || aumid.is_some()).then_some(Refresh { exe, aumid })
 }
 

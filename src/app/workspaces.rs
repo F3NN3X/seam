@@ -453,6 +453,11 @@ pub(super) fn switched(app: &mut App) {
 /// exe and AUMID, so the next match and the next start use them. A row edited since stays as it is.
 pub(super) fn refreshed(app: &mut App) {
     let list = switcher::take_refreshed();
+    // In a settings folder, a row's exe and AUMID are part of what other PCs know it by (their
+    // approval and sealed commands), so only a local config rewrites them.
+    if seam::config::folder::state() != seam::config::folder::FolderState::Local {
+        return;
+    }
     let Some(desk) = app.cfg.desks.get_mut(&app.sig) else { return };
     let mut changed = false;
     for r in list {

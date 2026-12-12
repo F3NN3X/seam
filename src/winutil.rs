@@ -692,7 +692,7 @@ pub fn app_id(h: HWND, process: impl FnOnce() -> Option<String>) -> Option<Strin
 }
 
 /// The window's own AppUserModelID, if it has one.
-fn aumid(h: HWND) -> Option<String> {
+pub fn aumid(h: HWND) -> Option<String> {
     unsafe {
         let store: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
         let value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;

@@ -120,11 +120,11 @@ pub fn place_opened(live: &LiveWorkspace, hwnd: isize) -> Option<String> {
     let cand = std::slice::from_ref(&seen.cand);
     let hit = workspace::assign_bound(&rules, cand, &bound, &elsewhere).iter().position(Option::is_some)?;
     let (row, rule) = (free[hit], &ws.windows[free[hit]]);
-    keep(refresh_of(ws, row, &seen.cand).into_iter().collect());
     let app = app_name(rule);
     let geos = geometry(&live.screens, live.gap);
     let moved = move_opened(h, rule, &geos, live.size_mode, ws.show_all);
     winutil::set_ws_stamp(h, key, row);
+    keep(refresh_of(ws, row, &seen.cand).into_iter().collect());
     let what = if moved { "placed" } else { "already in place" };
     Some(format!("{app} for row {}: {what} in {} ms", row + 1, started.elapsed().as_millis()))
 }

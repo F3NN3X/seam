@@ -31,7 +31,7 @@ pub(super) fn same_app(r: &Rule, w: &Candidate) -> bool {
     match (&r.aumid, &w.aumid) {
         (Some(a), Some(b)) => a == b,
         (Some(_), None) => false,
-        (None, _) => r.exe.eq_ignore_ascii_case(&w.exe),
+        (None, _) => same_exe(&r.exe, &w.exe),
     }
 }
 

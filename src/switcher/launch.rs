@@ -93,10 +93,26 @@ fn start_app(rule: &Rule, places: bool) -> Result<(), &'static str> {
     if !workspace::safe_exe(&rule.exe) || is_network_drive(&rule.exe) {
         return Err("refused");
     }
-    if !Path::new(&rule.exe).is_file() {
-        return Err("not installed");
-    }
-    shell_open(&rule.exe, None).then_some(()).ok_or("not installed")
+    let exe = current_exe(rule).ok_or("not installed")?;
+    shell_open(&exe, None).then_some(()).ok_or("not installed")
+}
+
+/// The row's program as it is installed now: the saved path when it's there, else the
+/// newest version of a Squirrel app that has moved to a new `app-<version>` folder. Only
+/// a program Seam would start from a drive of this PC.
+fn current_exe(rule: &Rule) -> Option<String> {
+    let exe = if Path::new(&rule.exe).is_file() {
+        rule.exe.clone()
+    } else {
+        let (above, _, below) = workspace::split_version(&rule.exe)?;
+        let names: Vec<String> =
+            std::fs::read_dir(above).ok()?.filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let newest = workspace::newest_version(&names, |n| Path::new(&format!("{above}{n}\\{below}")).is_file())?;
+        log::info!("{}: saved version is gone, starting {newest}", app_name(rule));
+        format!("{above}{newest}\\{below}")
+    };
+    (workspace::safe_exe(&exe) && !is_network_drive(&exe) && places::local_drive(&exe)).then_some(exe)
 }
 
 /// What the log calls a place: never the folder or page itself.
@@ -128,9 +144,9 @@ fn open_place(rule: &Rule, place: &Place, remember: bool) -> Result<(), &'static
             need(workspace::safe_url(url), "not a page Seam opens")?;
             need(workspace::safe_exe(&rule.exe), "the browser can't be started from there")?;
             need(!is_network_drive(&rule.exe), "the browser can't be started from there")?;
-            need(Path::new(&rule.exe).is_file(), "the browser isn't installed")?;
+            let exe = current_exe(rule).ok_or("the browser isn't installed")?;
             // A browser that runs already would open the page as a tab of a window it has.
-            need(shell_open(&rule.exe, Some(&places::new_window_args(rule, url))), "it didn't start")
+            need(shell_open(&exe, Some(&places::new_window_args(rule, url))), "it didn't start")
         }
     }
 }
@@ -162,10 +178,9 @@ fn open_with(rule: &Rule, target: &str) -> Result<(), &'static str> {
             if explorer && !Path::new(&path).is_dir() {
                 return refused("Explorer opens a folder here");
             }
-            if !workspace::safe_exe(&rule.exe) || is_network_drive(&rule.exe) || !Path::new(&rule.exe).is_file() {
-                return refused("the program can't be started from there");
-            }
-            match shell_open(&rule.exe, Some(&workspace::explorer_arg(&path))) {
+            let exe = current_exe(rule).filter(|_| workspace::safe_exe(&rule.exe) && !is_network_drive(&rule.exe));
+            let Some(exe) = exe else { return refused("the program can't be started from there") };
+            match shell_open(&exe, Some(&workspace::explorer_arg(&path))) {
                 true => Ok(()),
                 false => refused("it didn't start"),
             }
@@ -190,7 +205,7 @@ fn open_item(rule: &Rule, item: &Item, other_app: bool) -> Result<Option<&'stati
     // The program a Folder item or an editor starts, from a drive of this PC.
     let program = |rule: &Rule| {
         let there = workspace::safe_exe(&rule.exe) && !is_network_drive(&rule.exe) && places::local_drive(&rule.exe);
-        there && Path::new(&rule.exe).is_file()
+        current_exe(rule).filter(|_| there)
     };
     let folder_there = |folder: &str| places::local_drive(folder) && Path::new(folder).is_dir();
     match &item {
@@ -199,13 +214,13 @@ fn open_item(rule: &Rule, item: &Item, other_app: bool) -> Result<Option<&'stati
             false => refused("the folder isn't on this PC or is gone"),
         },
         Item::Editor { folder } => match (program(rule), folder_there(folder)) {
-            (true, true) => started(shell_open(&rule.exe, Some(&workspace::editor_args(folder)))),
-            (false, _) => refused("the editor can't be started from there"),
+            (Some(exe), true) => started(shell_open(&exe, Some(&workspace::editor_args(folder)))),
+            (None, _) => refused("the editor can't be started from there"),
             (_, false) => refused("the folder isn't on this PC or is gone"),
         },
         Item::Web { urls } => match (program(rule), workspace::web_args(&rule.exe, urls)) {
-            (true, Ok(args)) => started(shell_open(&rule.exe, Some(&args))),
-            (false, _) => refused("the browser can't be started from there"),
+            (Some(exe), Ok(args)) => started(shell_open(&exe, Some(&args))),
+            (None, _) => refused("the browser can't be started from there"),
             (_, Err(why)) => refused(why),
         },
         Item::Terminal { tabs } => {

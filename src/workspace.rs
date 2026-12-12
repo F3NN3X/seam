@@ -15,6 +15,7 @@ mod capture;
 mod close;
 mod copy;
 pub mod display;
+mod exe_path;
 mod export;
 mod geometry;
 mod items;
@@ -42,6 +43,7 @@ pub use copy::{
     AfterScreens, CopyError, OfferFacts, after_screens, copy_between, copy_sources, copy_workspaces, map_screens,
     should_offer, sign_in_pending,
 };
+pub use exe_path::{newest_version, same_exe, split_version};
 pub use export::{
     Export, OpenWith, ScreenInfo, explorer_arg, has_places, import, open_with_for, page_of, safe_aumid, safe_exe,
     safe_folder, safe_open_with, safe_url, without_open_with, without_places,

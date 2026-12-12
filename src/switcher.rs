@@ -219,7 +219,7 @@ impl Background {
         let running = running.get_or_insert_with(winutil::processes);
         let name = winutil::file_name(&rule.exe);
         let mut same_exe =
-            |pid: u32| proc_of(procs, pid).path.as_deref().is_some_and(|path| path.eq_ignore_ascii_case(&rule.exe));
+            |pid: u32| proc_of(procs, pid).path.as_deref().is_some_and(|path| workspace::same_exe(path, &rule.exe));
         if !rule.exe.is_empty() && running.iter().any(|(pid, n)| *n == name && same_exe(*pid)) {
             return true;
         }

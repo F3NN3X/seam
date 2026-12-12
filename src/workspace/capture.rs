@@ -66,7 +66,7 @@ pub struct Merged {
 /// Whether some window in `wins` is of the row's app: the same program, or the same AUMID.
 pub(super) fn app_open(row: &Rule, wins: &[&Candidate]) -> bool {
     wins.iter().any(|w| {
-        (!row.exe.is_empty() && w.exe.eq_ignore_ascii_case(&row.exe))
+        (!row.exe.is_empty() && same_exe(&w.exe, &row.exe))
             || row.aumid.as_ref().is_some_and(|a| w.aumid.as_ref() == Some(a))
     })
 }
@@ -376,7 +376,7 @@ pub fn checked_rows(
         // Only a capture finds a folder or page, so the editor can keep or drop one but not
         // set one, nor move one to another app's row.
         let place = rule.place.take();
-        let same_app = |o: &Rule| o.exe == rule.exe && (rule.class.is_empty() || o.class == rule.class);
+        let same_app = |o: &Rule| same_exe(&o.exe, &rule.exe) && (rule.class.is_empty() || o.class == rule.class);
         let kept = place.filter(|p| old.windows.iter().any(|o| same_app(o) && o.place.as_ref() == Some(p)));
         rule.place = kept;
         // What I typed, checked and stored as it's cleaned.

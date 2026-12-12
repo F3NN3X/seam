@@ -80,6 +80,10 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 show_window(HWND(wparam.0 as *mut _));
                 LRESULT(0)
             }
+            WM_APP_ROWS_REFRESHED => {
+                with_app(refreshed);
+                LRESULT(0)
+            }
             WM_APP_SENT => {
                 with_app(sent_to_join);
                 LRESULT(0)

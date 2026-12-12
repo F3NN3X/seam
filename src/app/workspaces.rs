@@ -393,6 +393,7 @@ fn apply_zones(app: &mut App, workspace: &Workspace, reach: &dyn Fn(&str) -> boo
 /// A switch finished: say which workspace is in use, and how it went.
 pub(super) fn switched(app: &mut App) {
     let Some(mut done) = switcher::take_switched() else { return };
+    refreshed(app);
     log::info!(
         "workspace {}: {} launched, {} placed, {} skipped",
         done.name,
@@ -445,6 +446,43 @@ pub(super) fn switched(app: &mut App) {
     app.put_back_queue = left_to_put_back(std::mem::take(&mut app.put_back_queue), done.cancelled);
     if let Some(Err(e)) = next_put_back(app) {
         log::info!("put windows back: {}", e.message);
+    }
+}
+
+/// Rows that matched a window of a newer version, or one with an AUMID they lacked, take its
+/// exe and AUMID, so the next match and the next start use them. A row edited since stays as it is.
+pub(super) fn refreshed(app: &mut App) {
+    let list = switcher::take_refreshed();
+    // In a settings folder, a row's exe and AUMID are part of what other PCs know it by (their
+    // approval and sealed commands), so only a local config rewrites them.
+    if seam::config::folder::state() != seam::config::folder::FolderState::Local {
+        return;
+    }
+    let Some(desk) = app.cfg.desks.get_mut(&app.sig) else { return };
+    let mut changed = false;
+    for r in list {
+        let row = desk
+            .workspaces
+            .iter_mut()
+            .find(|w| w["id"] == r.workspace.as_str())
+            .and_then(|w| w.get_mut("windows")?.get_mut(r.row)?.as_object_mut());
+        let Some(row) = row else { continue };
+        let saved = (row.get("exe").and_then(Value::as_str), row.get("aumid").and_then(Value::as_str));
+        if saved != (Some(r.was.0.as_str()), r.was.1.as_deref()) {
+            continue;
+        }
+        if let Some(exe) = r.now.exe {
+            row.insert("exe".into(), json!(exe));
+        }
+        if let Some(aumid) = r.now.aumid {
+            row.insert("aumid".into(), json!(aumid));
+        }
+        log::info!("{}: row updated to the installed version", r.app);
+        changed = true;
+    }
+    if changed {
+        persist(app);
+        sync_live(app);
     }
 }
 

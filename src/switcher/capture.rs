@@ -303,12 +303,12 @@ fn list_windows(
 fn away_candidates(away: Vec<HWND>, procs: &mut Procs) -> Vec<Candidate> {
     away.into_iter()
         .filter_map(|h| {
-            let path = proc_of(procs, winutil::process_id(h)).path.clone()?;
-            let exe = winutil::exe_path_from(h, path)?;
+            let proc = proc_of(procs, winutil::process_id(h));
+            let exe = winutil::exe_path_from(h, proc.path.clone()?)?;
             Some(Candidate {
                 hwnd: h.0 as isize,
                 exe,
-                aumid: winutil::aumid(h),
+                aumid: proc.app_id_of(h),
                 class: String::new(),
                 title: String::new(),
                 z: 0,

@@ -47,7 +47,7 @@ pub fn open_now(exclude: &[String]) -> Vec<(Rule, isize)> {
             if classify(&facts, &excluded) != Verdict::Capture {
                 continue;
             }
-            let aumid = winutil::aumid(h);
+            let aumid = winutil::app_id(h, || winutil::process_aumid(pid));
             let rule = Rule { exe, aumid, class: facts.class, title_hint: winutil::title(h), ..Rule::default() };
             open.push((rule, h.0 as isize));
         }

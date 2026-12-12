@@ -124,6 +124,7 @@ pub fn place_opened(live: &LiveWorkspace, hwnd: isize) -> Option<String> {
     let geos = geometry(&live.screens, live.gap);
     let moved = move_opened(h, rule, &geos, live.size_mode, ws.show_all);
     winutil::set_ws_stamp(h, key, row);
+    keep(refresh_of(ws, row, &seen.cand).into_iter().collect());
     let what = if moved { "placed" } else { "already in place" };
     Some(format!("{app} for row {}: {what} in {} ms", row + 1, started.elapsed().as_millis()))
 }

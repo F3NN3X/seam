@@ -35,6 +35,32 @@ pub(super) fn same_app(r: &Rule, w: &Candidate) -> bool {
     }
 }
 
+/// What a matched row takes from its window: the exe, when the app moved to a newer version
+/// folder, and the AUMID, when the row had none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refresh {
+    pub exe: Option<String>,
+    pub aumid: Option<String>,
+}
+
+/// What a row saved as (`exe`, `aumid`) should become, given the window it matched, or `None`
+/// if it is right as it is. Only the same app is touched, and an AUMID the row has is kept.
+/// The AUMID is taken only when it is the process's (`from_process`): one the window has of its
+/// own, a PWA's, would bind a browser row to that one app.
+pub fn refresh_row(
+    exe: &str,
+    aumid: Option<&str>,
+    win_exe: &str,
+    (win_aumid, from_process): (Option<&str>, bool),
+) -> Option<Refresh> {
+    if !same_exe(exe, win_exe) {
+        return None;
+    }
+    let exe = (!exe.eq_ignore_ascii_case(win_exe)).then(|| win_exe.to_string());
+    let aumid = win_aumid.filter(|_| aumid.is_none() && from_process).map(str::to_string);
+    (exe.is_some() || aumid.is_some()).then_some(Refresh { exe, aumid })
+}
+
 /// The best window not taken yet, among those `allowed`, for the rule, which then takes it.
 fn pick(r: &Rule, wins: &[Candidate], taken: &mut [bool], allowed: impl Fn(usize) -> bool) -> Option<isize> {
     let (i, w) = wins

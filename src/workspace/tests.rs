@@ -1483,3 +1483,29 @@ fn a_row_saved_on_an_old_version_gets_the_window_of_the_new_one() {
     let wins = [win(1, new, None, "Chrome_WidgetWin_1", "Discord", 0)];
     assert_eq!(assign(&rules, &wins), [Some(1)]);
 }
+
+#[test]
+fn a_row_without_an_aumid_still_matches_a_window_that_has_one() {
+    let rows = [rule(r"C:\Apps\wave.exe", None, "c", "t")];
+    let wins = [win(1, r"C:\Apps\wave.exe", Some("Elgato.WaveLink_abc!App"), "c", "t", 0)];
+    assert_eq!(assign(&rows, &wins), vec![Some(1)]);
+}
+
+#[test]
+fn a_row_is_refreshed_only_where_it_is_stale() {
+    let old = r"C:\Users\a\AppData\Local\Discord\app-1.0.9100\Discord.exe";
+    let new = r"C:\Users\a\AppData\Local\Discord\app-1.0.9200\Discord.exe";
+    assert_eq!(refresh_row(old, None, old, (None, false)), None);
+    assert_eq!(refresh_row(old, None, &old.to_uppercase(), (None, false)), None);
+    let moved = Refresh { exe: Some(new.into()), aumid: None };
+    assert_eq!(refresh_row(old, None, new, (None, false)), Some(moved));
+    let named = Refresh { exe: None, aumid: Some("A!B".into()) };
+    assert_eq!(refresh_row(old, None, old, (Some("A!B"), true)), Some(named));
+    let both = Refresh { exe: Some(new.into()), aumid: Some("A!B".into()) };
+    assert_eq!(refresh_row(old, None, new, (Some("A!B"), true)), Some(both));
+    // A window's own AUMID, a PWA's, is never taken: only the process's.
+    assert_eq!(refresh_row(old, None, old, (Some("Chrome._crx_x"), false)), None);
+    // An AUMID the row has is never replaced, and another app is never touched.
+    assert_eq!(refresh_row(old, Some("A!B"), old, (Some("C!D"), true)), None);
+    assert_eq!(refresh_row(old, None, r"C:\Other\Other.exe", (Some("A!B"), true)), None);
+}

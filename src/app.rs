@@ -39,7 +39,7 @@ use crate::snap::{self, WM_APP_REFIT, WM_APP_REFIT_DONE, WM_APP_SNAP_BLOCKED};
 use crate::standby::{self, WM_APP_STANDBY};
 use crate::switcher::{
     self, AppRules, CaptureJob, LiveWorkspace, Screen as SwitchScreen, SwitchJob, WM_APP_CAPTURED, WM_APP_CLOSED,
-    WM_APP_SESSION, WM_APP_SWITCH_STARTED, WM_APP_SWITCH_STARTING, WM_APP_SWITCHED,
+    WM_APP_ROWS_REFRESHED, WM_APP_SESSION, WM_APP_SWITCH_STARTED, WM_APP_SWITCH_STARTING, WM_APP_SWITCHED,
 };
 use crate::tray::{CLASS, WM_APP_API, WM_APP_LINEUP, WM_APP_WINDOWS_CHANGED};
 use crate::wm::{Pinned, WM_APP_WS_MOVED};
@@ -110,9 +110,9 @@ use workspaces::{WM_APP_DISPLAY_SET, capture_display, desk_connected, display_se
 use workspaces::{Which, create_workspace, edit_workspace, start_add_window, start_group, window_planned};
 use workspaces::{
     apply_hotkeys, aside, capture_job, captured, choose_in_use, desk_workspaces, detected_in_use, drift_checked,
-    drift_due, forget_deleted, live_of, migrate_hotkeys, other_wm_changed, quick_save, set_default, set_spotlight,
-    show_spotlight, snap_back, start_capture, start_focus_only, start_switch, start_switch_job, start_window,
-    switch_back, switched, sync_live, undo_quick_save, update_from_panel, ws_moved,
+    drift_due, forget_deleted, live_of, migrate_hotkeys, other_wm_changed, quick_save, refreshed, set_default,
+    set_spotlight, show_spotlight, snap_back, start_capture, start_focus_only, start_switch, start_switch_job,
+    start_window, switch_back, switched, sync_live, undo_quick_save, update_from_panel, ws_moved,
 };
 use workspaces::{in_use_ids, meant, next_put_back, put_back_all, switch_back_id};
 use workspaces::{last_switch, open_switched, sent_to_join, started, starting, starting_due};

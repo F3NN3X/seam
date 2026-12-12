@@ -274,6 +274,8 @@ fn run_switch(job: &SwitchJob, mine: u64) -> Option<Switched> {
         tally.moves,
         tally.in_place
     );
+    // Rows of an app that was updated or got an AUMID take them from the window they matched.
+    refresh_matched(ws, &found, &known);
     let launched = starts.launched;
     let stacks = stacks_of(ws, &found);
     let (id, name, placed, skipped) = (ws.id.clone(), ws.name.clone(), tally.placed, tally.skipped);

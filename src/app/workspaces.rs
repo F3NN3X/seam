@@ -400,6 +400,9 @@ pub(super) fn switched(app: &mut App) {
         done.placed,
         done.skipped.len()
     );
+    for skip in &done.skipped {
+        log::info!("workspace {}: skipped {}, {}", done.name, skip.app, skip.reason);
+    }
     // The last session isn't a workspace anyone can pick, so it never shows as the one in use.
     if done.id != SESSION_ID {
         // Snap back of the desk-wide workspace left the screens that have their own: nothing changes hands.

@@ -1474,3 +1474,12 @@ fn counts_say_how_many_windows_moved_and_how_many_apps_are_not_open() {
     assert!(drifted(&mixed));
     assert!(!drifted(&rows(&[RowState::NotRunning, RowState::InPlace])));
 }
+
+#[test]
+fn a_row_saved_on_an_old_version_gets_the_window_of_the_new_one() {
+    let old = r"C:\Users\u\AppData\Local\Discord\app-1.0.9271\Discord.exe";
+    let new = r"C:\Users\u\AppData\Local\Discord\app-1.0.9273\Discord.exe";
+    let rules = [rule(old, None, "Chrome_WidgetWin_1", "")];
+    let wins = [win(1, new, None, "Chrome_WidgetWin_1", "Discord", 0)];
+    assert_eq!(assign(&rules, &wins), [Some(1)]);
+}

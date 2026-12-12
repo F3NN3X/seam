@@ -9,8 +9,7 @@ use crate::classify::brief_window;
 /// why. `elevated` says which windows run as administrator. A window with the same app
 /// and title as one above it starts unticked.
 pub fn ticks(rules: &[Rule], elevated: &[bool]) -> Vec<(bool, Option<&'static str>)> {
-    let same =
-        |a: &Rule, b: &Rule| a.title_hint == b.title_hint && (a.exe.eq_ignore_ascii_case(&b.exe) && a.aumid == b.aumid);
+    let same = |a: &Rule, b: &Rule| a.title_hint == b.title_hint && (same_exe(&a.exe, &b.exe) && a.aumid == b.aumid);
     let mut out: Vec<(bool, Option<&'static str>)> = Vec::with_capacity(rules.len());
     for (i, rule) in rules.iter().enumerate() {
         // Only a window above that starts ticked is the one this copies, or the app would start out of the list.

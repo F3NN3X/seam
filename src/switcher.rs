@@ -16,10 +16,11 @@ use seam::stack;
 use seam::winutil;
 use seam::workspace::report::{CANCELLED, RUNS_IN_BACKGROUND, TOOK_TOO_LONG};
 use seam::workspace::{
-    self, Bound, Candidate, Item, OTHER_SCREEN, OpenWith, OtherWindows, Pin, Place, RowAction, RowState, RowStatus,
-    Rule, SCREEN_GONE, SESSION_ID, Shown, Target, WinState, Workspace,
+    self, Bound, Candidate, Item, OTHER_SCREEN, OpenWith, OtherWindows, Pin, Place, Refresh, RowAction, RowState,
+    RowStatus, Rule, SCREEN_GONE, SESSION_ID, Shown, Target, WinState, Workspace,
 };
 use seam::zones::{self, Rect, ZoneLayout};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Mutex;
@@ -39,6 +40,7 @@ mod capture;
 mod close;
 mod launch;
 mod place;
+mod refresh;
 mod rows;
 mod rules;
 mod run;
@@ -47,6 +49,7 @@ mod stages;
 use bind::{bind, bindings, bound_windows, match_reached, match_rows, unbind};
 use launch::{earlier_launch, launch, launch_key, note_launch, place_kind};
 use place::{destination, in_place, now_of, place_all, restack, to_focus};
+use refresh::{keep, refresh_matched, refresh_of};
 use rows::move_opened;
 use run::pin_again;
 use run::{begin_starting, end_starting, stopped};
@@ -58,6 +61,7 @@ pub use capture::{
     take_session, wait_session,
 };
 pub use close::{CloseJob, Done, Owned, Verb, restore, start as start_close, take_done};
+pub use refresh::take_refreshed;
 pub use rows::{LiveWorkspace, place_opened, row_window, status};
 pub use rules::{AppRules, closed_name, pin_by_rules, place_by_rule, reopen};
 pub use run::{Skip, Starting, SwitchJob, Switched, cancel, outside, switch, switching, take_starting, take_switched};
@@ -72,6 +76,8 @@ pub const WM_APP_SWITCH_STARTED: u32 = WM_APP + 44;
 pub const WM_APP_CLOSED: u32 = WM_APP + 42;
 /// A worker finished a capture.
 pub const WM_APP_CAPTURED: u32 = WM_APP + 17;
+/// Auto-apply matched a row to a window whose exe or AUMID the row doesn't have yet.
+pub const WM_APP_ROWS_REFRESHED: u32 = WM_APP + 55;
 /// A worker finished capturing the last session.
 pub const WM_APP_SESSION: u32 = WM_APP + 25;
 
@@ -190,18 +196,28 @@ fn stays(pin: usize, pins_stay: bool) -> bool {
 }
 
 /// What a capture or a switch knows about a process, read once per process ID.
-/// The AUMID isn't here: windows of one process can have different ones (PWAs).
+/// A window's own AUMID isn't here: windows of one process can have different ones (PWAs).
 struct Proc {
     path: Option<String>,
     elevated: bool,
+    /// The process's own AUMID, read when a window has none.
+    app_id: OnceCell<Option<String>>,
+}
+
+impl Proc {
+    fn app_id_of(&self, h: HWND) -> Option<String> {
+        winutil::app_id(h, || self.app_id.get_or_init(|| winutil::process_aumid(winutil::process_id(h))).clone())
+    }
 }
 
 type Procs = HashMap<u32, Proc>;
 
 fn proc_of(procs: &mut Procs, pid: u32) -> &Proc {
-    procs
-        .entry(pid)
-        .or_insert_with(|| Proc { path: winutil::exe_path_of(pid), elevated: winutil::elevated_over_us(pid) })
+    procs.entry(pid).or_insert_with(|| Proc {
+        path: winutil::exe_path_of(pid),
+        elevated: winutil::elevated_over_us(pid),
+        app_id: OnceCell::new(),
+    })
 }
 
 /// Whether an app with no window still runs, as one closed to the tray does. The
@@ -272,15 +288,8 @@ fn seen_of(
         skip(why, &facts);
         return None;
     }
-    let elevated = proc.elevated;
-    let cand = Candidate {
-        hwnd: h.0 as isize,
-        exe,
-        aumid: winutil::aumid(h),
-        class: facts.class,
-        title: winutil::title(h),
-        z,
-    };
+    let (elevated, aumid) = (proc.elevated, proc.app_id_of(h));
+    let cand = Candidate { hwnd: h.0 as isize, exe, aumid, class: facts.class, title: winutil::title(h), z };
     Some(Seen { cand, elevated, pin: winutil::pin_bits(h) })
 }
 

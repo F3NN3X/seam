@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::{
-    GetPackageFamilyName, GetPackagePathByFullName, GetPackagesByPackageFamily,
+    GetApplicationUserModelId, GetPackageFamilyName, GetPackagePathByFullName, GetPackagesByPackageFamily,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
@@ -672,8 +672,27 @@ pub fn exe_path_from(h: HWND, path: String) -> Option<String> {
     core.and_then(|c| exe_path_of(process_id(c))).or(Some(path))
 }
 
-/// The window's AppUserModelID, if it has one.
-pub fn aumid(h: HWND) -> Option<String> {
+/// The AppUserModelID of a Store app's process, or `None` for any other.
+pub fn process_aumid(pid: u32) -> Option<String> {
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 256];
+        let mut len = buf.len() as u32;
+        let found = GetApplicationUserModelId(process, &mut len, Some(PWSTR(buf.as_mut_ptr())));
+        let _ = CloseHandle(process);
+        (found == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&buf[..(len as usize).saturating_sub(1)]))
+    }
+}
+
+/// Who the window's app is: its own AppUserModelID, else its process's, which a Store desktop
+/// app has though its windows don't. The window's wins, as PWAs share a process. `process`
+/// reads the process's, so a caller that knows it already can skip the second look.
+pub fn app_id(h: HWND, process: impl FnOnce() -> Option<String>) -> Option<String> {
+    aumid(h).or_else(process)
+}
+
+/// The window's own AppUserModelID, if it has one.
+fn aumid(h: HWND) -> Option<String> {
     unsafe {
         let store: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
         let value = store.GetValue(&PKEY_AppUserModel_ID).ok()?;

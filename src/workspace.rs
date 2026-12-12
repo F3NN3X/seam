@@ -57,7 +57,7 @@ pub use items::{
     terminal_too_long, unbase64, unused_commands, web_args,
 };
 pub use join::{Join, join_target, owned_away};
-pub use matching::{Bound, Candidate, assign, assign_bound, assign_bound_all};
+pub use matching::{Bound, Candidate, Refresh, assign, assign_bound, assign_bound_all, refresh_row};
 pub use order::{MoveError, moved_to};
 pub use plan::{OTHER_SCREEN, RowAction, SCREEN_GONE, keeps_its_app, row_action, screen_gone, takes_part};
 pub use scope::{

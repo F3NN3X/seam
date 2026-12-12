@@ -81,7 +81,7 @@ impl Pinned {
     fn of(h: HWND, bits: usize) -> Pinned {
         Pinned {
             exe: winutil::exe_path(h).unwrap_or_default(),
-            aumid: winutil::aumid(h),
+            aumid: winutil::app_id(h, || winutil::process_aumid(winutil::process_id(h))),
             class: winutil::class_name(h),
             title: winutil::title(h),
             bits,

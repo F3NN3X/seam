@@ -287,6 +287,7 @@ fn work(jobs: Receiver<Job>) {
             let here = order.first().map(|l| &l.workspace);
             if let Some((what, live)) = &row {
                 log::info!("auto-apply {}: {what}", live.workspace.name);
+                rows_refreshed();
                 placed.push(live.workspace.id.clone());
             } else if let Some(set) = rules.as_ref().filter(|_| !owned)
                 && let Some(what) = switcher::place_by_rule(set, here, hwnd)
@@ -345,6 +346,9 @@ fn join_place(live: &LiveWorkspace, hwnd: isize) -> Option<String> {
     let before = winutil::ws_stamp(h);
     winutil::clear_ws_stamp(h);
     let placed = switcher::place_opened(live, hwnd);
+    if placed.is_some() {
+        rows_refreshed();
+    }
     if placed.is_none() {
         if let Some((key, row)) = before {
             winutil::set_ws_stamp(h, key, row);
@@ -352,6 +356,14 @@ fn join_place(live: &LiveWorkspace, hwnd: isize) -> Option<String> {
         log::info!("app rule: no free row of {} for a window of the app, so it stays", live.workspace.name);
     }
     placed
+}
+
+/// A placed window may have given its row a newer exe or an AUMID, which the tray saves.
+fn rows_refreshed() {
+    let owner = HWND(OWNER.load(Ordering::SeqCst) as *mut _);
+    unsafe {
+        let _ = PostMessageW(Some(owner), switcher::WM_APP_ROWS_REFRESHED, WPARAM(0), LPARAM(0));
+    }
 }
 
 fn detect_in_use(sig: &str, workspaces: &[LiveWorkspace]) {

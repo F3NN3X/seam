@@ -440,7 +440,15 @@ fn place_then_start(run: &Run, mine: u64, waits: &mut Waits, starts: &mut Starts
     if !now.is_empty() {
         run_stages(run, mine, &now, waits, starts, tally)?;
     }
-    if !late.is_empty() && !tally.cancelled {
+    if tally.cancelled {
+        // The user stopped the switch: the rows that waited for Windows weren't started either.
+        for &i in &late {
+            tally.skipped.push(Skip::row(i, &ws.windows[i], CANCELLED));
+            if run.bound[i].is_some() {
+                unbind(&ws.id, i);
+            }
+        }
+    } else if !late.is_empty() {
         startup::wait_then_start(run, mine, &late, waits, starts, tally)?;
     }
     // An app this switch doesn't start and that has no window is reported when its

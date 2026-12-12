@@ -116,9 +116,14 @@ pub(super) fn wait_then_start(
             end_starting(run, mine);
             counting = false;
             let rows = std::mem::take(&mut start);
+            // Only the rows given are waited for: the watched ones stay out of `starts` meanwhile.
+            let watched: Vec<(usize, Instant)> =
+                starts.waiting.iter().filter(|(i, _)| showing.iter().any(|(s, _)| s == i)).copied().collect();
+            starts.waiting.retain(|(i, _)| !watched.iter().any(|(w, _)| w == i));
             if run_stages(run, mine, &rows, waits, starts, tally).is_none() {
                 break None;
             }
+            starts.waiting.extend(watched);
             if pending.is_empty() && showing.is_empty() {
                 break Some(());
             }

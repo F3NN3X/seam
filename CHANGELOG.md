@@ -4,6 +4,12 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-13
+
+### Changed
+
+- **Updated Windows and network libraries.** Seam is built on a newer version of the Windows bindings it uses for screens, power settings and windows, and the libraries it uses for the update check and to verify downloads are updated. Nothing you see changes
+
 ## [0.14.0] - 2026-12-12
 
 ### Added

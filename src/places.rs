@@ -242,6 +242,6 @@ fn address_bar(hwnd: isize) -> Option<String> {
         let bar = uia.CreateAndCondition(&edit, &uia.CreateOrCondition(&chromium, &firefox).ok()?).ok()?;
         let found = root.FindFirst(TreeScope_Descendants, &bar).ok()?;
         let value = found.GetCurrentPropertyValue(UIA_ValueValuePropertyId).ok()?;
-        BSTR::try_from(&value).ok().map(|b| b.to_string())
+        BSTR::try_from(&value).ok().map(|b| b.display().to_string())
     }
 }

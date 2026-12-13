@@ -135,7 +135,7 @@ impl Drop for ExitWatch {
 
 /// The process of a verdict ended, on a thread of the pool: its verdict goes, so a
 /// process that gets its id isn't taken for it.
-unsafe extern "system" fn exited(context: *mut std::ffi::c_void, _: bool) {
+unsafe extern "system" fn exited(context: *mut std::ffi::c_void, _: u8) {
     let pid = context as usize as u32;
     VERDICTS.lock().unwrap_or_else(|e| e.into_inner()).retain(|v| v.pid != pid);
 }

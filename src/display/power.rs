@@ -22,16 +22,16 @@ fn active() -> Result<GUID, String> {
 
 fn battery() -> Result<bool, String> {
     let mut caps = SYSTEM_POWER_CAPABILITIES::default();
-    if !unsafe { GetPwrCapabilities(&mut caps) } {
+    if unsafe { GetPwrCapabilities(&mut caps) } == 0 {
         return Err("Windows doesn't say what this PC's power can do".into());
     }
-    Ok(caps.SystemBatteriesPresent)
+    Ok(caps.SystemBatteriesPresent != 0)
 }
 
 fn error(code: u32) -> Result<(), String> {
     match code {
         0 => Ok(()),
-        c => Err(windows::core::Error::from_hresult(windows::core::HRESULT::from_win32(c)).message()),
+        c => Err(windows::core::Error::from(windows::core::WIN32_ERROR(c)).message()),
     }
 }
 

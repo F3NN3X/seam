@@ -152,7 +152,7 @@ fn find(svc: &IWbemServices, class: &str, id: &str) -> Option<IWbemClassObject> 
         let o = row[0].take()?;
         let mut v = VARIANT::default();
         unsafe { o.Get(w!("InstanceName"), 0, &mut v, None, None) }.ok()?;
-        if BSTR::try_from(&v).is_ok_and(|s| s.to_string().to_uppercase().starts_with(id)) {
+        if BSTR::try_from(&v).is_ok_and(|s| s.display().to_string().to_uppercase().starts_with(id)) {
             return Some(o);
         }
     }

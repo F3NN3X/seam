@@ -227,6 +227,17 @@ A stack puts several windows in one zone, one on top, and a key brings the next 
 - Next and previous zone are still on the Shortcuts page and in the API. New installs give them no key, and an earlier `config.json` keeps the keys it has. Win+Alt+arrows aren't the move keys because some Windows builds hold them already.
 - If komorebi, GlazeWM or LeopardWM is running, Seam notices within 30 seconds and leaves placing windows to it: drag snapping, the zone keys, move and swap, and keeping windows in their zones are off, and the Zones and Windows pages say why. **Another window manager handles my windows** does the same for any other one. The pointer remap, Line Up, workspaces, focus keys and pins keep working.
 
+### Cycling windows
+
+**Next window of this app** and **Previous window of this app** go to another window of the app that has focus, across every screen. They have no key until you set one, and **Use suggested keys** fills them.
+
+- **Other desktops.** A window on another virtual desktop is included, and going to it takes Windows to that desktop.
+- **The order.** The first press goes to the window of the app you used last, and the presses after it go on round in that order, once each, back to where you began. A window pinned on top comes last in it. Wait a moment or change window yourself and the next press starts again from what you used last. Previous goes round the other way.
+- **What it passes over.** Windows that aren't responding, Seam's own and windows of apps that run as administrator, which Windows won't let Seam switch to. Seam says so once for each app.
+- **Settings.** On the Windows page, **Cycle windows of other workspaces** (off) adds the windows a workspace not in use holds, and **Include minimized windows** (on) restores a minimized window when the cycle goes to it.
+- **Stacks.** **Next window in stack** is a different key: it walks one zone. Going to a window in a stack's lower slot brings it to the top, and the stack's order stays.
+- **While Seam steps aside.** The keys let go while Seam is paused or steps aside for a game. `window.cycle` in the API goes on working.
+
 ### Pins and borders
 
 - **Pin window on top** keeps the focused window above the others until you press it again.
@@ -537,7 +548,7 @@ Yes, through the [local API](docs/api.md), which is what the Stream Deck plugin 
 | Ctrl+Shift+Alt+arrows | Focus the window that way |
 | Shift (while dragging) | Show the zones. Add Ctrl to cover several zones |
 | S (while zones show in a drag) | Stack the window on the one in the zone instead of swapping |
-| None until you set one | **Pause Seam**, **Show overview**, **Rotate windows**, **Rotate windows across screens**, **Reset sizes**, swap, grow, shrink, two thirds, tile, **Quick layout**, **Fit group to screen**, **Size menu**, next and previous zone, **Next window in stack**, **Previous window in stack**, **Float or tile this window**, **Free all windows**, the three pin keys, one capture key, **Snap back to this workspace**, **Switch back to the previous workspace**, **Save windows to the active workspace**, **Focus on this window**, **Spotlight**, and one key per workspace |
+| None until you set one | **Pause Seam**, **Show overview**, **Rotate windows**, **Rotate windows across screens**, **Reset sizes**, swap, grow, shrink, two thirds, tile, **Quick layout**, **Fit group to screen**, **Size menu**, next and previous zone, **Next window in stack**, **Previous window in stack**, **Next window of this app**, **Previous window of this app**, **Float or tile this window**, **Free all windows**, the three pin keys, one capture key, **Snap back to this workspace**, **Switch back to the previous workspace**, **Save windows to the active workspace**, **Focus on this window**, **Spotlight**, and one key per workspace |
 | None until you set one | **Jump to a screen**: a preview of every screen to put the pointer on one. It stays on while Seam steps aside or is paused |
 | None until you set one | **Find the pointer**: shows a ring or a dimmed screen where the pointer is. It stays on while Seam is paused, and is off while Seam steps aside for a game |
 | None until you set one | **Turn pointer wrap on or off**: wrap the pointer at the edges of the desk, or stop |

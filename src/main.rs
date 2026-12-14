@@ -16,6 +16,8 @@ mod app;
 #[cfg(windows)]
 mod arrange;
 #[cfg(windows)]
+mod cycle_win;
+#[cfg(windows)]
 mod dividers;
 #[cfg(windows)]
 mod dragkeys;

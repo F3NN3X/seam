@@ -1377,3 +1377,16 @@ fn an_old_config_has_wrap_off_and_no_wrap_key() {
     assert_eq!(on.pointer.wrap, PointerWrap { on: true, ..PointerWrap::default() });
     assert_eq!(on.pointer.glue_push_px, 60);
 }
+
+#[test]
+fn an_older_file_has_no_cycle_keys_and_the_default_cycle_settings() {
+    let old: Config = serde_json::from_str(r#"{"version": 2, "hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
+    assert_eq!((old.hotkeys.cycle_next.as_deref(), old.hotkeys.cycle_prev.as_deref()), (None, None));
+    assert!(!old.windows.cycle_other_workspaces);
+    assert!(old.windows.cycle_minimized);
+    let saved = serde_json::to_value(&old).unwrap();
+    assert!(saved["hotkeys"].get("cycle_next").is_none());
+    let some: Config = serde_json::from_str(r#"{"windows": {"cycle_minimized": false}}"#).unwrap();
+    assert!(!some.windows.cycle_minimized);
+    assert!(!some.windows.cycle_other_workspaces);
+}

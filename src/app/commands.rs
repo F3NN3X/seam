@@ -581,6 +581,10 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
             Ok((hwnd, position, windows)) => Ok(json!({ "hwnd": hwnd, "position": position, "windows": windows })),
             Err(why) => refused(why),
         },
+        Command::WindowCycle { back } => {
+            cycle::press(app, back);
+            Ok(json!({ "ok": true }))
+        }
         Command::SessionRestore => match saved_session(app) {
             Some(session) => restore_session(app, session.workspace()),
             None => Err(RpcError::new(api::NOT_FOUND, "No last session is saved for this desk")),

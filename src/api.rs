@@ -507,6 +507,11 @@ pub enum Command {
     /// `window.stack_cycle`: the next window of the focused window's stack goes on top,
     /// or the previous one with `false`.
     WindowStackCycle(bool),
+    /// `window.cycle`: go to the next window of the focused window's app, or the previous one
+    /// with `true`.
+    WindowCycle {
+        back: bool,
+    },
     /// `tiling.set`: smart tiling on or off on a screen for the virtual desktop in front,
     /// and its family. The screen's Line Up number, or the one under the pointer.
     TilingSet {

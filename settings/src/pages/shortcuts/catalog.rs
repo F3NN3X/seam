@@ -46,6 +46,8 @@ const PREFERRED: &[(&str, &str)] = &[
     ("jump", "Win+Shift+D"),
     ("locate", "Ctrl+Shift+Alt+G"),
     ("pointer_wrap", "Ctrl+Shift+Alt+E"),
+    ("cycle_next", "Ctrl+Shift+Alt+N"),
+    ("cycle_prev", "Ctrl+Shift+Alt+M"),
 ];
 
 /// The four sections of the page, which "In use" and "All" both list.
@@ -259,6 +261,8 @@ fn windows(keys: &Hotkeys, add: &mut impl FnMut(&str, &str, Option<&String>, usi
     let stacks = at(Group::Stacks);
     add("Next window in stack", "stack_next", keys.stack_next.as_ref(), 970, stacks);
     add("Previous window in stack", "stack_prev", keys.stack_prev.as_ref(), 971, stacks);
+    add("Next window of this app", "cycle_next", keys.cycle_next.as_ref(), 972, stacks);
+    add("Previous window of this app", "cycle_prev", keys.cycle_prev.as_ref(), 973, stacks);
     add("Float or tile this window", "float_tile", keys.float_tile.as_ref(), 980, sizes);
     add("Free all windows", "free_tiling", keys.free_tiling.as_ref(), 981, sizes);
     add("Show overview", "overview", keys.overview.as_ref(), 990, stacks);
@@ -351,6 +355,15 @@ mod tests {
             assert_ne!(seam::hotkey::parse(keys), wrap, "{keys}");
         }
         assert!(super::super::clash::conflict("Ctrl+Shift+Alt+E", "pointer_wrap", &[]).is_none());
+    }
+
+    #[test]
+    fn the_cycle_keys_have_suggested_keys_of_their_own_that_seam_reads() {
+        let of = |name: &str| PREFERRED.iter().find(|(action, _)| *action == name).map(|(_, keys)| *keys);
+        let (next, prev) = (of("cycle_next"), of("cycle_prev"));
+        assert!(next.and_then(seam::hotkey::parse).is_some() && prev.and_then(seam::hotkey::parse).is_some());
+        assert_ne!(next, prev);
+        assert_eq!(PREFERRED.iter().filter(|(_, keys)| Some(*keys) == next || Some(*keys) == prev).count(), 2);
     }
 
     #[test]

@@ -127,18 +127,41 @@ fn cancel(s: &mut State) {
 }
 
 /// The jump: the pointer goes to `to`, then the preview closes. When a clip held the pointer
-/// and is let go, the window under `to` comes to the front once the preview is hidden, so the
-/// preview is never the one found and the game doesn't clip the pointer again. Otherwise the
-/// window that had the focus gets it back.
+/// and is let go, the window under `to` comes to the front while the preview still is, its
+/// region already empty so it is never the window found; only then does it hide, so Windows
+/// never gives the game the focus back in between. A little later it looks once more whether
+/// the game clipped the pointer again. Otherwise the window that had the focus gets it back.
 fn go(s: &mut State, to: (i32, i32)) {
     let rects = s.rects();
     if pointer::jump(to, &rects, s.clip) && s.free_game_pointer {
-        hide(s);
+        clip_away(s.hwnd);
         pointer::bring_forward(to);
+        hide(s);
         pointer::settle(to, &rects);
+        s.settle = Some(to);
+        unsafe {
+            let _ = SetTimer(Some(s.hwnd), TIMER_SETTLE, SETTLE_MS, None);
+        }
     } else {
         cancel(s);
     }
+}
+
+/// The look a little after a jump: a clip back that keeps the pointer from where it went is
+/// let go of again.
+fn on_settle(hwnd: HWND) -> LRESULT {
+    let _ = unsafe { KillTimer(Some(hwnd), TIMER_SETTLE) };
+    with_state(|s| {
+        if let Some(to) = s.settle.take() {
+            pointer::settle(to, &s.rects());
+        }
+    });
+    LRESULT(0)
+}
+
+/// The state is borrowed by a call that came back into the window procedure.
+fn borrowed() -> bool {
+    STATE.with(|s| s.try_borrow_mut().is_err())
 }
 
 fn act(s: &mut State, action: jump::Action) -> bool {
@@ -176,7 +199,7 @@ fn on_key(vk: u16) -> bool {
     let Some(key) = key_of(VIRTUAL_KEY(vk)) else { return false };
     let shift = unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0;
     with_state(|s| {
-        let action = jump::on_key(&s.screens, s.here, s.marker, key, shift);
+        let action = jump::on_key(&s.screens, &s.all, s.here, s.marker, key, shift);
         act(s, action)
     })
     .unwrap_or(false)
@@ -311,6 +334,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 LRESULT(0)
             }
             // The mouse left the preview: the outline comes off.
+            // The mouse left the preview: the outline comes off, later if the state is busy.
             WM_MOUSELEAVE => {
                 with_state(|s| {
                     s.tracking = false;
@@ -318,6 +342,9 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                         redraw(s.hwnd);
                     }
                 });
+                if borrowed() {
+                    let _ = PostMessageW(Some(hwnd), WM_MOUSELEAVE, WPARAM(0), LPARAM(0));
+                }
                 LRESULT(0)
             }
             WM_RBUTTONDOWN => LRESULT(0),
@@ -335,6 +362,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             }
             WM_APP_JUMP_FRAME => on_frames(),
             WM_TIMER if wparam.0 == TIMER_FADE => on_fade(),
+            WM_TIMER if wparam.0 == TIMER_SETTLE => on_settle(hwnd),
             // It is sized for the screen it opens on, in that screen's pixels.
             WM_DPICHANGED => LRESULT(0),
             WM_DISPLAYCHANGE | WM_CLOSE => {
@@ -530,6 +558,7 @@ fn open(hwnd: HWND, spec: Spec) {
         hwnd,
         children,
         screens: spec.screens,
+        all: spec.all,
         preview,
         look,
         pics,
@@ -542,6 +571,7 @@ fn open(hwnd: HWND, spec: Spec) {
         before: if was { old.as_ref().map_or(before, |s| s.before) } else { before },
         clip: if was { old.and_then(|s| s.clip) } else { clip },
         tracking: false,
+        settle: None,
         free_game_pointer: spec.settings.free_game_pointer,
         animate: winver::animation_effects(),
         shown: was,

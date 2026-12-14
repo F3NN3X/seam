@@ -15,6 +15,10 @@ fn desk() -> Vec<Screen> {
     ]
 }
 
+fn rects_of(screens: &[Screen]) -> Vec<Rect> {
+    screens.iter().map(|s| s.rect).collect()
+}
+
 fn clip(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
     Rect { left, top, right, bottom }
 }
@@ -202,7 +206,7 @@ fn keys_pick_screens_by_number_main_and_order() {
         screen(3, Rect::new(2560, 0, 1920, 1080)),
     ];
     let jump = |i: usize| Action::Jump { screen: i, to: centre(screens[i].rect) };
-    let key = |here, k| on_key(&screens, here, None, k, false);
+    let key = |here, k| on_key(&screens, &rects_of(&screens), here, None, k, false);
     assert_eq!(key(0, Key::Escape), Action::Cancel);
     assert_eq!(key(0, Key::Number(3)), jump(2));
     assert_eq!(key(0, Key::Number(4)), Action::Nothing);
@@ -220,29 +224,45 @@ fn keys_pick_screens_by_number_main_and_order() {
 }
 
 #[test]
+fn a_mirrored_screen_number_key_goes_to_the_kept_screen() {
+    let r = Rect::new(0, 0, 1920, 1080);
+    let all = [r, Rect::new(1920, 0, 1920, 1080), r];
+    let kept = dedupe(vec![screen(1, all[0]), screen(2, all[1]), screen(3, all[2])]);
+    let jump = |i: usize| Action::Jump { screen: i, to: centre(kept[i].rect) };
+    assert_eq!(on_key(&kept, &all, 1, None, Key::Number(3), false), jump(0));
+    assert_eq!(on_key(&kept, &all, 0, None, Key::Number(2), false), jump(1));
+    assert_eq!(on_key(&kept, &all, 0, None, Key::Number(4), false), Action::Nothing);
+}
+
+#[test]
 fn a_desk_without_a_main_screen_ignores_p() {
     let screens = vec![screen(1, Rect::new(0, 0, 100, 100))];
-    assert_eq!(on_key(&screens, 0, None, Key::Main, false), Action::Nothing);
-    assert_eq!(on_key(&[], 0, None, Key::Right, false), Action::Nothing);
-    assert_eq!(on_key(&[], 0, None, Key::Escape, false), Action::Cancel);
+    assert_eq!(on_key(&screens, &rects_of(&screens), 0, None, Key::Main, false), Action::Nothing);
+    assert_eq!(on_key(&[], &[], 0, None, Key::Right, false), Action::Nothing);
+    assert_eq!(on_key(&[], &[], 0, None, Key::Escape, false), Action::Cancel);
 }
 
 #[test]
 fn shift_and_the_arrows_move_the_marker_within_its_screen() {
     let screens = desk();
     let r = screens[1].rect;
-    let Action::Mark(m) = on_key(&screens, 1, None, Key::Right, true) else { panic!("no marker") };
+    let Action::Mark(m) = on_key(&screens, &rects_of(&screens), 1, None, Key::Right, true) else { panic!("no marker") };
     assert_eq!(m, Marker { screen: 1, at: (1280 + 320, 720) });
-    let Action::Mark(m) = on_key(&screens, 1, Some(m), Key::Up, true) else { panic!("no marker") };
+    let Action::Mark(m) = on_key(&screens, &rects_of(&screens), 1, Some(m), Key::Up, true) else { panic!("no marker") };
     assert_eq!(m.at, (1600, 720 - 180));
     // Far past the edge, it stays 1 px inside, on the same screen.
     let mut m = m;
     for _ in 0..20 {
-        let Action::Mark(next) = on_key(&screens, 0, Some(m), Key::Right, true) else { panic!("no marker") };
+        let Action::Mark(next) = on_key(&screens, &rects_of(&screens), 0, Some(m), Key::Right, true) else {
+            panic!("no marker")
+        };
         m = next;
     }
     assert_eq!(m, Marker { screen: 1, at: (r.right - 2, 540) });
-    assert_eq!(on_key(&screens, 0, Some(m), Key::Enter, false), Action::Jump { screen: 1, to: m.at });
+    assert_eq!(
+        on_key(&screens, &rects_of(&screens), 0, Some(m), Key::Enter, false),
+        Action::Jump { screen: 1, to: m.at }
+    );
 }
 
 #[test]
@@ -450,7 +470,7 @@ proptest! {
         let mut here = start;
         let mut seen = Vec::new();
         for _ in 0..n {
-            let Action::Jump { screen, .. } = on_key(&screens, here, None, Key::Right, false) else {
+            let Action::Jump { screen, .. } = on_key(&screens, &rects_of(&screens), here, None, Key::Right, false) else {
                 return Err(TestCaseError::fail("no jump"));
             };
             seen.push(screen);
@@ -459,7 +479,7 @@ proptest! {
         prop_assert_eq!(here, start);
         seen.sort_unstable();
         prop_assert_eq!(seen, (0..n).collect::<Vec<_>>());
-        let Action::Jump { screen: back, .. } = on_key(&screens, (start + 1) % n, None, Key::Left, false) else {
+        let Action::Jump { screen: back, .. } = on_key(&screens, &rects_of(&screens), (start + 1) % n, None, Key::Left, false) else {
             return Err(TestCaseError::fail("no jump"));
         };
         prop_assert_eq!(back, start);
@@ -473,7 +493,7 @@ proptest! {
         let mut marker = None;
         for m in moves {
             let key = [Key::Left, Key::Right, Key::Up, Key::Down][usize::from(m)];
-            let Action::Mark(next) = on_key(&screens, 0, marker, key, true) else {
+            let Action::Mark(next) = on_key(&screens, &rects_of(&screens), 0, marker, key, true) else {
                 return Err(TestCaseError::fail("no marker"));
             };
             prop_assert_eq!(next.screen, 0);

@@ -32,7 +32,8 @@ pub(super) fn open_jump(app: &mut App, toggle: bool, from_api: bool) {
     if from_api && jump_win::is_open() {
         return;
     }
-    jump_win::show(jump_win::Spec { screens: screens(app), settings: app.cfg.jump.clone(), from_api, pressed });
+    let all = app.mons.iter().map(|m| m.rect).collect();
+    jump_win::show(jump_win::Spec { screens: screens(app), all, settings: app.cfg.jump.clone(), from_api, pressed });
 }
 
 /// A jump with no preview: to the middle of a screen, or to a desktop point kept 1 px

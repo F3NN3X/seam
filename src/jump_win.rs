@@ -47,6 +47,10 @@ const WM_APP_JUMP_CLOSE: u32 = WM_APP + 43;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Steps the crossfades on.
 const TIMER_FADE: usize = 1;
+/// Looks once more, a little after a jump that let go of a clip, whether the game clipped the
+/// pointer again as it lost the focus.
+const TIMER_SETTLE: usize = 2;
+const SETTLE_MS: u32 = 100;
 const FADE_STEP_MS: u32 = 15;
 /// How long a picture takes to fade in over its placeholder.
 const FADE_MS: u128 = 100;
@@ -60,6 +64,8 @@ const SCREEN_CLASS: PCWSTR = w!("SeamJumpScreen");
 pub struct Spec {
     /// The screens in Seam's order, mirrored ones left out.
     pub screens: Vec<jump::Screen>,
+    /// Every screen's rect in Seam's order, mirrors too, for their number keys.
+    pub all: Vec<Rect>,
     pub settings: JumpSettings,
     /// Opened from the API, which has to earn focus.
     pub from_api: bool,
@@ -73,6 +79,8 @@ struct State {
     /// One empty window per screen, for screen readers.
     children: Vec<HWND>,
     screens: Vec<jump::Screen>,
+    /// Every screen's rect, mirrors too.
+    all: Vec<Rect>,
     preview: Preview,
     look: draw::Look,
     /// Each screen's placeholder and picture.
@@ -90,6 +98,9 @@ struct State {
     before: isize,
     /// Windows tells it when the mouse leaves, to take the outline off.
     tracking: bool,
+    /// Where the last jump put the pointer, for the check after it that a game hasn't
+    /// clipped it again.
+    settle: Option<(i32, i32)>,
     free_game_pointer: bool,
     /// Windows' Animation effects are on, so pictures fade in.
     animate: bool,

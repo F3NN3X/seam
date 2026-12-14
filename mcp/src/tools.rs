@@ -155,7 +155,7 @@ pub const TOOLS: &[Tool] = &[
     Tool {
         name: "seam_jump",
         method: "pointer.jump",
-        about: "Put the mouse pointer on a screen: give screen for the middle of that screen, or x and y for a point on the desktop in physical pixels, which is kept on the nearest screen. It frees a pointer a game holds to its screen, but never changes the window in front. Answers the screen and point it went to.",
+        about: "Put the mouse pointer on a screen: give screen for the middle of that screen, or x and y for a point on the desktop in physical pixels, which is kept on the nearest screen. It moves the pointer and lets go of a clip that held it, but the window in front stays in front, so a game there may take the pointer back. Answers the screen and point it went to.",
         kind: Kind::Act,
         args: &[
             ("screen", "integer", "The screen's number, from 1, as seam_state lists it"),

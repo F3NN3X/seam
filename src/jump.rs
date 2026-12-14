@@ -278,12 +278,14 @@ pub enum Action {
     Mark(Marker),
 }
 
-/// What a key does in the preview. `here` is the index of the screen under the pointer,
-/// and `marker` the marker while there is one. A key that picks a screen lands on its
+/// What a key does in the preview. `screens` are the screens it shows and `all` every
+/// screen's rect in Seam's order, mirrors too, so a mirror's number goes to the screen kept in
+/// its place. `here` is the index of the screen under the pointer, and `marker` the marker
+/// while there is one. A key that picks a screen lands on its
 /// middle; Left and Right go to the previous and next screen in Seam's order, wrapping.
 /// With Shift the arrows move the marker an eighth of its screen, from the middle of the
 /// screen under the pointer at first, never off that screen; Enter goes to the marker.
-pub fn on_key(screens: &[Screen], here: usize, marker: Option<Marker>, key: Key, shift: bool) -> Action {
+pub fn on_key(screens: &[Screen], all: &[Rect], here: usize, marker: Option<Marker>, key: Key, shift: bool) -> Action {
     let n = screens.len();
     if n == 0 {
         return if key == Key::Escape { Action::Cancel } else { Action::Nothing };
@@ -292,7 +294,7 @@ pub fn on_key(screens: &[Screen], here: usize, marker: Option<Marker>, key: Key,
     let to = |i: usize| Action::Jump { screen: i, to: centre(screens[i].rect) };
     match (key, shift) {
         (Key::Escape, _) => Action::Cancel,
-        (Key::Number(k), _) => screens.iter().position(|s| s.number == k).map_or(Action::Nothing, to),
+        (Key::Number(k), _) => by_number(screens, all, k).map_or(Action::Nothing, to),
         (Key::Main, _) => screens.iter().position(|s| s.primary).map_or(Action::Nothing, to),
         (Key::Left | Key::Right | Key::Up | Key::Down, true) => {
             let m = marker

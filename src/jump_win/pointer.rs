@@ -91,15 +91,17 @@ fn ours(h: HWND) -> bool {
 }
 
 /// The top-level window under `to` comes to the front, unless it is one of Seam's. The
-/// preview is hidden by then, so it is never the one found.
+/// preview's region is empty by then, so it is never the one found.
 pub(super) fn bring_forward((x, y): (i32, i32)) {
     unsafe {
         let under = WindowFromPoint(POINT { x, y });
         if under.is_invalid() {
+            log::info!("jump: no window under the pointer to bring to the front");
             return;
         }
         let top = GetAncestor(under, GA_ROOT);
         if top.is_invalid() || ours(top) {
+            log::info!("jump: the window under the pointer is Seam's own, so none comes to the front");
             return;
         }
         if !SetForegroundWindow(top).as_bool() {

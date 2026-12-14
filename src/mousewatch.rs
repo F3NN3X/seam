@@ -1,10 +1,10 @@
 //! Where the pointer goes on the desk: resting it in an outer corner opens the
-//! overview, Win+wheel over a Scrolling screen scrolls its strip, and a shake or a click
-//! can show the locator or a ripple. A low-level mouse
+//! overview, Win+wheel over a Scrolling screen scrolls its strip, a shake or a click
+//! can show the locator or a ripple, and the wheel over the tray icon changes brightness. A low-level mouse
 //! hook on a thread of its own (the D204 pattern), in only while something wants it.
 //! The callback reads atomics, the buttons and the Win keys, keeps the rest's and the
 //! wheel's state and posts, and the thread times the rest. It swallows only a wheel
-//! turned with Win held over a Scrolling screen. A use that needs the pointer later adds
+//! turned with Win held over a Scrolling screen, and one turned over the tray icon. A use that needs the pointer later adds
 //! its own want to `configure`, and the hook is in while any is. `src/hook.rs` is left
 //! alone. While it is in, the thread wakes for a rest's timer, for a Win+wheel's key tap,
 //! and once a minute to look whether Windows took the hook out, and for nothing else.
@@ -16,6 +16,7 @@ use seam::desk::Mon;
 use seam::geom::Rect;
 use seam::locate::{Sensitivity, Shake};
 use std::cell::{Cell, RefCell};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
@@ -35,6 +36,10 @@ pub const WM_APP_CORNER: u32 = WM_APP + 40;
 /// Win+wheel over a Scrolling screen, one column's worth: wparam the way and when (`wheel_of`),
 /// lparam the point, x low and y high.
 pub const WM_APP_WHEEL: u32 = WM_APP + 41;
+
+/// The wheel turned over the tray icon, in notches: wparam the notches to raise brightness by, lowering as
+/// negative, as a signed word.
+pub const WM_APP_TRAY_WHEEL: u32 = WM_APP + 59;
 
 /// To the hook's thread: look at the rest again in wparam milliseconds.
 const MSG_WAIT: u32 = WM_APP + 1;
@@ -67,6 +72,9 @@ static WHEEL_COUNT: AtomicUsize = AtomicUsize::new(0);
 static SHAKE: AtomicU8 = AtomicU8::new(0);
 /// Left and right presses are told to the tray, for the ripple.
 static RIPPLE: AtomicBool = AtomicBool::new(false);
+/// The tray icon, left, top, right and bottom, while the wheel over it is wanted.
+static ICON: [AtomicI32; 4] = [const { AtomicI32::new(0) }; 4];
+static ICON_ON: AtomicBool = AtomicBool::new(false);
 /// Something wants the hook.
 static ON: AtomicBool = AtomicBool::new(false);
 /// Counts starts and stops: a hook whose generation is gone goes.
@@ -82,6 +90,8 @@ thread_local! {
     static CALLS: Cell<u64> = const { Cell::new(0) };
     /// The wheel turned with Win held and not yet a notch, so a touchpad scrolls a column a notch.
     static TURNED: Cell<i32> = const { Cell::new(0) };
+    /// The wheel turned over the tray icon and not yet a notch, so a touchpad changes brightness a notch at a time.
+    static ICON_TURNED: Cell<i32> = const { Cell::new(0) };
     /// A Start-suppressing tap was asked for while Win is down; it clears when Win comes up.
     static TAPPED: Cell<bool> = const { Cell::new(false) };
     /// The shake the pointer's moves make so far.
@@ -141,12 +151,143 @@ pub fn set_wheel(wheel: &[Rect]) {
         }
     }
     WHEEL_COUNT.store(wheel.len().min(MAX_SPOTS), Ordering::SeqCst);
-    want(
-        COUNT.load(Ordering::SeqCst) > 0
-            || !wheel.is_empty()
-            || SHAKE.load(Ordering::SeqCst) != 0
-            || RIPPLE.load(Ordering::SeqCst),
-    );
+    want(wanted());
+}
+
+/// The tray icon's rectangle while the wheel over it changes brightness, `None` while it doesn't. Puts the
+/// hook in or takes it out when that changes what is wanted. Cheap when nothing changed.
+fn set_icon(icon: Option<Spot>) {
+    ICON_ON.store(false, Ordering::SeqCst);
+    if let Some(spot) = icon {
+        for (cell, value) in ICON.iter().zip([spot.left, spot.top, spot.right, spot.bottom]) {
+            cell.store(value, Ordering::SeqCst);
+        }
+        ICON_ON.store(true, Ordering::SeqCst);
+    }
+    want(wanted());
+}
+
+/// Something needs the hook: the corner, a Scrolling screen, the tray icon, the shake or the ripple.
+fn wanted() -> bool {
+    COUNT.load(Ordering::SeqCst) > 0
+        || WHEEL_COUNT.load(Ordering::SeqCst) > 0
+        || ICON_ON.load(Ordering::SeqCst)
+        || SHAKE.load(Ordering::SeqCst) != 0
+        || RIPPLE.load(Ordering::SeqCst)
+}
+
+/// Where the shell has the tray icon, or `None` while it can't say (the taskbar is gone or the icon not
+/// added yet). With the icon in the hidden-icons flyout the shell answers with where the flyout's button is.
+pub fn icon_rect(owner: HWND) -> Option<Spot> {
+    let id = windows::Win32::UI::Shell::NOTIFYICONIDENTIFIER {
+        cbSize: std::mem::size_of::<windows::Win32::UI::Shell::NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: owner,
+        uID: 1,
+        ..Default::default()
+    };
+    let r = unsafe { windows::Win32::UI::Shell::Shell_NotifyIconGetRect(&id) }.ok()?;
+    (r.right > r.left && r.bottom > r.top).then_some(Spot {
+        left: r.left,
+        top: r.top,
+        right: r.right,
+        bottom: r.bottom,
+    })
+}
+
+/// Whether the point is in the tray icon's rectangle the hook was given, and the wheel over it is wanted.
+/// A window over the taskbar doesn't change that: `over_taskbar` says what is there.
+pub fn over_icon(pt: POINT) -> bool {
+    let [left, top, right, bottom] = [0, 1, 2, 3].map(|edge| ICON[edge].load(Ordering::Relaxed));
+    ICON_ON.load(Ordering::SeqCst) && Spot { left, top, right, bottom }.contains((pt.x, pt.y))
+}
+
+/// Whether the window under the point is the taskbar or the hidden-icons flyout, and not a game, a video or
+/// a window that covers the icon.
+pub fn over_taskbar(pt: POINT) -> bool {
+    unsafe {
+        let under = WindowFromPoint(pt);
+        if under.is_invalid() {
+            return false;
+        }
+        let root = GetAncestor(under, GA_ROOT);
+        let mut class = [0u16; 64];
+        let len = GetClassNameW(if root.is_invalid() { under } else { root }, &mut class);
+        len > 0 && rules::is_taskbar_class(&String::from_utf16_lossy(&class[..len as usize]))
+    }
+}
+
+/// Where the lookups for the tray icon's rectangle stand. The hook is given a rectangle only under this lock.
+struct Look {
+    /// Counts forced looks and `forget_icon`: a look that began under an older one doesn't write its answer.
+    generation: u64,
+    /// A look is running, off the tray thread, since the shell may be slow to answer.
+    running: bool,
+    /// A forced look came while one ran: another follows it.
+    again: bool,
+    /// The rectangle is wanted: set by the tray with the setting.
+    wanted: bool,
+}
+
+static LOOK: Mutex<Look> = Mutex::new(Look { generation: 0, running: false, again: false, wanted: false });
+
+fn look_state() -> std::sync::MutexGuard<'static, Look> {
+    LOOK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// When the last look began, by the tick clock.
+static LOOKED: AtomicU32 = AtomicU32::new(0);
+/// The least time between two looks that aren't forced.
+const LOOK_GAP_MS: u32 = 250;
+
+/// Look for the tray icon's rectangle off the tray thread, and give it to the hook. `force` skips the wait
+/// between looks, for a change of screens or settings, and makes a look that is running look again after it.
+pub fn look_for_icon(owner: HWND, force: bool) {
+    let now = unsafe { GetTickCount() };
+    let mut look = look_state();
+    look.wanted = true;
+    if !force && now.wrapping_sub(LOOKED.load(Ordering::SeqCst)) < LOOK_GAP_MS {
+        return;
+    }
+    if force {
+        look.generation += 1;
+    }
+    if look.running {
+        look.again |= force;
+        return;
+    }
+    look.running = true;
+    LOOKED.store(now, Ordering::SeqCst);
+    let owner = owner.0 as isize;
+    let spawned = std::thread::Builder::new().name("seam-tray-icon".into()).spawn(move || {
+        loop {
+            let began = look_state().generation;
+            let spot = icon_rect(HWND(owner as *mut _));
+            let again = {
+                let mut look = look_state();
+                if look.wanted && look.generation == began {
+                    set_icon(spot);
+                }
+                let again = std::mem::take(&mut look.again);
+                look.running = again;
+                again
+            };
+            if !again {
+                break;
+            }
+        }
+    });
+    if spawned.is_err() {
+        look.running = false;
+    }
+}
+
+/// The wheel over the tray icon isn't wanted: the hook leaves it alone, and a look that is running writes nothing.
+pub fn forget_icon() {
+    let mut look = look_state();
+    look.wanted = false;
+    look.generation += 1;
+    set_icon(None);
+    drop(look);
 }
 
 /// The hook in or out, as `on` says.
@@ -180,6 +321,7 @@ pub fn stop() {
     WHEEL_COUNT.store(0, Ordering::SeqCst);
     SHAKE.store(0, Ordering::SeqCst);
     RIPPLE.store(false, Ordering::SeqCst);
+    ICON_ON.store(false, Ordering::SeqCst);
     WANTED.fetch_add(1, Ordering::SeqCst);
     let open = OPEN.swap(0, Ordering::SeqCst);
     if open != 0 {
@@ -405,18 +547,40 @@ fn locate(kind: usize, pt: POINT) {
     }
 }
 
+/// A wheel turned over the tray icon: tell the tray the notches, which it sums for a moment before it asks
+/// the screens. Only a wheel over the icon is swallowed, and a tilt never. Whether it is swallowed.
+fn icon_wheel(msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
+    // The rectangle first, which is atomics; the window under the pointer is looked at only for a wheel there.
+    if msg != WM_MOUSEWHEEL || !over_icon(info.pt) || !over_taskbar(info.pt) {
+        ICON_TURNED.set(0);
+        return false;
+    }
+    let delta = i32::from((info.mouseData >> 16) as u16 as i16);
+    let (steps, turned) = rules::icon_notches(ICON_TURNED.get(), delta, NOTCH);
+    ICON_TURNED.set(turned);
+    if steps != 0 {
+        let owner = HWND(OWNER.load(Ordering::SeqCst) as *mut _);
+        unsafe {
+            let _ = PostMessageW(Some(owner), WM_APP_TRAY_WHEEL, WPARAM(steps as i16 as usize), LPARAM(0));
+        }
+    }
+    true
+}
+
 /// Follow the pointer in and out of the corner, and have the thread time a rest. Only a
-/// Win+wheel over a Scrolling screen is swallowed; everything else passes through.
+/// Win+wheel over a Scrolling screen and a wheel over the tray icon are swallowed; everything
+/// else passes through.
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         CALLS.set(CALLS.get() + 1);
         if code >= 0 {
             let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
             let msg = wparam.0 as u32;
-            if wheel(msg, info) {
+            // Every event is tracked, swallowed or not.
+            track(msg, info);
+            if wheel(msg, info) || icon_wheel(msg, info) {
                 return LRESULT(1);
             }
-            track(msg, info);
             let press = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
             if press || msg == WM_MOUSEMOVE {
                 let inside = in_corner(info.pt);

@@ -10,7 +10,7 @@ use crate::ui::{self, Choice};
 use gpui_kit::component::slider::Slider;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use seam::display::vcp::VCP_MUTE;
+use seam::display::vcp::{VCP_COLOR_TEMP, VCP_MUTE};
 use seam::display::{ControlView, code_name, known_value_name};
 
 /// The width of a Select in a row.
@@ -182,6 +182,12 @@ impl Quick {
         for code in &row.codes {
             rows.push(self.control(&row.id, *code, window, cx));
         }
+        if row.wake {
+            let id = row.id.clone();
+            let button = ui::secondary(ElementId::Name(format!("quick-wake-{id}").into()), "Wake screen", cx)
+                .on_click(cx.listener(move |this, _, window, cx| this.wake_screen(id.clone(), window, cx)));
+            rows.push(div().py(px(tokens::SPACE_8)).child(button).into_any_element());
+        }
         rows.extend(self.caption(Slot::Screen(row.id.clone()), p));
         if row.pair {
             let id = row.id.clone();
@@ -222,6 +228,13 @@ impl Quick {
             self.level_row("Strength", night_key(), "Night light strength", window, cx),
         ];
         rows.extend(self.caption(Slot::Night, p));
+        if self.rows.iter().any(|r| r.codes.contains(&VCP_COLOR_TEMP)) {
+            let line = text_style(div().py(px(tokens::SPACE_8)), tokens::CAPTION).text_color(p.text_secondary);
+            rows.push(
+                line.child("Night light and a screen's own color temperature both change how warm the picture looks")
+                    .into_any_element(),
+            );
+        }
         Some(group("Night light", rows, p))
     }
 

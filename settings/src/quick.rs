@@ -12,7 +12,7 @@ use model::{ScreenRow, Workspace};
 use seam::api::{CallError, Client};
 use seam::config::Config;
 use seam::display::nightlight::NightView;
-use seam::display::vcp::percent;
+use seam::display::vcp::{POWER_ON, VCP_POWER, percent};
 use seam::display::{BrightnessState, ControlView, DisplayState, ValuesView};
 use seam::quickpanel::{self, Screen};
 use serde_json::{Value, json};
@@ -20,11 +20,14 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 actions!(seam_quick, [Close]);
 
 const CONTEXT: &str = "SeamQuick";
+/// A move of the All screens slider this long after the last starts a new drag, which keeps the screens' levels
+/// as they are then: offsets already lost to clamping before a pause stay lost.
+const DRAG_GAP: Duration = Duration::from_millis(1000);
 /// A window that was never given focus closes after this, so it can't stay up with nothing to close it.
 const GIVE_UP_AFTER: Duration = Duration::from_secs(2);
 
@@ -66,6 +69,8 @@ pub struct Loaded {
     rows: Vec<ScreenRow>,
     night: Option<NightView>,
     workspaces: Vec<Workspace>,
+    /// "Keep each screen's offset": All screens moves every screen by the same amount.
+    linked: bool,
 }
 
 /// Ask the tray for everything the panel shows but the chosen controls' values. A tray that isn't
@@ -79,7 +84,7 @@ pub fn load(token: &str) -> Option<Loaded> {
     let night = ask("night.state").and_then(|v| serde_json::from_value::<NightView>(v).ok());
     let workspaces = ask("workspaces.list").map(|v| model::workspaces(&v)).unwrap_or_default();
     let rows = model::screen_rows(&display.screens, &brightness.map(|b| b.screens).unwrap_or_default(), &config);
-    Some(Loaded { client, rows, night: night.filter(|n| n.set_up), workspaces })
+    Some(Loaded { client, rows, night: night.filter(|n| n.set_up), workspaces, linked: config.linked_brightness })
 }
 
 /// The panel's window, against the taskbar at `screen`: the card, 12 px in from the edges of the work area.
@@ -129,12 +134,22 @@ pub fn open(loaded: Loaded, token: String, screen: Screen, look: WindowBackgroun
     .detach();
 }
 
+/// The All screens slider's drag with the screens linked: where it and each screen were when it began, so
+/// every move is worked out from there and a screen that stopped at 0 or 100 comes back to its offset.
+struct LinkedDrag {
+    last: Instant,
+    from: u32,
+    levels: Vec<(String, u32)>,
+}
+
 pub struct Quick {
     client: Arc<Mutex<Client>>,
     token: String,
     rows: Vec<ScreenRow>,
     night: Option<NightView>,
     workspaces: Vec<Workspace>,
+    linked: bool,
+    drag: Option<LinkedDrag>,
     levels: Levels,
     /// What the mouse wheel has turned that isn't a whole notch yet.
     wheel: model::Wheel,
@@ -165,7 +180,7 @@ impl Quick {
     ) -> Quick {
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        let Loaded { client, rows, night, workspaces } = loaded;
+        let Loaded { client, rows, night, workspaces, linked } = loaded;
         let mut levels = Levels::default();
         for row in &rows {
             if let Some(level) = row.brightness {
@@ -186,6 +201,8 @@ impl Quick {
             rows,
             night,
             workspaces,
+            linked,
+            drag: None,
             levels,
             wheel: model::Wheel::default(),
             values: HashMap::new(),
@@ -321,6 +338,12 @@ impl Quick {
     /// A brightness or control slider moved to `value`: the screens follow the All screens slider, and the
     /// value is sent, one call at a time, with the newest waiting behind it.
     fn move_level(&mut self, key: Key, value: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if key == all_key() && self.linked {
+            self.move_linked(value, window, cx);
+            return;
+        }
+        // A screen moved by itself: the next All screens move starts from where the screens are now.
+        self.drag = None;
         self.levels.show(key.clone(), value);
         if key == all_key() {
             for row in self.rows.iter().filter(|r| r.brightness.is_some()) {
@@ -331,6 +354,32 @@ impl Quick {
         if self.levels.begin(&key, value) {
             self.send_level(key, value, window, cx);
         }
+    }
+
+    /// The All screens slider moved to `value` with the screens linked: each screen goes by the same amount,
+    /// and is sent its own level, so the offsets between them stay.
+    fn move_linked(&mut self, value: u32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.drag.as_ref().is_none_or(|d| d.last.elapsed() > DRAG_GAP) {
+            let levels = self
+                .rows
+                .iter()
+                .filter(|r| r.brightness.is_some())
+                .filter_map(|r| Some((r.id.clone(), self.levels.value(&(r.id.clone(), BRIGHTNESS))?)))
+                .collect();
+            self.drag =
+                Some(LinkedDrag { last: Instant::now(), from: self.levels.value(&all_key()).unwrap_or(value), levels });
+        }
+        self.levels.show(all_key(), value);
+        let Some(drag) = self.drag.as_mut() else { return };
+        drag.last = Instant::now();
+        for (id, level) in model::linked_levels(&drag.levels, drag.from, value) {
+            let key = (id, BRIGHTNESS);
+            self.levels.show(key.clone(), level);
+            if self.levels.begin(&key, level) {
+                self.send_level(key, level, window, cx);
+            }
+        }
+        cx.notify();
     }
 
     fn send_level(&mut self, key: Key, value: u32, window: &mut Window, cx: &mut Context<Self>) {
@@ -377,6 +426,18 @@ impl Quick {
                 this.refuse(Slot::Screen(id.clone()), &e, cx);
                 this.read_controls(id, window, cx);
             }
+        });
+    }
+
+    /// Wake a screen from standby, the way its own button would.
+    fn wake_screen(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let params = json!({ "id": id, "code": VCP_POWER, "value": POWER_ON });
+        self.call("ddc.set", params, window, cx, move |this, result, _, cx| {
+            match result {
+                Ok(_) => this.refused.remove(&Slot::Screen(id)),
+                Err(e) => this.refused.insert(Slot::Screen(id), error_text(&e)),
+            };
+            cx.notify();
         });
     }
 

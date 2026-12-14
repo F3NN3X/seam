@@ -234,6 +234,22 @@ pub(super) fn update_tip(app: &mut App) {
     }
 }
 
+/// Show the brightness the wheel over the icon set as the icon's tip, where the pointer is. The next `update_tip`
+/// puts the state back.
+pub(super) fn show_wheel_level(app: &mut App, level: u32) {
+    let tip = format!("Seam — Brightness {level}%");
+    if tip == app.tray.tip {
+        return;
+    }
+    unsafe {
+        let mut nid = tray_data(app);
+        nid.szTip = wide(&tip);
+        nid.uFlags &= !NIF_ICON;
+        let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+    }
+    app.tray.tip = tip;
+}
+
 /// Show a balloon/toast. Returns whether the shell accepted it.
 pub(super) fn notify(app: &mut App, title: &str, body: &str, click: BalloonAction) -> bool {
     app.balloon_action = click;

@@ -262,6 +262,18 @@ const ENTRIES: &[Entry] = &[
         "For a screen that slows down when asked",
         "ddc ci stop slow",
     ),
+    entry(
+        Page::MonitorControls,
+        "Keep each screen's offset",
+        "All screens in the quick panel moves every screen by the same amount",
+        "linked brightness all screens relative offset",
+    ),
+    entry(
+        Page::MonitorControls,
+        "Wake from standby",
+        "For a screen that doesn't wake by itself",
+        "power wake standby sleep ddc",
+    ),
     entry(Page::MonitorControls, "Add a control by code", "For a control the screen doesn't list", "ddc vcp hex"),
     Entry {
         page: Page::MonitorControls,
@@ -977,6 +989,12 @@ const ENTRIES: &[Entry] = &[
         "tray icon left-click open line up quick panel",
     ),
     entry(
+        Page::General,
+        "Scroll on the tray icon changes brightness",
+        "Moves every screen by the brightness step, which is set on Shortcuts",
+        "tray icon wheel scroll mouse brightness dim",
+    ),
+    entry(
         Page::Windows,
         "Step aside for games and full-screen apps",
         "Shortcuts, snapping and Spotlight wait until you leave it",
@@ -1076,6 +1094,9 @@ mod tests {
             (Page::MonitorControls, "Lowest brightness"),
             (Page::MonitorControls, "Highest brightness"),
             (Page::MonitorControls, "Add a control by code"),
+            (Page::MonitorControls, "Keep each screen's offset"),
+            (Page::MonitorControls, "Wake from standby"),
+            (Page::General, "Scroll on the tray icon changes brightness"),
             (Page::MonitorControls, "Read controls again"),
             (Page::MonitorControls, "Show controls without a name"),
             (Page::MonitorControls, "Show in the quick panel"),

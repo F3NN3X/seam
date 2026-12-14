@@ -1180,6 +1180,8 @@ fn scope_round_trips() {
 fn an_old_config_has_no_screen_settings_and_the_default_step() {
     let c: Config = serde_json::from_str(r#"{"enabled": false, "hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
     assert!(c.screens.is_empty() && c.brightness_step == 10);
+    // The wheel on the tray icon and linked brightness are off until asked for.
+    assert!(!c.tray_wheel_brightness && !c.linked_brightness);
     let keys = &c.hotkeys;
     assert!([&keys.brightness_up, &keys.brightness_down, &keys.displays_off].iter().all(|k| k.is_none()));
     // Nothing set is nothing written, so an older Seam's file is as it was.

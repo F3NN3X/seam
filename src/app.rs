@@ -85,7 +85,9 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tile::{fit_group, stacks_changed, start_tile, tile_finished, undo_tile};
-use tray_icon::{TrayIcons, add_icon, clear_balloon, notify, show_menu, theme_changed, tray_data, update_tip};
+use tray_icon::{
+    TrayIcons, add_icon, clear_balloon, notify, show_menu, show_wheel_level, theme_changed, tray_data, update_tip,
+};
 use update::{
     arm_auto_install, auto_install, check_for_updates, clean_up_after_update, read_update_state, update_read,
 };
@@ -132,6 +134,8 @@ const WM_APP_DISPLAYED: u32 = WM_APP + 49;
 const WM_APP_DDC: u32 = WM_APP + 51;
 /// A reset of the screens is done and has a line to show.
 const WM_APP_RESET: u32 = WM_APP + 54;
+/// The wheel over the tray icon changed brightness: wparam is the level now, in %.
+const WM_APP_TRAY_LEVEL: u32 = WM_APP + 57;
 const TIMER_REFRESH: usize = 1;
 /// The minute tick of brightness by time of day.
 const TIMER_SCHEDULE: usize = 47;
@@ -188,6 +192,10 @@ const TIMER_DISPLAY: usize = 17;
 const TIMER_RESET_NOTE: usize = 49;
 /// This run has lasted a minute, so stopping later says nothing of how it started (safe mode).
 const TIMER_SAFE_STABLE: usize = 50;
+/// Adds up the wheel over the tray icon for a moment, so the screens are asked once.
+const TIMER_TRAY_WHEEL: usize = 51;
+/// Puts the tray icon's tip back after it showed the brightness the wheel set.
+const TIMER_TRAY_TIP: usize = 52;
 /// How long after the refresh, with Keep windows in their zones off.
 const RESTORE_OFFER_AFTER_MS: u32 = 3_000;
 /// The same with it on, in case its run never ends: normally its end starts the look.
@@ -728,6 +736,31 @@ fn pointer_watch(app: &App) {
     };
     locate_win::configure(app.hwnd.0 as isize, locate);
     mousewatch::configure(app.hwnd.0 as isize, &spots, &tiling::wheel_screens(app), watch);
+    if wheel_wanted(app) {
+        mousewatch::look_for_icon(app.hwnd, true);
+    } else {
+        mousewatch::forget_icon();
+    }
+}
+
+/// The wheel over the tray icon changes brightness now. Not while paused, like the keys. Safe mode doesn't turn
+/// it off either: the keys are by hand too, and safe mode stops only what Seam does by itself. It stays while
+/// Seam steps aside for a game, and the hook swallows a wheel only when the taskbar is under the pointer.
+fn wheel_wanted(app: &App) -> bool {
+    app.cfg.tray_wheel_brightness && !standby::paused()
+}
+
+/// The pointer moved over the tray icon: if the shell moved the icon since it was looked for (icons come and
+/// go beside it), look again, off this thread and at most every 250 ms. Only when the pointer is on the
+/// taskbar and isn't where the hook thinks the icon is.
+fn icon_hovered(app: &mut App) {
+    if !wheel_wanted(app) {
+        return;
+    }
+    let mut pt = POINT::default();
+    if unsafe { GetCursorPos(&mut pt) }.is_ok() && !mousewatch::over_icon(pt) && mousewatch::over_taskbar(pt) {
+        mousewatch::look_for_icon(app.hwnd, false);
+    }
 }
 
 /// Start the panel, which raises the open one if there is one.

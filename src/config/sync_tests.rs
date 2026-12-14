@@ -28,6 +28,7 @@ const SHARED_TOP: &[&str] = &[
     "jump",
     "locate",
     "brightness_step",
+    "linked_brightness",
     "screens",
     "restore_session",
     "desks",

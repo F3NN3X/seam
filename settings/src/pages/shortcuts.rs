@@ -33,6 +33,7 @@ fn caption(action: &str) -> Option<&'static str> {
         "reset_screens" => Some("Put back the change waiting to be kept, or else what Windows has saved"),
         "locate" => Some("Shows a ring or a dimmed screen where the pointer is"),
         "jump" => Some("Shows every screen. Click one or press its number to put the pointer there"),
+        "pointer_wrap" => Some("Wrap the pointer at the edges of the desk, or stop"),
         "night_light" => Some("Turn Windows' Night light on if it is off, and off if it is on"),
         "fit_group" => Some("Stretch the focused window's group to fill its screen"),
         "stack_next" => Some("Put the next window of the focused window's stack on top"),

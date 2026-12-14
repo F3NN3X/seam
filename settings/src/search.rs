@@ -73,6 +73,30 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Displays,
+        "Wrap the pointer at the edges of the desk",
+        "Move off one edge to come in at the opposite one, at the same place",
+        "wrap around edge opposite side loop pointer cursor",
+    ),
+    entry(
+        Page::Displays,
+        "Wrap",
+        "Both ways, left and right only, or up and down only",
+        "wrap pointer direction horizontal vertical",
+    ),
+    entry(
+        Page::Displays,
+        "Only while holding",
+        "Wrap only while Ctrl or Shift is down",
+        "wrap pointer key ctrl shift hold",
+    ),
+    entry(
+        Page::Displays,
+        "Turn pointer wrap on or off",
+        "Wrap the pointer at the edges of the desk, or stop",
+        "wrap pointer shortcut hotkey toggle",
+    ),
+    entry(
+        Page::Displays,
         "Jump to a screen",
         "Shows every screen. Click one or press its number to put the pointer there",
         "jump preview thumbnail pointer shortcut hotkey game move cursor",
@@ -761,6 +785,12 @@ const ENTRIES: &[Entry] = &[
         "Find the pointer",
         "Shows a ring or a dimmed screen where the pointer is",
         "hotkey keyboard locate locator find pointer cursor lost ring",
+    ),
+    entry(
+        Page::Shortcuts,
+        "Turn pointer wrap on or off",
+        "Wrap the pointer at the edges of the desk, or stop",
+        "hotkey keyboard wrap pointer edge opposite toggle",
     ),
     entry(
         Page::Shortcuts,

@@ -557,6 +557,8 @@ pub enum Command {
     PointerJump(Option<JumpTarget>),
     /// `pointer.locate`: show the locator where the pointer is.
     PointerLocate,
+    /// `pointer.wrap`: wrap the pointer at the edges of the desk. `on` is None to toggle.
+    PointerWrap(Option<bool>),
     /// The panel picking a screen's layout (None for no zones): the screen's snapped
     /// windows follow it, with Undo.
     ZonesPick {

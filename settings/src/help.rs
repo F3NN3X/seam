@@ -35,6 +35,7 @@ pub const CARDS: &[(&str, &[&str])] = &[
             "Pointer and borders",
             "Line Up aids",
             "Glue and Not on my desk",
+            "Pointer wrap",
             "Layout views",
             "Jump to a screen",
             "Find the pointer",
@@ -179,6 +180,36 @@ pub const TOPICS: &[Topic] = &[
             Setting { title: "Borders", page: Page::Displays, section: "Borders" },
         ],
         related: &["Pointer and borders", "Line Up aids"],
+        opens: Some(Page::Displays),
+    },
+    Topic {
+        title: "Pointer wrap",
+        about: "Move off one edge of the desk to come in at the opposite one",
+        blocks: &[
+            Text(
+                "With **Wrap the pointer at the edges of the desk** on, on Displays, moving the pointer off an outer edge of your desk brings it in at the opposite edge, at the same place on the desk. Across screens with different scales, it lands at the same height on your desk, not the same row of pixels.",
+            ),
+            List(&[
+                "**Wrap** picks both ways, left and right only, or up and down only",
+                "**Only while holding** wraps only while Ctrl or Shift is down",
+                "The pointer rests at the edge until you push past it as far as **Glued edge push** says, so an auto-hide taskbar there still shows",
+                "An edge with a lined-up border, a glue or Not on my desk never wraps there, nor does one where a screen next to it in Windows reaches past it",
+                "Past the end of a glue, the edge wraps only where no screen on your desk lies beyond it",
+                "Where no screen on the opposite side is at that height, the pointer stays at the edge",
+                "It doesn't wrap while a mouse button is down, while a game holds the pointer, while Jump is open, or out through a corner, so resting in a corner still opens the overview",
+            ]),
+            Text(
+                "It needs **Remap pointer at borders**, and stays off while Seam is paused and during Line Up. A desk of one screen doesn't wrap. **Turn pointer wrap on or off** is a shortcut with no key until you set one, and says with a balloon which way it went. **Wrap the pointer at the edges** in the tray menu turns it over too, and tools can turn it on or off with pointer.wrap on the local API.",
+            ),
+        ],
+        settings: &[
+            Setting { title: "Wrap the pointer at the edges of the desk", page: Page::Displays, section: "Pointer" },
+            Setting { title: "Wrap", page: Page::Displays, section: "Pointer" },
+            Setting { title: "Only while holding", page: Page::Displays, section: "Pointer" },
+            Setting { title: "Turn pointer wrap on or off", page: Page::Displays, section: "Pointer" },
+            Setting { title: "Turn pointer wrap on or off", page: Page::Shortcuts, section: "Displays" },
+        ],
+        related: &["Pointer and borders", "Glue and Not on my desk"],
         opens: Some(Page::Displays),
     },
     Topic {

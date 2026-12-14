@@ -183,6 +183,9 @@ pub struct Hotkeys {
     /// full-screen app has Seam stand aside, and kept while Seam is paused.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub locate: Option<String>,
+    /// "Wrap the pointer at the edges of the desk": turn it on or off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pointer_wrap: Option<String>,
 }
 
 impl Default for Hotkeys {
@@ -257,6 +260,7 @@ impl Default for Hotkeys {
             reset_screens: Some("Ctrl+Win+Shift+R".into()),
             jump: None,
             locate: None,
+            pointer_wrap: None,
         }
     }
 }
@@ -454,6 +458,26 @@ pub struct PointerSettings {
     /// "Glued edge push": pixels past a glued edge, 0 to cross at once. Up to
     /// `MAX_GLUE_PUSH_PX`.
     pub glue_push_px: u32,
+    /// "Wrap the pointer at the edges of the desk".
+    pub wrap: PointerWrap,
+}
+
+/// Moving off an outer edge of the desk puts the pointer on the opposite one. It pushes past
+/// the edge as far as a glued edge does first.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct PointerWrap {
+    pub on: bool,
+    /// "both", "left_right" or "up_down". Anything else reads as "both".
+    pub ways: String,
+    /// The key to hold for it to wrap: "none", "ctrl" or "shift". Anything else reads as "none".
+    pub hold: String,
+}
+
+impl Default for PointerWrap {
+    fn default() -> Self {
+        PointerWrap { on: false, ways: "both".into(), hold: "none".into() }
+    }
 }
 
 /// The brightness shortcuts move every screen this far, in %, until it is set.
@@ -464,7 +488,7 @@ pub const MAX_GLUE_PUSH_PX: u32 = 200;
 
 impl Default for PointerSettings {
     fn default() -> Self {
-        PointerSettings { edge_resistance_px: 0, glue_push_px: 60 }
+        PointerSettings { edge_resistance_px: 0, glue_push_px: 60, wrap: PointerWrap::default() }
     }
 }
 

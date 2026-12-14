@@ -2,12 +2,15 @@
 //! across a border lands, and how to rearrange monitors to match the borders.
 
 use crate::geom::{
-    EdgeMap, Rect, Side, aligned_along_origin, exits_of, facing, place_against, remap_crossing, touching,
+    EdgeMap, Exit, Rect, Side, aligned_along_origin, exits_of, facing, place_against, remap_crossing, touching,
 };
 use std::collections::VecDeque;
 
 #[cfg(test)]
 mod tests;
+mod wrap;
+
+pub use wrap::{Span, Ways, Wrap, WrapKey, spans as wrap_spans};
 
 /// A calibrated border between two monitors (indices into `Live::rects`).
 #[derive(Clone, Copy, Debug)]
@@ -48,6 +51,8 @@ pub struct Live {
     /// The same for a glued edge. Until then the pointer rests at the edge, so
     /// an auto-hide taskbar there can still show.
     pub glue_push: i32,
+    /// Where a move off an outer edge of the desk wraps to. Empty while wrap is off.
+    pub wrap: Wrap,
 }
 
 impl Live {
@@ -84,10 +89,19 @@ pub enum Move {
     /// Keep the pointer here, at the edge: Windows has a screen past it that
     /// isn't there on the desk, or it's past the end of a glue.
     Block((i32, i32)),
+    /// Off an outer edge of the desk onto the opposite one. It pushes past the
+    /// edge as far as a glued edge does first.
+    Wrap(Crossing),
 }
 
 /// Where a move from `prev` to `pt` should land. `None` leaves it to Windows.
 pub fn decide(live: &Live, prev: (i32, i32), pt: (i32, i32)) -> Option<Move> {
+    decide_with(live, prev, pt, || true)
+}
+
+/// `decide`, asking `may_wrap` before a wrap. It is only asked when the move would
+/// wrap, so it can read the keys and buttons.
+pub fn decide_with(live: &Live, prev: (i32, i32), pt: (i32, i32), may_wrap: impl FnOnce() -> bool) -> Option<Move> {
     let src = live.rects.iter().position(|r| r.contains(prev.0, prev.1))?;
     let a = live.rects[src];
     let exits = exits_of(&a, prev, pt);
@@ -135,7 +149,9 @@ pub fn decide(live: &Live, prev: (i32, i32), pt: (i32, i32)) -> Option<Move> {
         .flatten()
         .any(|(side, ..)| live.links.iter().any(|l| l.glued && !l.not_on_desk && l.toward(src, side).is_some()));
     if glued_edge && under.get_or_insert_with(|| live.rects.iter().position(|r| r.contains(pt.0, pt.1))).is_none() {
-        return Some(Move::Block(inside(&a, pt)));
+        return Some(
+            wrapped(live, src, exits, prev, pt, Some(None), may_wrap).unwrap_or_else(|| Move::Block(inside(&a, pt))),
+        );
     }
     // With edge resistance on, a move onto any other screen is held at the edge
     // too, and then goes where Windows puts it. So is a move onto no screen beside
@@ -160,7 +176,33 @@ pub fn decide(live: &Live, prev: (i32, i32), pt: (i32, i32)) -> Option<Move> {
             return Some(Move::Cross(Crossing { to: pt, src, dst, side, over, glue: None, hold }));
         }
     }
-    None
+    wrapped(live, src, exits, prev, pt, under, may_wrap)
+}
+
+/// The wrap for a move off `src` that nothing else takes. A move out through a
+/// corner never wraps, nor one that starts in a corner that opens the overview,
+/// so a rest there still opens it. Nor does one onto a screen Windows has under
+/// the point. `under` is that screen, if it was looked up already.
+fn wrapped(
+    live: &Live,
+    src: usize,
+    exits: [Option<Exit>; 2],
+    prev: (i32, i32),
+    pt: (i32, i32),
+    under: Option<Option<usize>>,
+    may_wrap: impl FnOnce() -> bool,
+) -> Option<Move> {
+    let [Some((side, along, over)), None] = exits else { return None };
+    if live.wrap.spans.is_empty() || live.wrap.keep_out.iter().any(|r| r.contains(prev.0, prev.1)) {
+        return None;
+    }
+    let (dst, to) = wrap::landing(live, src, side, along, over)?;
+    let on = under.unwrap_or_else(|| live.rects.iter().position(|r| r.contains(pt.0, pt.1)));
+    if on.is_some() || !may_wrap() {
+        return None;
+    }
+    let hold = Some(inside(&live.rects[src], pt));
+    Some(Move::Wrap(Crossing { to, src, dst, side, over, glue: None, hold }))
 }
 
 /// `pt` moved onto the nearest pixel of `a`.

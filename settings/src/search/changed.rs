@@ -28,6 +28,10 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Displays, "Show a ripple at clicks", &["/locate/ripple"]),
     (Page::Displays, "Left click colour", &["/locate/ripple_left_color"]),
     (Page::Displays, "Right click colour", &["/locate/ripple_right_color"]),
+    (Page::Displays, "Wrap the pointer at the edges of the desk", &["/pointer/wrap/on"]),
+    (Page::Displays, "Wrap", &["/pointer/wrap/ways"]),
+    (Page::Displays, "Only while holding", &["/pointer/wrap/hold"]),
+    (Page::Displays, "Turn pointer wrap on or off", &["/hotkeys/pointer_wrap"]),
     (Page::Displays, "Jump to a screen", &["/hotkeys/jump"]),
     (Page::Displays, "Preview width", &["/jump/preview_width_px"]),
     (Page::Displays, "Preview height", &["/jump/preview_height_px"]),
@@ -80,6 +84,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Reset screens", &["/hotkeys/reset_screens"]),
     (Page::Shortcuts, "Jump to a screen", &["/hotkeys/jump"]),
     (Page::Shortcuts, "Find the pointer", &["/hotkeys/locate"]),
+    (Page::Shortcuts, "Turn pointer wrap on or off", &["/hotkeys/pointer_wrap"]),
     (Page::Shortcuts, "Brightness step", &["/brightness_step"]),
     (Page::Shortcuts, "Move window left", &["/hotkeys/move_left"]),
     (Page::Shortcuts, "Move window right", &["/hotkeys/move_right"]),
@@ -196,6 +201,7 @@ fn normalised(config: &Config) -> Value {
                 "night_light",
                 "jump",
                 "locate",
+                "pointer_wrap",
             ] {
                 keys.entry(key).or_insert(Value::Null);
             }

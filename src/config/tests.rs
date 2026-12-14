@@ -1352,3 +1352,19 @@ fn an_old_config_has_no_locate_key_and_every_part_off() {
     assert_eq!(some.locate.size, "medium");
     assert!(!some.locate.show_in_recordings);
 }
+
+#[test]
+fn an_old_config_has_wrap_off_and_no_wrap_key() {
+    let old: Config =
+        serde_json::from_str(r#"{"version": 2, "pointer": {"edge_resistance_px": 30, "glue_push_px": 60}}"#).unwrap();
+    assert_eq!(old.pointer.wrap, PointerWrap::default());
+    assert!(!old.pointer.wrap.on);
+    assert_eq!((old.pointer.wrap.ways.as_str(), old.pointer.wrap.hold.as_str()), ("both", "none"));
+    assert_eq!(old.pointer.edge_resistance_px, 30);
+    assert_eq!(old.hotkeys.pointer_wrap, None);
+    assert!(serde_json::to_value(&old).unwrap()["hotkeys"].get("pointer_wrap").is_none());
+    // A partial patch keeps the rest of the section.
+    let on = old.patched(&json!({ "pointer": { "wrap": { "on": true } } })).unwrap();
+    assert_eq!(on.pointer.wrap, PointerWrap { on: true, ..PointerWrap::default() });
+    assert_eq!(on.pointer.glue_push_px, 60);
+}

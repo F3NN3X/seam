@@ -233,6 +233,10 @@ pub(in crate::app) fn show_menu(app: &mut App) {
         add_text(menu, MF_STRING, ID_LINEUP, &with_hint("Line up screens", hint(&keys.line_up)));
         let remap = if app.cfg.enabled { "Pause pointer remap" } else { "Resume pointer remap" };
         add_text(menu, MF_STRING, ID_ENABLED, &with_hint(remap, hint(&keys.pause)));
+        // Greyed while the remap is off or Seam is paused, when wrap can't work.
+        let can_wrap = if remapping(app) { MF_ENABLED } else { MF_GRAYED };
+        let wrap = MF_STRING | can_wrap | if app.cfg.pointer.wrap.on { MF_CHECKED } else { MF_UNCHECKED };
+        add_text(menu, wrap, ID_POINTER_WRAP, &with_hint("Wrap the pointer at the edges", hint(&keys.pointer_wrap)));
         let pause = if standby::paused() { "Resume Seam" } else { "Pause Seam" };
         add_text(menu, MF_STRING, ID_PAUSE_SEAM, &with_hint(pause, hint(&keys.pause_seam)));
         add_text(menu, MF_STRING, ID_OVERVIEW, &with_hint("Overview", hint(&keys.overview)));
@@ -282,6 +286,9 @@ pub(in crate::app) fn show_menu(app: &mut App) {
             ID_NIGHT_LIGHT => ddc::night_from_key(app),
             ID_RESET_SCREENS => displays::reset_from_key(app.hwnd),
             ID_JUMP => jump::open_jump(app, false, false),
+            ID_POINTER_WRAP => {
+                set_wrap(app, None);
+            }
             id if (ID_PRESET..ID_PRESET + PRESET_KEYS).contains(&id) => {
                 if let Some(preset) = desk_presets.get(id - ID_PRESET) {
                     presets::apply_from_key(app, &preset.id);

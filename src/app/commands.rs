@@ -564,6 +564,7 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
             Ok(json!({ "on": now, "resumes": app.spotlight_resume }))
         }
         Command::SeamPause(on) => Ok(json!({ "paused": set_paused(app, on) })),
+        Command::PointerWrap(on) => Ok(json!({ "on": set_wrap(app, on) })),
         Command::WindowUngroup { hwnd } => share::take_out(hwnd),
         Command::WindowStack { hwnd, on } => {
             let h = hwnd.map_or_else(|| unsafe { GetForegroundWindow() }, |h| HWND(h as *mut _));

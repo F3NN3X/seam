@@ -13,6 +13,35 @@ pub(super) fn set_remap(app: &mut App, on: bool) {
     publish(app);
 }
 
+/// Turn wrapping the pointer at the edges of the desk on or off, or over with `None`, in the
+/// config. Answers whether that changed it.
+fn switch_wrap(cfg: &mut Config, on: Option<bool>) -> bool {
+    let on = on.unwrap_or(!cfg.pointer.wrap.on);
+    let changed = on != cfg.pointer.wrap.on;
+    cfg.pointer.wrap.on = on;
+    changed
+}
+
+/// `switch_wrap`, saved and put to work. Answers whether it is on now.
+pub(super) fn set_wrap(app: &mut App, on: Option<bool>) -> bool {
+    if switch_wrap(&mut app.cfg, on) {
+        persist(app);
+        relink(app);
+        publish(app);
+    }
+    app.cfg.pointer.wrap.on
+}
+
+/// The shortcut turns wrap over, and a balloon says which way, as nothing else shows it.
+pub(super) fn wrap_from_key(app: &mut App) {
+    let (title, body) = match (set_wrap(app, None), remapping(app)) {
+        (true, true) => ("Pointer wrap is on", "Move off an edge of the desk to come in at the opposite one"),
+        (true, false) => ("Pointer wrap is on", "It works once Remap pointer at borders is on"),
+        (false, _) => ("Pointer wrap is off", "The pointer stops at the edges of the desk"),
+    };
+    notify(app, title, body, BalloonAction::None);
+}
+
 /// The remap needs this Windows setting, so say so if it's off. Read again each
 /// time, since it has no change event. While the panel is open it asks instead
 /// and shows the setting on Displays, so the balloon is only for when it's closed.
@@ -111,5 +140,56 @@ pub(super) fn lineup_done(app: &mut App, accepted: bool) {
     } else {
         refresh(app);
         api_server::broadcast("lineup.finished", &json!({ "saved": false }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::Rect;
+    use crate::geom::Side;
+    use seam::config::PointerWrap;
+
+    #[test]
+    fn switching_wrap_turns_it_over_or_sets_it_and_says_when_it_changed() {
+        let mut cfg = Config::default();
+        assert!(switch_wrap(&mut cfg, None) && cfg.pointer.wrap.on);
+        assert!(!switch_wrap(&mut cfg, Some(true)) && cfg.pointer.wrap.on);
+        assert!(switch_wrap(&mut cfg, None) && !cfg.pointer.wrap.on);
+        assert!(!switch_wrap(&mut cfg, Some(false)) && !cfg.pointer.wrap.on);
+        // The rest of the setting stays as it was.
+        cfg.pointer.wrap.ways = "up_down".into();
+        switch_wrap(&mut cfg, Some(true));
+        assert_eq!(cfg.pointer.wrap.ways, "up_down");
+    }
+
+    fn mon(i: usize, rect: Rect) -> Mon {
+        Mon {
+            id: format!("m{i}"),
+            gdi: String::new(),
+            name: String::new(),
+            named: false,
+            rect,
+            raw_dpi: 96.0,
+            primary: i == 0,
+        }
+    }
+
+    #[test]
+    fn the_wrap_table_follows_the_setting_and_keeps_out_of_the_overview_corner() {
+        let mons = [mon(0, Rect::new(0, 0, 1000, 1000)), mon(1, Rect::new(1000, 0, 1000, 1000))];
+        let wrap = PointerWrap { on: true, ways: "up_down".into(), hold: "ctrl".into() };
+        let spot = mousewatch::Spot { left: 0, top: 0, right: 4, bottom: 4 };
+        let table = wrap_of(&wrap, &mons, &[], &[spot]);
+        assert!(!table.spans.is_empty());
+        assert!(table.spans.iter().all(|s| matches!(s.side, Side::Top | Side::Bottom)));
+        assert_eq!(table.keep_out, [Rect::new(0, 0, 4, 4)]);
+        assert_eq!(table.key, crate::layout::WrapKey::Ctrl);
+        // With the corner off there are no spots, and a name it doesn't know reads as the default.
+        let wrap = PointerWrap { on: true, ways: "sideways".into(), hold: "alt".into() };
+        let table = wrap_of(&wrap, &mons, &[], &[]);
+        assert!(table.keep_out.is_empty());
+        assert!(table.spans.iter().any(|s| s.side == Side::Left) && table.spans.iter().any(|s| s.side == Side::Top));
+        assert_eq!(table.key, crate::layout::WrapKey::None);
     }
 }

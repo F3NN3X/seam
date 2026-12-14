@@ -45,6 +45,7 @@ const PREFERRED: &[(&str, &str)] = &[
     ("quick_save", "Ctrl+Shift+Alt+W"),
     ("jump", "Win+Shift+D"),
     ("locate", "Ctrl+Shift+Alt+G"),
+    ("pointer_wrap", "Ctrl+Shift+Alt+E"),
 ];
 
 /// The four sections of the page, which "In use" and "All" both list.
@@ -185,6 +186,7 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     add("Reset screens", "reset_screens", keys.reset_screens.as_ref(), 955, displays);
     add("Jump to a screen", "jump", keys.jump.as_ref(), 956, displays);
     add("Find the pointer", "locate", keys.locate.as_ref(), 957, displays);
+    add("Turn pointer wrap on or off", "pointer_wrap", keys.pointer_wrap.as_ref(), 958, displays);
     // One for each connected screen that keeps a pair of inputs, set on Monitor controls too.
     let paired = panel.display.iter().filter(|s| s.active);
     let paired = paired.filter_map(|s| Some((s, panel.config.screens.get(&s.key).filter(|p| p.inputs.is_some())?)));
@@ -334,6 +336,20 @@ mod tests {
     fn jump_has_a_suggested_key_that_is_a_key_seam_reads() {
         let keys = PREFERRED.iter().find(|(action, _)| *action == "jump").map(|(_, keys)| *keys);
         assert!(keys.and_then(seam::hotkey::parse).is_some());
+    }
+
+    #[test]
+    fn pointer_wrap_suggests_a_key_no_default_or_other_suggestion_holds() {
+        let wrap =
+            PREFERRED.iter().find(|(action, _)| *action == "pointer_wrap").and_then(|(_, k)| seam::hotkey::parse(k));
+        assert!(wrap.is_some());
+        let others = PREFERRED.iter().filter(|(action, _)| *action != "pointer_wrap").map(|(_, k)| *k);
+        let defaults = serde_json::to_value(Hotkeys::default()).unwrap();
+        let defaults = defaults.as_object().unwrap().values().filter_map(|v| v.as_str()).collect::<Vec<_>>();
+        for keys in others.chain(defaults) {
+            assert_ne!(seam::hotkey::parse(keys), wrap, "{keys}");
+        }
+        assert!(super::super::clash::conflict("Ctrl+Shift+Alt+E", "pointer_wrap", &[]).is_none());
     }
 
     #[test]

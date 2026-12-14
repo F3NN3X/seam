@@ -10,6 +10,7 @@ use seam::display::theme::{self, Look, Mode, Part, Switch, ThemeSchedule, ThemeS
 use seam::display::theme_reg::Real;
 use seam::safe::{self, Auto};
 use seam::winver;
+use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The look the last tick wanted. One job at a time: the job holds it from the Night light read to the write.
@@ -17,6 +18,9 @@ static SWITCH: Mutex<Switch> = Mutex::new(Switch::new());
 
 /// Whether `SWITCH` was given the look an earlier run applied.
 static RESTORED: AtomicBool = AtomicBool::new(false);
+
+/// The last try failed, and the log says so.
+static FAILING: AtomicBool = AtomicBool::new(false);
 
 /// What Windows had for apps and system after the last job or colour change, so a snapshot reads no registry.
 static LOOKS: Mutex<(Option<Look>, Option<Look>)> = Mutex::new((None, None));
@@ -32,12 +36,22 @@ fn saved_path() -> std::path::PathBuf {
     marker::beside("theme.json")
 }
 
-fn saved() -> Option<Look> {
-    serde_json::from_slice(&std::fs::read(saved_path()).ok()?).ok()
+/// The look an earlier run applied, and the schedule it came from.
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    look: Look,
+    schedule: ThemeSchedule,
 }
 
-fn save(look: Look) {
-    let text = serde_json::to_string(&look).unwrap_or_default();
+/// The look applied before, when the same schedule applied it: one from another schedule, or a file that is
+/// missing or unreadable, says nothing.
+fn saved(schedule: &ThemeSchedule) -> Option<Look> {
+    let saved: Saved = serde_json::from_slice(&std::fs::read(saved_path()).ok()?).ok()?;
+    (saved.schedule == *schedule).then_some(saved.look)
+}
+
+fn save(look: Look, schedule: ThemeSchedule) {
+    let text = serde_json::to_string(&Saved { look, schedule }).unwrap_or_default();
     if let Err(why) = marker::write_text(&saved_path(), &text) {
         log::info!("light and dark mode: couldn't note the look: {why}");
     }
@@ -92,7 +106,7 @@ fn job(schedule: ThemeSchedule, minute: u32, force: bool, held: bool) {
 fn set(schedule: ThemeSchedule, minute: u32, force: bool, held: bool) {
     let mut switch = SWITCH.lock().unwrap_or_else(|e| e.into_inner());
     if !RESTORED.swap(true, Ordering::SeqCst) {
-        switch.restore(saved());
+        switch.restore(saved(&schedule));
     }
     if held {
         // A forced look that waits is set by the first tick after.
@@ -110,10 +124,14 @@ fn set(schedule: ThemeSchedule, minute: u32, force: bool, held: bool) {
             if applied == theme::Applied::Changed {
                 log::info!("light and dark mode: {look:?}");
             }
-            save(look);
+            save(look, schedule);
+            FAILING.store(false, Ordering::SeqCst);
         }
         Err(why) => {
-            log::info!("light and dark mode: {why}");
+            // Tried again every minute, so said once until it works.
+            if !FAILING.swap(true, Ordering::SeqCst) {
+                log::info!("light and dark mode: {why}");
+            }
             switch.forget();
         }
     }

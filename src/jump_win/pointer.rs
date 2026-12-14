@@ -143,8 +143,9 @@ pub(super) fn recheck(to: (i32, i32), desk: &[Rect], since: u32) {
         }
         return;
     }
-    let now = cursor().unwrap_or(to);
-    if clip_now().is_some_and(|c| jump::needs_release(&c, desk, now)) {
+    // A clip that came back has already pulled the pointer inside it, so test it against the
+    // jump's target, not where the pointer is now.
+    if clip_now().is_some_and(|c| jump::needs_release(&c, desk, to)) {
         unsafe {
             let _ = ClipCursor(None);
         }

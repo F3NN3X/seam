@@ -8,7 +8,8 @@ use crate::log;
 use windows::Win32::Foundation::{GetLastError, HWND, POINT, RECT};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput,
+    GetLastInputInfo, INPUT, INPUT_0, INPUT_MOUSE, LASTINPUTINFO, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE,
+    MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -119,6 +120,37 @@ pub(super) fn settle(to: (i32, i32), desk: &[Rect]) {
             let _ = SetCursorPos(to.0, to.1);
         }
         log::info!("jump: the clip came back, let go of it again");
+    }
+}
+
+/// When the last input from the user, or Seam's own, came, in Windows' tick count.
+pub(super) fn last_input() -> u32 {
+    let mut info = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+    let _ = unsafe { GetLastInputInfo(&mut info) };
+    info.dwTime
+}
+
+/// The look a little after a jump from the preview, `since` being the input tick right after
+/// it. With no input since, a clip back that keeps the pointer from `to` is let go of and the
+/// pointer put back. After input the pointer stays where the user took it: a clip is let go
+/// of only if it keeps the pointer out of where it is now.
+pub(super) fn recheck(to: (i32, i32), desk: &[Rect], since: u32) {
+    if last_input() == since {
+        if clip_now().is_some_and(|c| jump::needs_release(&c, desk, to)) {
+            settle(to, desk);
+        } else {
+            log::info!("jump: no clip came back after the jump");
+        }
+        return;
+    }
+    let now = cursor().unwrap_or(to);
+    if clip_now().is_some_and(|c| jump::needs_release(&c, desk, now)) {
+        unsafe {
+            let _ = ClipCursor(None);
+        }
+        log::info!("jump: input came after the jump, so only the clip was let go of");
+    } else {
+        log::info!("jump: input came after the jump, so the pointer and the clip are left as they are");
     }
 }
 

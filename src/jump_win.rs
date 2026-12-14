@@ -51,6 +51,8 @@ const TIMER_FADE: usize = 1;
 /// pointer again as it lost the focus.
 const TIMER_SETTLE: usize = 2;
 const SETTLE_MS: u32 = 100;
+/// How many times the check waits for the state before it gives up.
+const SETTLE_TRIES: u8 = 5;
 const FADE_STEP_MS: u32 = 15;
 /// How long a picture takes to fade in over its placeholder.
 const FADE_MS: u128 = 100;
@@ -98,9 +100,9 @@ struct State {
     before: isize,
     /// Windows tells it when the mouse leaves, to take the outline off.
     tracking: bool,
-    /// Where the last jump put the pointer, for the check after it that a game hasn't
-    /// clipped it again.
-    settle: Option<(i32, i32)>,
+    /// Where the last jump put the pointer and the input tick right after it, for the check
+    /// after it that a game hasn't clipped it again.
+    settle: Option<((i32, i32), u32)>,
     free_game_pointer: bool,
     /// Windows' Animation effects are on, so pictures fade in.
     animate: bool,

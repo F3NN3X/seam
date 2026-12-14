@@ -138,7 +138,8 @@ fn go(s: &mut State, to: (i32, i32)) {
         pointer::bring_forward(to);
         hide(s);
         pointer::settle(to, &rects);
-        s.settle = Some(to);
+        s.settle = Some((to, pointer::last_input()));
+        SETTLE_WAITED.set(0);
         unsafe {
             let _ = SetTimer(Some(s.hwnd), TIMER_SETTLE, SETTLE_MS, None);
         }
@@ -150,13 +151,24 @@ fn go(s: &mut State, to: (i32, i32)) {
 /// The look a little after a jump: a clip back that keeps the pointer from where it went is
 /// let go of again.
 fn on_settle(hwnd: HWND) -> LRESULT {
+    // Busy with a call that came back in: the timer fires again, a few times at most.
+    if borrowed() && SETTLE_WAITED.get() < SETTLE_TRIES {
+        SETTLE_WAITED.set(SETTLE_WAITED.get() + 1);
+        return LRESULT(0);
+    }
+    SETTLE_WAITED.set(0);
     let _ = unsafe { KillTimer(Some(hwnd), TIMER_SETTLE) };
     with_state(|s| {
-        if let Some(to) = s.settle.take() {
-            pointer::settle(to, &s.rects());
+        if let Some((to, since)) = s.settle.take() {
+            pointer::recheck(to, &s.rects(), since);
         }
     });
     LRESULT(0)
+}
+
+thread_local! {
+    /// Times the check after a jump found the state busy.
+    static SETTLE_WAITED: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
 /// The state is borrowed by a call that came back into the window procedure.
@@ -333,7 +345,6 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
                 with_state(cancel);
                 LRESULT(0)
             }
-            // The mouse left the preview: the outline comes off.
             // The mouse left the preview: the outline comes off, later if the state is busy.
             WM_MOUSELEAVE => {
                 with_state(|s| {

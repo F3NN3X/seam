@@ -60,6 +60,17 @@ fn wrap_rows(panel: &Panel, p: Palette, window: &mut Window, cx: &mut Context<Pa
     ]
 }
 
+/// Ask the tray to set Windows' Hide pointer while typing, then show what Windows kept.
+fn set_hide_typing(panel: &mut Panel, on: bool, window: &mut Window, cx: &mut Context<Panel>) {
+    panel.call("hide_pointer_typing.set", json!({ "on": on }), window, cx, |panel, result, window, cx| {
+        panel.hide_typing = seam::pointer_hide::read() == Some(true);
+        if let Err(e) = result {
+            window.push_notification(refusal("Hide pointer while typing not set", &error_text(&e)), cx);
+        }
+        cx.notify();
+    });
+}
+
 /// The Pointer card.
 pub(super) fn card_of(panel: &mut Panel, p: Palette, window: &mut Window, cx: &mut Context<Panel>) -> Card {
     let open = panel.disclosure_open(MORE, &HIDDEN);
@@ -82,6 +93,10 @@ pub(super) fn card_of(panel: &mut Panel, p: Palette, window: &mut Window, cx: &m
                 view.update(cx, |panel, cx| panel.patch(json!({ "align_arrangement": on }), window, cx));
             }
         });
+    let hide_typing = switch("hide-pointer-typing", "Hide pointer while typing", panel.hide_typing, window, cx, {
+        let view = view.clone();
+        move |on, window, cx| view.update(cx, |panel, cx| set_hide_typing(panel, on, window, cx))
+    });
     // The sliders follow the settings when something else changed them.
     let pointer_cfg = &panel.config.pointer;
     let resistance = pointer_cfg.edge_resistance_px.min(MAX_EDGE_RESISTANCE_PX);
@@ -122,6 +137,12 @@ pub(super) fn card_of(panel: &mut Panel, p: Palette, window: &mut Window, cx: &m
     ));
     rows.extend([
         row("Also align Windows arrangement", Some("Move screens in Display settings to match".into()), also_align, p),
+        row(
+            "Hide pointer while typing",
+            Some("Windows' own setting, so apps can change it too".into()),
+            hide_typing,
+            p,
+        ),
         ui::disclosure_row(
             "more-pointer-options",
             MORE,

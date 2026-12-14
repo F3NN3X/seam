@@ -1,4 +1,4 @@
-//! The pointer remap, Windows' cursor easing and Line Up.
+//! The pointer remap, Windows' cursor easing, Hide pointer while typing and Line Up.
 
 use super::*;
 
@@ -84,6 +84,25 @@ pub(super) fn set_cursor_easing(app: &mut App, on: bool) -> Reply {
     }
     publish(app);
     Ok(json!({ "on": app.cursor_easing }))
+}
+
+/// Set Windows' "Hide pointer while typing", on or off, and say what Windows kept.
+pub(super) fn set_hide_pointer_typing(app: &mut App, on: bool) -> Reply {
+    let before = pointer_hide::read();
+    let written = pointer_hide::set(on);
+    let after = pointer_hide::read();
+    log::info!("hide pointer while typing: {before:?} to {after:?}, wanted {on}, {written:?}");
+    // Announce even when it didn't stick, since the value may have changed.
+    // The broadcast waits on other apps' windows, so it stays off this thread.
+    if std::thread::Builder::new().name("seam-hide-typing".into()).spawn(pointer_hide::announce).is_err() {
+        log::info!("hide pointer while typing: couldn't start the broadcast");
+    }
+    if let Err(why) = written {
+        publish(app);
+        return refused(why);
+    }
+    publish(app);
+    Ok(json!({ "on": after }))
 }
 
 pub(super) fn start_lineup(app: &mut App) {

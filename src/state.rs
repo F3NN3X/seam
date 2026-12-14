@@ -222,6 +222,8 @@ pub struct State {
     /// Windows' "Ease cursor movement between displays" as the tray last read it.
     /// `None` on a Windows without the setting.
     pub windows_cursor_easing: Option<bool>,
+    /// Windows' "Hide pointer while typing", read when the state was built. `None` if Windows wouldn't say.
+    pub windows_hide_pointer_typing: Option<bool>,
     pub hotkey_errors: Vec<HotkeyError>,
     pub last_align: Option<AlignResult>,
     pub update: Option<UpdateState>,

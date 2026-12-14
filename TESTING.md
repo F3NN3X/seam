@@ -1710,6 +1710,8 @@ Turn off **Settings → System → Display → Multiple displays → Ease cursor
 - [ ] **Alert button.** Turn it off in Windows Settings, come back to Displays: the alert shows **Open Display settings** and **Turn it on**. **Turn it on** works as above. With it on, there's no alert.
 - [ ] **State.** `state.get` has `windows_cursor_easing` false while off and true after. `cursor_easing.set` from a client without the panel's token is refused, and `{"on":false}` is refused with nothing changed.
 - [ ] **Search.** Type "deadzone", "easing" and "jump": each finds "Ease cursor movement between displays", which opens Displays at the top.
+- [ ] **Hide pointer while typing.** On Displays, Pointer, turn the switch on and type in Notepad: the pointer hides. Mouse settings, Additional mouse settings, Pointer Options shows the box ticked at once, with no sign-out. Turn it off in Seam and the box clears. The log has a `hide pointer while typing:` line with the setting before and after.
+- [ ] **Follows Windows.** Change the box in Windows, close and reopen the Seam window or click back to it: the switch follows. `hide_pointer_typing.set` from a client without the panel's token is refused.
 - [ ] **Describe what happens.** Expected: crossings where both screens have pixels at that row still remap. Elsewhere the pointer stops at the edge, because Seam only acts when a move leaves the screen across a calibrated border and lands on a physical screen. Try the top of screen 1 left of x=596, and the right edge of screen 1 below where screen 4 ends. Record what you see, then turn it back on.
 
 ## Align arrangement

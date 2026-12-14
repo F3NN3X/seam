@@ -248,6 +248,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "screen.prefs" => ddc::prefs(p)?,
         "autoapply.set" => Command::AutoApplySet(on_param(p)?),
         "cursor_easing.set" => Command::CursorEasingSet(on_param(p)?),
+        "hide_pointer_typing.set" => Command::HidePointerTypingSet(on_param(p)?),
         "remap.set" => Command::RemapSet(on_param(p)?),
         "zones.set" => Command::ZonesSet(on_param(p)?),
         "zone.move" => match p.get("dir").and_then(Value::as_str) {
@@ -788,6 +789,7 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::WorkspaceMove { .. }
         | Command::WorkspaceCopyFromDesk { .. }
         | Command::CursorEasingSet(_)
+        | Command::HidePointerTypingSet(_)
         | Command::WallpaperSet { .. }
         | Command::WallpaperAcross { .. }
         | Command::LayoutShow(_) => peer.panel,
@@ -1366,6 +1368,7 @@ mod tests {
                 Command::WorkspaceCaptureDisplay { id: "ws_1".into() },
             ),
             (request("cursor_easing.set", r#"{"on":true}"#), panel, Command::CursorEasingSet(true)),
+            (request("hide_pointer_typing.set", r#"{"on":false}"#), panel, Command::HidePointerTypingSet(false)),
             (request("layout.show", r#"{"view":"windows"}"#), panel, Command::LayoutShow(LayoutView::Windows)),
             (request("app.quit", "{}"), panel, Command::AppQuit),
             (request("app.quit", "{}"), own, Command::AppQuit),
@@ -1453,6 +1456,8 @@ mod tests {
             (request("app.quit", "{}"), anyone, FORBIDDEN),
             (request("cursor_easing.set", r#"{"on":true}"#), anyone, FORBIDDEN),
             (request("cursor_easing.set", r#"{"on":true}"#), own, FORBIDDEN),
+            (request("hide_pointer_typing.set", r#"{"on":true}"#), anyone, FORBIDDEN),
+            (request("hide_pointer_typing.set", "{}"), panel, INVALID_PARAMS),
             (request("update.ready", "{}"), panel, FORBIDDEN),
             (request("layout.show", r#"{"view":"seam"}"#), anyone, FORBIDDEN),
             (request("layout.show", r#"{"view":"map"}"#), panel, INVALID_PARAMS),

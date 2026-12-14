@@ -119,6 +119,7 @@ In the examples, `->` is what you send, with the `jsonrpc` and `id` fields left 
 | `zones.set` | `on`: bool | `{on}` | Any | `-32602` | `{"method":"zones.set","params":{"on":true}}` |
 | `autoapply.set` | `on`: bool | `{on}` | Any | `-32602` | `{"method":"autoapply.set","params":{"on":true}}` |
 | `cursor_easing.set` | `on`: bool | `{on}`, the setting as Windows reports it | Panel | 3, 4 | `{"method":"cursor_easing.set","params":{"on":true}}` |
+| `hide_pointer_typing.set` | `on`: bool | `{on}`, the setting as Windows reports it | Panel | 3, 4 | `{"method":"hide_pointer_typing.set","params":{"on":true}}` |
 | `seam.pause` | `on?`: bool | `{paused}` | Any | `-32602` | `{"method":"seam.pause","params":{"on":true}}` |
 | `brightness.set` | `id?`: string, `level`: 0 to 100 | `{screens: [{id, level, how}]}` | Any | `-32602`, `2`, `3` | `{"method":"brightness.set","params":{"level":40}}` |
 | `brightness.step` | `up`: bool | `{screens: [{id, level, how}]}` | Any | `-32602`, `2`, `3` | `{"method":"brightness.step","params":{"up":true}}` |
@@ -432,6 +433,7 @@ Subscribe with `events.subscribe` and a list of topics. An event belongs to the 
   "session": { "saved_at": 1793890000, "windows": 6 },
   "restart_apps": true,
   "windows_cursor_easing": true,
+  "windows_hide_pointer_typing": false,
   "hotkey_errors": [{ "action": "workspace:ws_9c21", "combo": "Ctrl+Shift+Alt+2" }],
   "last_align": { "ok": false, "message": "..." },
   "update": { "available": "0.6.1", "ready": true },
@@ -464,6 +466,7 @@ Subscribe with `events.subscribe` and a list of topics. An event belongs to the 
 | `session` | The last session saved for this desk, or `null`. `saved_at` is Unix seconds and `windows` how many windows it holds |
 | `restart_apps` | Windows' "Restart apps" sign-in option was on when Seam last looked |
 | `windows_cursor_easing` | Windows' "Ease cursor movement between displays": `true`, `false`, or `null` on a Windows without the setting. Read from `CursorDeadzoneJumpingSetting` under `HKCU\Control Panel\Cursors` (see the README FAQ) |
+| `windows_hide_pointer_typing` | Windows' "Hide pointer while typing": `true`, `false`, or `null` if Windows wouldn't say. Read with `SPI_GETMOUSEVANISH` when the state was last published, so a change made in Windows shows after the next state change |
 | `hotkey_errors` | Shortcuts Seam couldn't register because another app holds them. `action` names the shortcut and `combo` is its keys |
 | `last_align` | The result of the last change to Windows' arrangement, `{ok, message}`, or `null` |
 | `update` | An update waiting to install, `{available, ready}`, or `null`. `ready` means it is downloaded and checked |

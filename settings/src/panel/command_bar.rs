@@ -26,6 +26,7 @@ pub(super) enum Kind {
     PutBack,
     Capture,
     LineUp,
+    Jump,
     PauseRemap,
     PauseSeam,
     ShowChanged,
@@ -73,6 +74,12 @@ fn actions(panel: &Panel) -> Vec<Action> {
         name: "Line up screens".into(),
         page: "Displays",
         hint: hint(keys.line_up.as_ref(), "Displays"),
+    });
+    all.push(Action {
+        kind: Kind::Jump,
+        name: "Jump to a screen".into(),
+        page: "Displays",
+        hint: hint(keys.jump.as_ref(), "Displays"),
     });
     all.push(Action {
         kind: Kind::PauseRemap,
@@ -416,6 +423,7 @@ impl Panel {
                 pages::workspaces::capture(self, window, cx);
             }
             Kind::LineUp => self.command("lineup.start", json!({}), window, cx),
+            Kind::Jump => self.command("pointer.jump", json!({}), window, cx),
             Kind::PauseRemap => {
                 let on = !self.config.enabled;
                 self.command("remap.set", json!({ "on": on }), window, cx);

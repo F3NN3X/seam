@@ -25,6 +25,7 @@ const SHARED_TOP: &[&str] = &[
     "app_rules",
     "custom_layouts",
     "pointer",
+    "jump",
     "brightness_step",
     "screens",
     "restore_session",

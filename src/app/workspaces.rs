@@ -97,11 +97,14 @@ pub(super) fn migrate_hotkeys(app: &mut App) {
 }
 
 /// Standing by, the keys go back to the app in front. A paused Seam keeps the one that resumes it,
-/// and the one that resets the screens stays always: a screen gone black is no time to find it dead.
+/// and the ones that reset the screens and jump to a screen stay always: a screen gone black is no
+/// time to find it dead, and getting the pointer out of a game is what the jump is for.
 fn keep_while_standing_by(wanted: &mut Vec<(i32, String, Option<String>)>, why: Option<standby::Standby>) {
     if let Some(why) = why {
         wanted.retain(|(id, ..)| {
-            *id == HOTKEY_RESET_SCREENS || (*id == HOTKEY_PAUSE_SEAM && why == standby::Standby::Paused)
+            *id == HOTKEY_RESET_SCREENS
+                || *id == HOTKEY_JUMP
+                || (*id == HOTKEY_PAUSE_SEAM && why == standby::Standby::Paused)
         });
     }
 }
@@ -151,6 +154,7 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         (HOTKEY_DISPLAYS_OFF, "displays_off".to_string(), keys.displays_off.clone()),
         (HOTKEY_NIGHT_LIGHT, "night_light".to_string(), keys.night_light.clone()),
         (HOTKEY_RESET_SCREENS, "reset_screens".to_string(), keys.reset_screens.clone()),
+        (HOTKEY_JUMP, "jump".to_string(), keys.jump.clone()),
     ];
     wanted.extend([
         (HOTKEY_WORKSPACE_NEXT, "workspace_next".to_string(), keys.workspace_next.clone()),
@@ -508,12 +512,13 @@ mod tests {
     use crate::standby::Standby;
 
     #[test]
-    fn standing_by_keeps_the_reset_key_and_when_paused_the_resume_key() {
+    fn standing_by_keeps_the_reset_and_jump_keys_and_when_paused_the_resume_key() {
         let all = || {
             vec![
                 (super::HOTKEY_LINE_UP, "line_up".to_string(), Some("Ctrl+Alt+L".to_string())),
                 (super::HOTKEY_PAUSE_SEAM, "pause_seam".to_string(), None),
                 (super::HOTKEY_RESET_SCREENS, "reset_screens".to_string(), Some("Ctrl+Win+Shift+R".to_string())),
+                (super::HOTKEY_JUMP, "jump".to_string(), Some("Win+Shift+D".to_string())),
             ]
         };
         let ids = |list: &[(i32, String, Option<String>)]| list.iter().map(|k| k.0).collect::<Vec<_>>();
@@ -521,8 +526,8 @@ mod tests {
         keep_while_standing_by(&mut now, None);
         assert_eq!(now, all());
         for (why, kept) in [
-            (Standby::Paused, vec![super::HOTKEY_PAUSE_SEAM, super::HOTKEY_RESET_SCREENS]),
-            (Standby::FullScreen, vec![super::HOTKEY_RESET_SCREENS]),
+            (Standby::Paused, vec![super::HOTKEY_PAUSE_SEAM, super::HOTKEY_RESET_SCREENS, super::HOTKEY_JUMP]),
+            (Standby::FullScreen, vec![super::HOTKEY_RESET_SCREENS, super::HOTKEY_JUMP]),
         ] {
             let mut now = all();
             keep_while_standing_by(&mut now, Some(why));

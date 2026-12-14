@@ -5,6 +5,7 @@ mod commands;
 mod ddc;
 mod displays;
 mod escape;
+mod jump;
 mod messages;
 mod night;
 mod overview;
@@ -242,6 +243,8 @@ const HOTKEY_DISPLAYS_OFF: i32 = 28;
 const HOTKEY_NIGHT_LIGHT: i32 = 29;
 /// Put the screens back: the change that waits to be kept, or what Windows has saved.
 const HOTKEY_RESET_SCREENS: i32 = 98;
+/// Jump to a screen: the preview of every screen, to put the pointer on one.
+const HOTKEY_JUMP: i32 = 99;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.
@@ -320,6 +323,8 @@ const ID_RESET_SCREENS: usize = 20_001;
 const ID_PRESET: usize = 21_000;
 /// End safe mode, in the status lines' place at the top while it lasts.
 const ID_LEAVE_SAFE: usize = 20_002;
+/// Jump to a screen, below Reset screens.
+const ID_JUMP: usize = 20_003;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]

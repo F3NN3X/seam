@@ -23,6 +23,7 @@ import {
 } from "./actions/simple.js";
 import { ApplyLayout } from "./actions/apply-layout.js";
 import { SwitchInput } from "./actions/input.js";
+import { JumpToScreen } from "./actions/jump.js";
 import { FocusWindow, MoveWindow } from "./actions/window.js";
 import { SwitchWorkspace } from "./actions/workspace.js";
 
@@ -52,6 +53,7 @@ streamDeck.actions.registerAction(new Spotlight());
 streamDeck.actions.registerAction(new Desk());
 streamDeck.actions.registerAction(new SwitchInput());
 streamDeck.actions.registerAction(new NightLight());
+streamDeck.actions.registerAction(new JumpToScreen());
 
 // An error nobody caught must not take the plugin, and so every key, down with it.
 process.on("uncaughtException", (error) => streamDeck.logger.error(`Uncaught: ${error.message}`));

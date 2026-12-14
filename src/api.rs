@@ -56,6 +56,15 @@ pub enum Dir {
     Prev,
 }
 
+/// Where `pointer.jump` puts the pointer with no preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JumpTarget {
+    /// The middle of a screen, by its Line Up number.
+    Screen(u32),
+    /// A desktop point in physical pixels, kept on the nearest screen.
+    Point(i32, i32),
+}
+
 /// What `window.*` does to the focused window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowVerb {
@@ -544,6 +553,8 @@ pub enum Command {
     ZonesQuick(Option<u32>),
     /// `overview.show`: open the overview of every window on every screen.
     OverviewShow,
+    /// `pointer.jump`: open the Jump preview, or with a target put the pointer there.
+    PointerJump(Option<JumpTarget>),
     /// The panel picking a screen's layout (None for no zones): the screen's snapped
     /// windows follow it, with Undo.
     ZonesPick {

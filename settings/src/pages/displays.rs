@@ -18,14 +18,16 @@ use seam::desk::Placed;
 use seam::geom::{EdgeMap, Rect, Side, corridor, facing_gap, touching};
 use seam::state::{Border, BorderState, InactiveScreen, State};
 use seam::winutil;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod borders;
 mod desks;
+pub mod jump;
 mod layout;
 mod physical_map;
 mod pointer;
+mod swatches;
 
 const MAP_HEIGHT: f32 = 400.;
 const MAP_PADDING: f32 = 12.;
@@ -108,6 +110,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         content.push(borders::section(panel, &state, p, window, cx));
     }
     let pointer = pointer::card_of(panel, p, window, cx);
+    let jump = jump::card_of(panel, p, window, cx);
 
     div()
         .flex()
@@ -118,6 +121,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         .when(!panel.ease_on, |d| d.child(ease_alert(p, cx)))
         .children(content)
         .child(section("Pointer", pointer, p))
+        .child(section("Jump", jump, p))
 }
 
 /// "Match Windows to this layout", while Seam isn't doing it for you, and "Line up screens".

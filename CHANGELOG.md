@@ -4,6 +4,10 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Added
+
+- **Jump to a screen.** A preview of every screen, on its own shortcut (no key until you set one) or from the tray menu, puts the pointer where you click. Number keys, P, the arrows, Home and End go to a screen, and Shift with the arrows moves a marker that Enter goes to. A jump out of a screen a game holds the pointer on lets go of it, and the shortcut stays on while Seam steps aside or is paused. `pointer.jump` in the API, `seam_jump` for assistants and a Stream Deck action jump too
+
 ## [0.15.0] - 2026-12-13
 
 ### Changed

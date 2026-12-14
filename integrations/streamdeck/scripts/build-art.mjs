@@ -224,6 +224,15 @@ const nightLight = (p) => {
   return { ...base, svg: base.svg + moon };
 };
 
+/** The pointer leaving the left screen for the right one along a dashed arc. */
+const jump = (p) => {
+  const base = mark(p);
+  const thin = Math.min(p.width, 1);
+  const arc = `<path d="M6 8 Q16 -6 25 7" fill="none" stroke="${p.line}" stroke-width="${thin}" stroke-dasharray="1.5 1.5"/>`;
+  const pointer = `<path d="M23 8 V18.5 L25.4 16.2 L27 19.6 L28.8 18.8 L27.2 15.5 H30.4 Z" fill="${p.line}" stroke="${color.page}" stroke-width="0.8" stroke-linejoin="round"/>`;
+  return { ...base, svg: base.svg + arc + pointer };
+};
+
 const place = (glyph, scale, cx, cy) =>
   `<g transform="translate(${cx - (glyph.w * scale) / 2} ${cy - (glyph.h * scale) / 2}) scale(${scale})">${glyph.svg}</g>`;
 
@@ -276,6 +285,7 @@ const actions = {
   spotlight: { draw: spotlight, states: ["idle", "lit"] },
   "switch-input": { draw: switchInput, states: ["lit"] },
   "night-light": { draw: nightLight, states: ["lit"] },
+  jump: { draw: jump, states: ["lit"] },
 };
 
 for (const [name, { draw, states, lit: look = lit }] of Object.entries(actions)) {

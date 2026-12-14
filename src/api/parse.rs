@@ -311,6 +311,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "zones.from_windows" => Command::ZonesFromWindows(screen_param(p)?),
         "zones.quick" => Command::ZonesQuick(screen_param(p)?),
         "overview.show" => Command::OverviewShow,
+        "pointer.jump" => pointer_jump(p)?,
         "zones.pick" => zones_pick(p)?,
         "zones.apply" => zones_apply(p)?,
         "zones.layouts" => Command::ZonesLayouts(screen_param(p)?),
@@ -648,6 +649,25 @@ fn tiling_set(p: &Value) -> Result<Command, RpcError> {
     Ok(Command::TilingSet { number: screen_param(p)?, on, family })
 }
 
+/// `pointer.jump`: nothing for the preview, a `screen`, or a point as `x` and `y`.
+fn pointer_jump(p: &Value) -> Result<Command, RpcError> {
+    let pixels = |key: &str| match p.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_i64()
+            .and_then(|n| i32::try_from(n).ok())
+            .map(Some)
+            .ok_or_else(|| RpcError::new(INVALID_PARAMS, format!("{key} must be a whole number of pixels"))),
+    };
+    let (screen, x, y) = (on_screen_param(p)?, pixels("x")?, pixels("y")?);
+    Ok(Command::PointerJump(match (screen, x, y) {
+        (None, None, None) => None,
+        (Some(n), None, None) => Some(JumpTarget::Screen(n)),
+        (None, Some(x), Some(y)) => Some(JumpTarget::Point(x, y)),
+        _ => return Err(RpcError::new(INVALID_PARAMS, "give screen, or x and y, or nothing for the preview")),
+    }))
+}
+
 fn window_pin(p: &Value) -> Result<Command, RpcError> {
     let kind = match p.get("kind").and_then(Value::as_str) {
         Some("top") => PinKind::Top,
@@ -717,6 +737,7 @@ fn assistant_allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::WorkspaceSnapBack { .. }
         | Command::WorkspaceSwitchBack { .. }
         | Command::WorkspaceStep { .. }
+        | Command::PointerJump(Some(_))
         | Command::EventsSubscribe(_) => Ok(()),
         // Turning a row on can make a switch start a program, the same reason `launch` can only be turned off.
         Command::WorkspaceEdit {
@@ -1185,6 +1206,13 @@ mod tests {
                 Command::WorkspaceAddWindow { id: Some("ws_1".into()), number: None, hwnd: Some(4660) },
             ),
             (request("overview.show", "{}"), anyone, Command::OverviewShow),
+            (request("pointer.jump", "{}"), anyone, Command::PointerJump(None)),
+            (request("pointer.jump", r#"{"screen":2}"#), anyone, Command::PointerJump(Some(JumpTarget::Screen(2)))),
+            (
+                request("pointer.jump", r#"{"x":-1080,"y":-240}"#),
+                anyone,
+                Command::PointerJump(Some(JumpTarget::Point(-1080, -240))),
+            ),
             (request("window.stack_cycle", r#"{"dir":"prev"}"#), anyone, Command::WindowStackCycle(false)),
             (request("screen.identify", r#"{"number":3}"#), anyone, Command::ScreenIdentify(3)),
             (request("panel.open", r#"{"page":"about"}"#), anyone, Command::PanelOpen(Some("about".into()))),
@@ -1440,6 +1468,31 @@ mod tests {
     }
 
     #[test]
+    fn pointer_jump_takes_a_screen_a_point_or_nothing_and_assistants_only_jump() {
+        let request = |params: &str| format!(r#"{{"jsonrpc":"2.0","id":7,"method":"pointer.jump","params":{params}}}"#);
+        let anyone = Peer { api_enabled: true, ..Peer::default() };
+        let assistant = Peer { mcp: true, mcp_on: true, api_enabled: true, ..Peer::default() };
+        let code = |params: &str, peer| parse_request(&request(params), peer).map(|(_, c)| c).map_err(|(_, e)| e.code);
+        for bad in [
+            r#"{"screen":0}"#,
+            r#"{"screen":"2"}"#,
+            r#"{"x":10}"#,
+            r#"{"y":10}"#,
+            r#"{"x":1.5,"y":2}"#,
+            r#"{"x":"1","y":2}"#,
+            r#"{"x":3000000000,"y":2}"#,
+            r#"{"screen":1,"x":1,"y":2}"#,
+        ] {
+            assert_eq!(code(bad, anyone), Err(INVALID_PARAMS), "{bad}");
+        }
+        assert_eq!(code(r#"{"screen":null}"#, anyone), Ok(Command::PointerJump(None)));
+        // An assistant may jump, but not open the preview.
+        assert_eq!(code(r#"{"screen":1}"#, assistant), Ok(Command::PointerJump(Some(JumpTarget::Screen(1)))));
+        assert_eq!(code(r#"{"x":5,"y":-5}"#, assistant), Ok(Command::PointerJump(Some(JumpTarget::Point(5, -5)))));
+        assert_eq!(code("{}", assistant), Err(FORBIDDEN));
+    }
+
+    #[test]
     fn assistants_get_a_short_list_behind_two_switches() {
         let assistant =
             |edit| Peer { mcp: true, mcp_on: true, assistants_edit: edit, api_enabled: true, ..Peer::default() };
@@ -1527,6 +1580,7 @@ mod tests {
             ("workspace.show_row", r#"{"id":"ws_1","row":1}"#),
             ("workspace.copy_from_desk", r#"{"from":"a|b"}"#),
             ("overview.show", "{}"),
+            ("pointer.jump", "{}"),
             ("app.quit", "{}"),
             ("app.safe_mode", r#"{"on":false}"#),
             ("session.restore", "{}"),

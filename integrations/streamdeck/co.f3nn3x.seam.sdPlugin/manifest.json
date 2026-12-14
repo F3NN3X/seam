@@ -427,6 +427,23 @@
 			]
 		},
 		{
+			"UUID": "co.f3nn3x.seam.jump",
+			"Name": "Jump to a screen",
+			"Tooltip": "Show the preview of every screen to put the pointer on one, or put it in the middle of a chosen screen at once. Gets the pointer out of a game that holds it.",
+			"Icon": "imgs/actions/jump/icon",
+			"PropertyInspectorPath": "ui/jump.html",
+			"Controllers": [
+				"Keypad"
+			],
+			"States": [
+				{
+					"Image": "imgs/actions/jump/key",
+					"Title": "Jump",
+					"TitleAlignment": "bottom"
+				}
+			]
+		},
+		{
 			"UUID": "co.f3nn3x.seam.desk",
 			"Name": "Desk",
 			"Tooltip": "Shows the name of the active desk. Press it to open the Displays page.",

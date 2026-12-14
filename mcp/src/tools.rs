@@ -152,6 +152,18 @@ pub const TOOLS: &[Tool] = &[
         args: &[ID, ("on", "boolean", "true to show every window")],
         required: &["id", "on"],
     },
+    Tool {
+        name: "seam_jump",
+        method: "pointer.jump",
+        about: "Put the mouse pointer on a screen: give screen for the middle of that screen, or x and y for a point on the desktop in physical pixels, which is kept on the nearest screen. It frees a pointer a game holds to its screen. Answers the screen and point it went to.",
+        kind: Kind::Act,
+        args: &[
+            ("screen", "integer", "The screen's number, from 1, as seam_state lists it"),
+            ("x", "integer", "The point's x in physical pixels, with y"),
+            ("y", "integer", "The point's y in physical pixels, with x"),
+        ],
+        required: &[],
+    },
 ];
 
 pub fn find(name: &str) -> Option<&'static Tool> {

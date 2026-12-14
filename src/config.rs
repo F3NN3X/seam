@@ -2,6 +2,7 @@
 
 use crate::display::{Schedule, ScreenPrefs};
 use crate::geom::{EdgeMap, Side};
+pub use crate::jump::{JumpSettings, JumpStyle};
 use crate::log;
 use crate::palette;
 use serde::{Deserialize, Serialize};
@@ -172,6 +173,10 @@ pub struct Hotkeys {
     /// "Reset screens": a change waiting to be kept goes back at once, or else the screens go back
     /// to what Windows has saved. Set by default, so it is there when a screen has gone black.
     pub reset_screens: Option<String>,
+    /// "Jump to a screen": a preview of every screen, to put the pointer on one. It stays on
+    /// while Seam stands by, so it gets the pointer out of a game.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jump: Option<String>,
 }
 
 impl Default for Hotkeys {
@@ -244,6 +249,7 @@ impl Default for Hotkeys {
             displays_off: None,
             night_light: None,
             reset_screens: Some("Ctrl+Win+Shift+R".into()),
+            jump: None,
         }
     }
 }
@@ -875,6 +881,8 @@ pub struct Config {
     pub updates: UpdateSettings,
     pub api: ApiSettings,
     pub pointer: PointerSettings,
+    /// "Jump to a screen": its preview's size, layout and look.
+    pub jump: JumpSettings,
     /// "Brightness step": how far the brightness shortcuts and `brightness.step` move every screen,
     /// in % from 1 to 100.
     pub brightness_step: u32,
@@ -954,6 +962,7 @@ impl Default for Config {
             updates: UpdateSettings::default(),
             api: ApiSettings::default(),
             pointer: PointerSettings::default(),
+            jump: JumpSettings::default(),
             brightness_step: DEFAULT_BRIGHTNESS_STEP,
             brightness_schedule: Schedule::default(),
             screens: BTreeMap::new(),

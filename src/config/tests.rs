@@ -1300,3 +1300,22 @@ fn an_old_config_gets_reset_screens_and_a_cleared_one_stays_cleared() {
     let saved = serde_json::to_string(&cleared).unwrap();
     assert_eq!(serde_json::from_str::<Config>(&saved).unwrap().hotkeys.reset_screens, None);
 }
+
+#[test]
+fn an_old_config_has_no_jump_key_and_the_default_jump_settings() {
+    let old: Config =
+        serde_json::from_str(r#"{"version": 2, "enabled": false, "hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
+    assert_eq!(old.hotkeys.jump, None);
+    assert_eq!(old.jump, JumpSettings::default());
+    let saved = serde_json::to_value(&old).unwrap();
+    assert!(saved["hotkeys"].get("jump").is_none());
+    // A partial section keeps the rest at their defaults, and a value out of range is kept as it is in the file.
+    let some: Config = serde_json::from_str(
+        r#"{"version": 2, "jump": {"style": "custom", "preview_width_px": 50, "custom": {"border_px": 2}}}"#,
+    )
+    .unwrap();
+    assert_eq!(some.jump.preview_size(), (160, 1200));
+    assert_eq!(some.jump.layout, "windows");
+    assert!(some.jump.free_game_pointer);
+    assert_eq!(some.jump.look(), JumpStyle { border_px: 2, ..JumpStyle::preset("compact") });
+}

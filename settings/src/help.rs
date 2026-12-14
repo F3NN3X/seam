@@ -36,6 +36,7 @@ pub const CARDS: &[(&str, &[&str])] = &[
             "Line Up aids",
             "Glue and Not on my desk",
             "Layout views",
+            "Jump to a screen",
             "Screens",
             "Monitor controls",
             "Color profiles",
@@ -199,6 +200,37 @@ pub const TOPICS: &[Topic] = &[
             Setting { title: "Show on screens", page: Page::Displays, section: "Physical layout" },
         ],
         related: &["Pointer and borders", "Line Up aids"],
+        opens: Some(Page::Displays),
+    },
+    Topic {
+        title: "Jump to a screen",
+        about: "Show every screen and put the pointer on one, even out of a game",
+        blocks: &[
+            Text(
+                "**Jump to a screen** shows a small picture of every screen. It opens on the shortcut you set on **Jump to a screen**, which has no key until you set one, from the tray menu or from the local API.",
+            ),
+            List(&[
+                "Click a screen, or press its number from 1 to 9, to put the pointer there",
+                "P picks the main screen, Left and Right the previous and next screen, and Home and End the first and last",
+                "Shift with an arrow key moves a marker within a screen, and Enter jumps to where it is",
+                "Esc or a right-click closes it without moving the pointer",
+            ]),
+            Text(
+                "It works while Seam steps aside for a game, and while Seam is paused. With **Free a game's pointer** on, a jump out of a screen a game holds the pointer on lets go of it and brings the window under the pointer to the front, so the game doesn't take it back.",
+            ),
+            Text(
+                "**Preview width** and **Preview height** set how large the preview gets. **Show screens** lays the screens out as Windows arranges them, or where they stand on your desk once your screens are lined up. **Preview style** is Compact, Bezelled or Custom, and **More preview options** has the colours, borders and bezels of Custom. **Copy to Custom** starts Custom from the style in use.",
+            ),
+            Text(
+                "The picture of a screen showing protected video stays black. Tools can open the preview with pointer.jump on the local API, which can also jump straight to a screen.",
+            ),
+        ],
+        settings: &[
+            Setting { title: "Jump to a screen", page: Page::Displays, section: "Jump" },
+            Setting { title: "Free a game's pointer", page: Page::Displays, section: "Jump" },
+            Setting { title: "Jump to a screen", page: Page::Shortcuts, section: "Displays" },
+        ],
+        related: &["Pause and full-screen apps", "Local API"],
         opens: Some(Page::Displays),
     },
     Topic {

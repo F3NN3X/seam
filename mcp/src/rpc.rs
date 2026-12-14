@@ -235,6 +235,22 @@ mod tests {
     }
 
     #[test]
+    fn a_jump_passes_its_screen_or_point_and_nothing_else() {
+        let mut fake = Fake::default();
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"seam_jump","arguments":{"screen":2,"preview":true}}}"#;
+        ask(&mut fake, line);
+        let line = r#"{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"seam_jump","arguments":{"x":-100,"y":50}}}"#;
+        ask(&mut fake, line);
+        assert_eq!(
+            fake.calls,
+            vec![
+                ("pointer.jump".to_string(), json!({ "screen": 2 })),
+                ("pointer.jump".to_string(), json!({ "x": -100, "y": 50 })),
+            ]
+        );
+    }
+
+    #[test]
     fn bad_calls_are_protocol_errors() {
         let mut fake = Fake::default();
         let unknown =

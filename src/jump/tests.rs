@@ -43,6 +43,60 @@ fn far_apart_screens_come_within_a_tenth_of_the_widest() {
 }
 
 #[test]
+fn screens_stacked_far_apart_come_together_downwards() {
+    let rects = [Rect::new(0, 0, 1920, 1080), Rect::new(0, 1080, 1920, 1080), Rect::new(0, 9000, 1920, 1080)];
+    let s = squeeze(&rects);
+    assert_eq!(&s[..2], &rects[..2]);
+    assert_eq!(s[2], Rect::new(0, 2160 + 192, 1920, 1080));
+}
+
+#[test]
+fn a_screen_far_above_and_left_comes_within_the_gap_on_both_axes() {
+    let rects = [Rect::new(0, 0, 2560, 1440), Rect::new(-30_000, -20_000, 1920, 1080)];
+    let s = squeeze(&rects);
+    assert_eq!(s[1], rects[1]);
+    assert_eq!((s[0].width(), s[0].height()), (2560, 1440));
+    assert_eq!(s[0].left - s[1].right, 256);
+    assert_eq!(s[0].top - s[1].bottom, 256);
+}
+
+#[test]
+fn a_gap_on_one_axis_leaves_the_other_alone() {
+    // Apart across, overlapping down: only the run across shrinks.
+    let rects = [Rect::new(0, 0, 1920, 1080), Rect::new(10_000, 200, 1920, 1080)];
+    assert_eq!(squeeze(&rects)[1], Rect::new(1920 + 192, 200, 1920, 1080));
+    // A wide screen below covers the run across, so only the run down shrinks, to a tenth of it.
+    let rects = [Rect::new(0, 0, 1920, 1080), Rect::new(10_000, 0, 1920, 1080), Rect::new(0, 9000, 12_000, 1000)];
+    let s = squeeze(&rects);
+    assert_eq!(&s[..2], &rects[..2]);
+    assert_eq!(s[2], Rect::new(0, 1080 + 1200, 12_000, 1000));
+}
+
+#[test]
+fn a_rounding_overlap_on_the_desk_layout_goes_to_the_first_screen() {
+    let mut screens = desk();
+    screens[0].mm = Some([0.0, 0.0, 300.4, 200.0]);
+    screens[1].mm = Some([300.0, 0.0, 300.0, 200.0]);
+    let p = lay_out(&screens, Layout::Desk, Frame::default(), (1600, 1200));
+    let (a, b) = (p.thumbs[0].outer, p.thumbs[1].outer);
+    assert!(a.right > b.left, "the layout overlaps by rounding: {a:?} {b:?}");
+    assert_eq!(hit(&p.thumbs, (b.left, 10)), Some(0));
+    assert_eq!(hit(&p.thumbs, (a.right, 10)), Some(1));
+}
+
+#[test]
+fn a_mirrored_screen_number_goes_to_the_kept_screen_in_its_place() {
+    let r = Rect::new(0, 0, 1920, 1080);
+    let all = [r, r, Rect::new(1920, 0, 1920, 1080)];
+    let kept = dedupe(vec![screen(1, all[0]), screen(2, all[1]), screen(3, all[2])]);
+    assert_eq!(by_number(&kept, &all, 1), Some(0));
+    assert_eq!(by_number(&kept, &all, 2), Some(0));
+    assert_eq!(by_number(&kept, &all, 3), Some(1));
+    assert_eq!(by_number(&kept, &all, 4), None);
+    assert_eq!(by_number(&kept, &all, 0), None);
+}
+
+#[test]
 fn a_gap_narrower_than_the_cut_stays_as_it_is() {
     let rects = [Rect::new(0, 0, 1920, 1080), Rect::new(1950, 0, 1920, 1080)];
     assert_eq!(squeeze(&rects), rects);
@@ -229,7 +283,7 @@ fn screen_readers_hear_the_number_name_and_main() {
     assert_eq!(spoken(&s[0]), "Screen 1, Screen 1");
     let dell = Screen { name: "DELL U2723QE".into(), ..s[1].clone() };
     assert_eq!(spoken(&dell), "Screen 2, DELL U2723QE, main");
-    assert_eq!(label(&dell), "2  DELL U2723QE");
+    assert_eq!(label(&dell), "2 (DELL U2723QE)");
     assert_eq!(label(&Screen { name: String::new(), ..dell }), "2");
 }
 
@@ -325,6 +379,30 @@ proptest! {
             prop_assert!(s[i].left >= s[i - 1].right);
             prop_assert_eq!(s[i].left - s[i - 1].right, (rects[i].left - rects[i - 1].right).min(gap));
             prop_assert!(!s[i].intersects(&s[i - 1]));
+        }
+    }
+
+    #[test]
+    fn squeezing_any_desk_keeps_sizes_order_and_what_doesnt_overlap(
+        rects in proptest::collection::vec(rect_strategy(), 1..7),
+    ) {
+        let s = squeeze(&rects);
+        for (a, b) in rects.iter().zip(&s) {
+            prop_assert_eq!((a.width(), a.height()), (b.width(), b.height()));
+        }
+        for i in 0..rects.len() {
+            for j in 0..rects.len() {
+                let (a, b, sa, sb) = (rects[i], rects[j], s[i], s[j]);
+                if a.left <= b.left {
+                    prop_assert!(sa.left <= sb.left);
+                }
+                if a.top <= b.top {
+                    prop_assert!(sa.top <= sb.top);
+                }
+                if !a.intersects(&b) {
+                    prop_assert!(!sa.intersects(&sb));
+                }
+            }
         }
     }
 

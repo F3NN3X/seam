@@ -88,7 +88,7 @@ Windows arranges screens in **raw pixels**. When two screens have different pixe
 - **Games that hold the pointer.** When a game keeps the pointer on its screen, a jump to another screen lets go of it, and the window under the pointer comes to the front, so the game doesn't take it back. The shortcut stays on while Seam steps aside for a full-screen app or is paused, so it gets you out of a game.
 - **Far-apart screens.** A screen set far from the others in Windows, such as a virtual display, is drawn a short gap away rather than as a speck. The preview can also show the screens where they stand on your desk, once the desk is lined up; a click still lands where Windows has the screen.
 - **What it shows.** Each screen shows its picture, taken as the preview opens, HDR screens included, with its number and name, and an outline on the screen under the mouse. Until a picture comes, the last one shows dimmed, or a plain fill. The picture fades in, unless Windows' **Animation effects** is off. With a contrast theme on, the preview uses its colours. Narrator reads each screen as "Screen 2, DELL U2723QE". The preview never shows in screen captures, its own included.
-- **Its look.** **Compact**, **Bezelled** or **Custom**, and its largest size (1600 by 1200 pixels by default), are set in `jump` with `config.patch`.
+- **Its look.** The **Jump** section of Displays has the shortcut, the preview's largest size (1600 by 1200 pixels by default), how it lays the screens out, and its style: **Compact**, **Bezelled** or **Custom**.
 
 ### Screens and monitors
 
@@ -560,9 +560,9 @@ The hook runs on its own high-priority thread, so UI work can never delay mouse 
 
 - An app or game confines the pointer (`ClipCursor`).
 - Input is injected (remote desktop, automation tools).
+- The screens no longer touch on the same side as when you calibrated, or for glued screens, no longer face each other on that side.
 
 Seam's own moves, such as a jump to a screen, carry a tag the hook knows, so it lets them through untouched: a jump is never remapped at a border, held by edge resistance or stopped at an edge that isn't on your desk. A jump moves the pointer with `SetCursorPos`, checks it got there, then sends one absolute move across the whole virtual screen, so apps see it.
-- The screens no longer touch on the same side as when you calibrated, or for glued screens, no longer face each other on that side.
 
 ## Debug log
 

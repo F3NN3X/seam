@@ -5,7 +5,7 @@ use crate::geom::Rect;
 use crate::hook::SEAM_INPUT_TAG;
 use crate::jump;
 use crate::log;
-use windows::Win32::Foundation::{POINT, RECT};
+use windows::Win32::Foundation::{GetLastError, HWND, POINT, RECT};
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_MOVE, MOUSEEVENTF_VIRTUALDESK, MOUSEINPUT, SendInput,
@@ -34,9 +34,8 @@ fn cursor() -> Option<(i32, i32)> {
 
 /// Put the pointer at `to`, in physical pixels. `desk` is every screen's rect, and `before`
 /// the clip as it was before the preview opened, if it did. A clip that keeps the pointer
-/// from `to` goes first; then, with `free_game_pointer`, the window under `to` comes to the
-/// front, so the game that clipped the pointer doesn't take it back when it is active again.
-pub fn jump(to: (i32, i32), desk: &[Rect], before: Option<Rect>, free_game_pointer: bool) {
+/// from `to` goes first. Returns whether one did, now or before the preview opened.
+pub(super) fn jump(to: (i32, i32), desk: &[Rect], before: Option<Rect>) -> bool {
     let now = clip_now();
     let held = |clip: Option<Rect>| clip.is_some_and(|c| jump::needs_release(&c, desk, to));
     let released = held(now) || held(before);
@@ -64,33 +63,73 @@ pub fn jump(to: (i32, i32), desk: &[Rect], before: Option<Rect>, free_game_point
         ..Default::default()
     };
     let input = INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } };
+    // A window running as administrator in front may not see the move, and Windows doesn't say
+    // so here: the pointer is placed all the same. A 0 is input held by another thread.
     if unsafe { SendInput(&[input], size_of::<INPUT>() as i32) } == 0 {
-        // A window running as administrator in front blocks Seam's input.
-        log::info!("jump: Windows took no move from Seam, so apps may not see it");
+        log::info!("jump: Windows took no move from Seam: {:?}", unsafe { GetLastError() });
     }
     if cursor() != Some(to) {
         log::info!("jump: the pointer is at {:?}, not {to:?}", cursor());
     }
-    if released && free_game_pointer {
+    released
+}
+
+/// A jump with no preview, from the API. With `bring` and a clip let go, the window under
+/// `to` comes to the front, so the game that clipped the pointer doesn't take it back.
+pub fn direct(to: (i32, i32), desk: &[Rect], bring: bool) {
+    if jump(to, desk, None) && bring {
         bring_forward(to);
+        settle(to, desk);
     }
 }
 
-/// The top-level window under `to` comes to the front, unless it is one of Seam's.
-fn bring_forward((x, y): (i32, i32)) {
+/// Whether a window is one of Seam's own.
+fn ours(h: HWND) -> bool {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(h, Some(&mut pid)) };
+    pid == unsafe { GetCurrentProcessId() }
+}
+
+/// The top-level window under `to` comes to the front, unless it is one of Seam's. The
+/// preview is hidden by then, so it is never the one found.
+pub(super) fn bring_forward((x, y): (i32, i32)) {
     unsafe {
         let under = WindowFromPoint(POINT { x, y });
         if under.is_invalid() {
             return;
         }
         let top = GetAncestor(under, GA_ROOT);
-        let mut pid = 0;
-        GetWindowThreadProcessId(top, Some(&mut pid));
-        if top.is_invalid() || pid == GetCurrentProcessId() {
+        if top.is_invalid() || ours(top) {
             return;
         }
         if !SetForegroundWindow(top).as_bool() {
             log::info!("jump: Windows kept the window in front where it was");
+        }
+    }
+}
+
+/// The game may have clipped the pointer again while it was in front for a moment: let go
+/// once more and put the pointer back, if the clip keeps it from `to`.
+pub(super) fn settle(to: (i32, i32), desk: &[Rect]) {
+    if clip_now().is_some_and(|c| jump::needs_release(&c, desk, to)) {
+        unsafe {
+            let _ = ClipCursor(None);
+            let _ = SetCursorPos(to.0, to.1);
+        }
+        log::info!("jump: the clip came back, let go of it again");
+    }
+}
+
+/// Give the focus back to the window that was in front when the preview opened, while it is
+/// still there and isn't Seam's own.
+pub(super) fn give_back(before: isize) {
+    let h = HWND(before as *mut _);
+    unsafe {
+        if before == 0 || !IsWindow(Some(h)).as_bool() || ours(h) {
+            return;
+        }
+        if !SetForegroundWindow(h).as_bool() {
+            log::info!("jump: Windows didn't give the focus back to the window that had it");
         }
     }
 }

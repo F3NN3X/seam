@@ -333,7 +333,7 @@ unsafe fn bezel(dc: HDC, r: Rect, look: &Look) {
     }
 }
 
-/// A screen's label in the top left of its picture: "2  DELL U2723QE".
+/// A screen's label in the top left of its picture, as Line Up's: "2 (DELL U2723QE)".
 unsafe fn label(dc: HDC, s: &jump::Screen, r: Rect, look: &Look) {
     let px = look.t(LABEL_PX);
     let pad = look.t(6.0);

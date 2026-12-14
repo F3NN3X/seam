@@ -474,6 +474,7 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             }
             return;
         }
+        Command::PointerJump(Some(target)) => jump::jump_now(app, target, assistant),
         other => command_result(app, other, panel),
     };
     let _ = reply.send(result);
@@ -523,7 +524,6 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
             jump::open_jump(app, false, true);
             Ok(json!({ "shown": true }))
         }
-        Command::PointerJump(Some(target)) => jump::jump_now(app, target),
         Command::ScreenIdentify(number) => match number.checked_sub(1).and_then(|i| app.mons.get(i as usize)) {
             Some(mon) => {
                 identify::show(number, mon.rect);

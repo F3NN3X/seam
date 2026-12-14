@@ -42,6 +42,13 @@ pub fn dedupe(screens: Vec<Screen>) -> Vec<Screen> {
     kept
 }
 
+/// The kept screen screen `number` stands for: itself, or for a screen left out as a mirror,
+/// the kept one in the same place. `all` is every screen's rect in Seam's order, mirrors too.
+pub fn by_number(kept: &[Screen], all: &[Rect], number: u32) -> Option<usize> {
+    let rect = all.get(usize::try_from(number).ok()?.checked_sub(1)?)?;
+    kept.iter().position(|s| s.rect == *rect)
+}
+
 /// The middle of a rect.
 pub fn centre(r: Rect) -> (i32, i32) {
     (r.left + r.width() / 2, r.top + r.height() / 2)
@@ -350,7 +357,8 @@ pub fn spoken(s: &Screen) -> String {
     format!("Screen {}{name}{main}", s.number)
 }
 
-/// The label on a thumbnail: "2  DELL U2723QE", or the number alone for a screen with no name.
+/// The label on a thumbnail, as Line Up's corner has it: "2 (DELL U2723QE)", or the number
+/// alone for a screen with no name.
 pub fn label(s: &Screen) -> String {
-    if s.name.is_empty() { s.number.to_string() } else { format!("{}  {}", s.number, s.name) }
+    if s.name.is_empty() { s.number.to_string() } else { format!("{} ({})", s.number, s.name) }
 }

@@ -109,6 +109,7 @@ fn hide(s: &mut State) {
     OPEN.store(false, Ordering::SeqCst);
     capture::GENERATION.fetch_add(1, Ordering::SeqCst);
     s.shown = false;
+    s.tracking = false;
     (s.hover, s.marker, s.press) = (None, None, None);
     unsafe {
         let _ = KillTimer(Some(s.hwnd), TIMER_FADE);
@@ -119,17 +120,31 @@ fn hide(s: &mut State) {
     s.pics.clear();
 }
 
-/// The jump: the pointer goes to `to`, then the preview closes.
+/// Close on Esc, a right-click or the key: the focus goes back to the window that had it.
+fn cancel(s: &mut State) {
+    pointer::give_back(s.before);
+    hide(s);
+}
+
+/// The jump: the pointer goes to `to`, then the preview closes. When a clip held the pointer
+/// and is let go, the window under `to` comes to the front once the preview is hidden, so the
+/// preview is never the one found and the game doesn't clip the pointer again. Otherwise the
+/// window that had the focus gets it back.
 fn go(s: &mut State, to: (i32, i32)) {
     let rects = s.rects();
-    pointer::jump(to, &rects, s.clip, s.free_game_pointer);
-    hide(s);
+    if pointer::jump(to, &rects, s.clip) && s.free_game_pointer {
+        hide(s);
+        pointer::bring_forward(to);
+        pointer::settle(to, &rects);
+    } else {
+        cancel(s);
+    }
 }
 
 fn act(s: &mut State, action: jump::Action) -> bool {
     match action {
         jump::Action::Nothing => return false,
-        jump::Action::Cancel => hide(s),
+        jump::Action::Cancel => cancel(s),
         jump::Action::Jump { to, .. } => go(s, to),
         jump::Action::Mark(m) => {
             s.marker = Some(m);
@@ -172,6 +187,15 @@ fn on_mouse_move(lparam: LPARAM) -> LRESULT {
         return LRESULT(0);
     }
     with_state(|s| {
+        if !s.tracking {
+            let mut leave = TRACKMOUSEEVENT {
+                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: s.hwnd,
+                dwHoverTime: 0,
+            };
+            s.tracking = unsafe { TrackMouseEvent(&mut leave) }.is_ok();
+        }
         let hover = jump::hit(&s.preview.thumbs, point_of(lparam));
         if hover != s.hover {
             s.hover = hover;
@@ -283,7 +307,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             WM_LBUTTONUP => on_left_up(lparam),
             // On the release, so it doesn't open a menu in the app underneath.
             WM_RBUTTONUP if !from_pen_or_touch() => {
-                with_state(hide);
+                with_state(cancel);
+                LRESULT(0)
+            }
+            // The mouse left the preview: the outline comes off.
+            WM_MOUSELEAVE => {
+                with_state(|s| {
+                    s.tracking = false;
+                    if s.hover.take().is_some() {
+                        redraw(s.hwnd);
+                    }
+                });
                 LRESULT(0)
             }
             WM_RBUTTONDOWN => LRESULT(0),
@@ -441,6 +475,7 @@ fn take_focus(hwnd: HWND, from_api: bool) {
 fn open(hwnd: HWND, spec: Spec) {
     // Before anything changes the front window or the clip.
     let clip = pointer::clip_now();
+    let before = unsafe { GetForegroundWindow() }.0 as isize;
     let was = with_state(|s| s.shown).unwrap_or(false);
     if !was {
         clip_away(hwnd);
@@ -503,7 +538,10 @@ fn open(hwnd: HWND, spec: Spec) {
         marker: None,
         press: None,
         generation,
+        // Open already, the preview is in front: what was there before it stays.
+        before: if was { old.as_ref().map_or(before, |s| s.before) } else { before },
         clip: if was { old.and_then(|s| s.clip) } else { clip },
+        tracking: false,
         free_game_pointer: spec.settings.free_game_pointer,
         animate: winver::animation_effects(),
         shown: was,
@@ -560,7 +598,7 @@ fn run(ready: std::sync::mpsc::Sender<u32>) {
                     }
                 }
                 (true, WM_APP_JUMP_CLOSE) => {
-                    with_state(hide);
+                    with_state(cancel);
                 }
                 _ => {
                     let _ = TranslateMessage(&msg);

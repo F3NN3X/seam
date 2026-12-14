@@ -159,8 +159,9 @@ fn run(requests: Receiver<Request>) {
             Some(g) => g.take_all(&request),
             None => (0..request.jobs.len()).collect(),
         };
-        // A device that failed is made again for the next open.
-        if left.len() == request.jobs.len() && !left.is_empty() {
+        // A device that failed is made again for the next open. One whose open was closed or
+        // replaced before a frame came hasn't failed, and is kept.
+        if current(request.generation) && left.len() == request.jobs.len() && !left.is_empty() {
             gpu = None;
         }
         for i in left {

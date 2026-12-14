@@ -35,13 +35,16 @@ mod draw;
 mod pointer;
 mod window;
 
-pub use pointer::jump as move_pointer;
+pub use pointer::direct as move_pointer;
 pub use window::{close, is_open, show, shutdown};
 
 /// Asks the preview's thread to open, with the spec in `PENDING`.
 const WM_APP_JUMP_SHOW: u32 = WM_APP + 42;
 /// Asks the preview's thread to close.
 const WM_APP_JUMP_CLOSE: u32 = WM_APP + 43;
+/// The mouse left the window after `TrackMouseEvent`. Windows keeps it with the common
+/// controls, a feature Seam doesn't otherwise need.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 /// Steps the crossfades on.
 const TIMER_FADE: usize = 1;
 const FADE_STEP_MS: u32 = 15;
@@ -83,6 +86,10 @@ struct State {
     generation: u64,
     /// The clip that held the pointer before the preview opened.
     clip: Option<Rect>,
+    /// The window in front before the preview opened, which a cancel gives the focus back to.
+    before: isize,
+    /// Windows tells it when the mouse leaves, to take the outline off.
+    tracking: bool,
     free_game_pointer: bool,
     /// Windows' Animation effects are on, so pictures fade in.
     animate: bool,

@@ -5,6 +5,7 @@ use crate::theme::{Palette, palette};
 use crate::ui;
 use gpui_kit::component::Icon;
 use gpui_kit::component::tooltip::Tooltip;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use seam::palette as colours;
 
@@ -34,17 +35,23 @@ pub(super) fn disc_of(value: &str) -> Option<usize> {
     JUMP.iter().position(|s| s.value.eq_ignore_ascii_case(value))
 }
 
-/// What a disc is filled with. Windows' accent is read here.
+/// What a colour disc is filled with.
 fn fill(value: &str, p: Palette) -> Hsla {
-    let hex = match colours::parse_hex(value) {
-        Some(hex) => Some(hex),
-        None => colours::accent_colorref().map(colours::colorref),
-    };
-    hex.map_or(p.accent, |hex| rgb(hex).into())
+    colours::parse_hex(value).map_or(p.surface_input, |hex| rgb(hex).into())
+}
+
+/// The disc a Left or Right press moves the choice to, from `from`, among `count`. None at the ends.
+fn step(from: usize, count: usize, key: &str) -> Option<usize> {
+    match key {
+        "left" => from.checked_sub(1),
+        "right" => Some(from + 1).filter(|&to| to < count),
+        _ => None,
+    }
 }
 
 /// The discs of one colour. `chosen` is its config value, or `None` for none; `optional` adds the
-/// None disc. `pick` gets the value of the disc pressed, `None` for the None disc.
+/// None disc. `pick` gets the value of the disc pressed, `None` for the None disc. They are a
+/// radio group: Left and Right move the choice, and the focus with it.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn picker(
     id: &'static str,
@@ -59,12 +66,26 @@ pub(super) fn picker(
     let pick = std::rc::Rc::new(pick);
     let at = chosen.and_then(disc_of);
     let count = JUMP.len() + usize::from(optional);
+    let handles: Vec<FocusHandle> = (0..count).map(|i| ui::item_focus((id, i), window, cx)).collect();
+    let current = if chosen.is_none() && optional { Some(JUMP.len()) } else { at };
+    let keys = {
+        let pick = pick.clone();
+        move |e: &KeyDownEvent, window: &mut Window, cx: &mut App| {
+            // From the disc with the focus, or the chosen one.
+            let from = handles.iter().position(|h| h.is_focused(window)).or(current);
+            let Some(to) = from.and_then(|from| step(from, count, e.keystroke.key.as_str())) else { return };
+            pick(JUMP.get(to).map(|s| s.value), window, cx);
+            handles[to].focus(window, cx);
+            cx.stop_propagation();
+        }
+    };
     let mut row = div()
         .id(SharedString::from(format!("{id}-discs")))
         .flex()
         .items_center()
         .role(Role::RadioGroup)
-        .aria_label(title);
+        .aria_label(title)
+        .on_key_down(keys);
     for i in 0..count {
         let swatch = JUMP.get(i);
         let name = swatch.map_or("None", |s| s.title);
@@ -72,7 +93,11 @@ pub(super) fn picker(
         let value = swatch.map(|s| s.value);
         let pick = pick.clone();
         let handler = move |window: &mut Window, cx: &mut App| pick(value, window, cx);
+        // Windows' accent is a plain disc, with a check when it is the one chosen.
         let disc = match swatch {
+            Some(s) if s.value == ACCENT => div().bg(p.surface_input).when(selected, |d| {
+                d.child(Icon::new(assets::IconName::Check).size(px(12.)).text_color(p.text_primary))
+            }),
             Some(s) => div().bg(fill(s.value, p)),
             None => div().child(Icon::new(assets::IconName::Minus).size(px(12.)).text_color(p.text_muted)),
         };
@@ -104,7 +129,16 @@ pub(super) fn picker(
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it holds the kit's glob, whose `test` replaces the std attribute.
-    use super::{ACCENT, JUMP, colours, disc_of};
+    use super::{ACCENT, JUMP, colours, disc_of, step};
+
+    #[test]
+    fn left_and_right_move_one_disc_and_stop_at_the_ends() {
+        assert_eq!(step(3, 9, "left"), Some(2));
+        assert_eq!(step(3, 9, "right"), Some(4));
+        assert_eq!(step(0, 9, "left"), None);
+        assert_eq!(step(8, 9, "right"), None);
+        assert_eq!(step(3, 9, "up"), None);
+    }
 
     #[test]
     fn a_value_finds_its_disc_whatever_its_case() {

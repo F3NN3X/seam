@@ -36,22 +36,22 @@ pub(super) fn open_jump(app: &mut App, toggle: bool, from_api: bool) {
 }
 
 /// A jump with no preview: to the middle of a screen, or to a desktop point kept 1 px
-/// inside the screen it is on or the nearest. Answers where it went.
-pub(super) fn jump_now(app: &mut App, target: JumpTarget) -> Reply {
+/// inside the screen it is on or the nearest. A screen left out as a mirror goes to the one
+/// kept in its place. An assistant's jump may let go of a clip and move the pointer, but
+/// never changes the window in front. Answers where it went.
+pub(super) fn jump_now(app: &mut App, target: JumpTarget, assistant: bool) -> Reply {
     let all = screens(app);
     let rects: Vec<crate::geom::Rect> = all.iter().map(|s| s.rect).collect();
     let (i, to) = match target {
         JumpTarget::Screen(n) => {
-            let i = all
-                .iter()
-                .position(|s| s.number == n)
-                .ok_or_else(|| RpcError::new(api::NOT_FOUND, "no such screen"))?;
+            let every: Vec<crate::geom::Rect> = app.mons.iter().map(|m| m.rect).collect();
+            let i = jump::by_number(&all, &every, n).ok_or_else(|| RpcError::new(api::NOT_FOUND, "no such screen"))?;
             (i, jump::centre(all[i].rect))
         }
         JumpTarget::Point(x, y) => {
             jump::onto_screens(&rects, (x, y)).ok_or_else(|| RpcError::new(api::REFUSED, "No screens"))?
         }
     };
-    jump_win::move_pointer(to, &rects, None, app.cfg.jump.free_game_pointer);
+    jump_win::move_pointer(to, &rects, app.cfg.jump.free_game_pointer && !assistant);
     Ok(json!({ "screen": all[i].number, "x": to.0, "y": to.1 }))
 }

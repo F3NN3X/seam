@@ -207,7 +207,7 @@ pub const TOPICS: &[Topic] = &[
         about: "Show every screen and put the pointer on one, even out of a game",
         blocks: &[
             Text(
-                "**Jump to a screen** shows a small picture of every screen. It opens on the shortcut you set on **Jump to a screen**, which has no key until you set one, from the tray menu or from the local API.",
+                "**Jump to a screen** shows a small picture of every screen. It opens on its shortcut, which has no key until you set one. You can also open it from the tray menu or the local API.",
             ),
             List(&[
                 "Click a screen, or press its number from 1 to 9, to put the pointer there",

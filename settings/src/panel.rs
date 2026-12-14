@@ -144,6 +144,8 @@ pub struct Panel {
     /// The layout the Displays map shows. It is the panel's memory only, not a setting.
     pub layout_view: seam::api::LayoutView,
     pub ease_on: bool,
+    /// Windows' "Hide pointer while typing" as last read. Windows holds it, so it is not a setting of Seam's.
+    pub hide_typing: bool,
     /// The border the Displays map and its strip show, by the numbers of its two screens.
     pub border_pick: Option<(u32, u32)>,
     /// The "More ... options" rows that are open, by title. The panel's memory only.
@@ -391,6 +393,7 @@ impl Panel {
             layout: Vec::new(),
             layout_view: seam::api::LayoutView::Seam,
             ease_on: seam::ease::is_on(),
+            hide_typing: seam::pointer_hide::read() == Some(true),
             border_pick: None,
             disclosed: HashSet::new(),
             zone_screen: 0,
@@ -591,6 +594,7 @@ fn window_subscriptions(window: &mut Window, cx: &mut Context<Panel>) -> Vec<Sub
             if window.is_window_active() {
                 chrome::recheck(window, cx);
                 this.ease_on = seam::ease::is_on();
+                this.hide_typing = seam::pointer_hide::read() == Some(true);
                 if this.screen_window.is_some() {
                     pages::screen_editor::restack();
                 }

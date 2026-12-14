@@ -47,14 +47,17 @@ use crate::switcher::{
 use crate::tray::{CLASS, WM_APP_API, WM_APP_LINEUP, WM_APP_WINDOWS_CHANGED};
 use crate::wm::{Pinned, WM_APP_WS_MOVED};
 use crate::{
-    altdrag, arrange, dividers, ease, focus_only, hotkey, identify, live, locate_win, mousewatch, overlay, quicklayout,
-    showlayout, spotlight, switch_label, wincontrol, wm,
+    altdrag, arrange, dividers, ease, focus_only, hotkey, identify, live, locate_win, mousewatch, overlay,
+    pointer_hide, quicklayout, showlayout, spotlight, switch_label, wincontrol, wm,
 };
 use commands::{align_finished, busy, drain_api, patch_config, refused, show_window};
 use ddc::answered as ddc_answered;
 use messages::wndproc;
 use pause::{set_paused, standby_check, standby_configure};
-use pointer::{lineup_done, set_cursor_easing, set_remap, set_wrap, start_lineup, warn_about_ease, wrap_from_key};
+use pointer::{
+    lineup_done, set_cursor_easing, set_hide_pointer_typing, set_remap, set_wrap, start_lineup, warn_about_ease,
+    wrap_from_key,
+};
 use report::{publish, refresh, send_state_event, snapshot};
 use restore::{
     arm_restore_offer, balloon_faded, cancel_restore_offer, refit_ended, restore_checked, restore_look,

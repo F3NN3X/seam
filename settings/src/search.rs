@@ -192,6 +192,12 @@ const ENTRIES: &[Entry] = &[
     entry(Page::Displays, "Screen colour", "Shown until the picture is ready", "jump custom colour color"),
     entry(
         Page::Displays,
+        "Hide pointer while typing",
+        "Windows' own setting: the pointer hides when you type",
+        "hide pointer cursor typing vanish mouse",
+    ),
+    entry(
+        Page::Displays,
         "Ease cursor movement between displays",
         "Windows' setting Seam needs. Displays offers to turn it on while it's off",
         "ease cursor easing deadzone jump pointer stuck",

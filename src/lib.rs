@@ -48,6 +48,8 @@ pub mod package;
 #[cfg(windows)]
 pub mod panelwin;
 #[cfg(windows)]
+pub mod pointer_hide;
+#[cfg(windows)]
 pub mod process;
 #[cfg(windows)]
 pub mod quickpanel;

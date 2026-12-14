@@ -137,6 +137,7 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
         clients: app.clients.clone(),
         restart_apps: app.restart_apps,
         windows_cursor_easing: app.cursor_easing,
+        windows_hide_pointer_typing: pointer_hide::read(),
         stacks: snap::stacks().into_iter().filter_map(stack).collect(),
         tiling: tiling::tiling_state(app),
         config_sync: state::ConfigSync { state: seam::config::folder::state() },

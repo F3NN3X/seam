@@ -5,7 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
-use seam::{config, desk, ease, geom, hotkey, jump, layout, log, monitors, tray};
+use seam::{config, desk, ease, geom, hotkey, jump, layout, log, monitors, pointer_hide, tray};
 
 #[cfg(windows)]
 mod altdrag;

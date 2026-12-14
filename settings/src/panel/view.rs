@@ -84,6 +84,7 @@ impl Panel {
         }
         if page == Page::Displays {
             self.ease_on = seam::ease::is_on();
+            self.hide_typing = seam::pointer_hide::read() == Some(true);
         }
         // Overview shows the screens' modes and Night light, which the tray is asked for.
         if page == Page::Overview {

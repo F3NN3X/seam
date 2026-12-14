@@ -129,8 +129,12 @@ pub const TOPICS: &[Topic] = &[
             Text(
                 "Seam relies on Windows' **Ease cursor movement between displays**, so the pointer can always leave a screen toward its neighbour. When it's off, the Displays page says so, and **Turn it on** turns it on for you and checks that Windows kept it. Seam never turns it off.",
             ),
+            Text(
+                "**Hide pointer while typing**, on Displays, turns Windows' own setting on or off, and checks that Windows kept it. Windows holds the value, so Seam shows what Windows has, and other apps or the Mouse settings can change it too.",
+            ),
         ],
         settings: &[
+            Setting { title: "Hide pointer while typing", page: Page::Displays, section: "Pointer" },
             Setting { title: "Remap pointer at borders", page: Page::Displays, section: "Pointer" },
             Setting { title: "Also align Windows arrangement", page: Page::Displays, section: "Pointer" },
             Setting { title: "Edge resistance", page: Page::Displays, section: "Pointer" },

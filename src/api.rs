@@ -477,6 +477,8 @@ pub enum Command {
     AutoApplySet(bool),
     /// Windows' "Ease cursor movement between displays". Only on is carried out.
     CursorEasingSet(bool),
+    /// Windows' "Hide pointer while typing", both ways.
+    HidePointerTypingSet(bool),
     RemapSet(bool),
     ZonesSet(bool),
     ZoneMove(Dir),

@@ -594,6 +594,7 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
         Command::WallpaperAcross { workspace, path, fit } => wallpaper_across(app, workspace, path, fit),
         Command::WallpaperState => Ok(wallpaper_state(app)),
         Command::CursorEasingSet(on) => set_cursor_easing(app, on),
+        Command::HidePointerTypingSet(on) => set_hide_pointer_typing(app, on),
         Command::AutoApplySet(on) => {
             app.cfg.auto_apply = on;
             persist(app);

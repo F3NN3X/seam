@@ -90,6 +90,17 @@ Windows arranges screens in **raw pixels**. When two screens have different pixe
 - **What it shows.** Each screen shows its picture, taken as the preview opens, HDR screens included, with its number and name, and an outline on the screen under the mouse. Until a picture comes, the last one shows dimmed, or a plain fill. The picture fades in, unless Windows' **Animation effects** is off. With a contrast theme on, the preview uses its colours. Narrator reads each screen as "Screen 2, DELL U2723QE". The preview never shows in screen captures, its own included.
 - **Its look.** The **Jump** section of Displays has the shortcut, the preview's largest size (1600 by 1200 pixels by default), how it lays the screens out, and its style: **Compact**, **Bezelled** or **Custom**.
 
+### Find the pointer
+
+**Find the pointer** shows a ring, or a dimmed screen with a bright circle, where the pointer is, and can put a ripple at every click. Each part is off until you turn it on in the **Find the pointer** section of Displays. The shortcut has no key until you set one, and `pointer.locate` in the API shows it too.
+
+- **Show on shake.** Shaking the pointer shows it. **Shake sensitivity** (Low, Medium or High) sets how quick and how far the turns have to be. A slow drag, a drag with a button held, a straight sweep and a move Seam made itself are not a shake.
+- **Show after a jump.** Shows where the pointer landed after **Jump to a screen**.
+- **Its look.** **Locator look** is a ring or a dimmed screen with a bright circle, with a size (Small, Medium or Large, scaled to the screen it is on), a time (Short, Medium or Long) and a colour. A ring follows the pointer while it shows; the dim stays where the pointer was when it came up.
+- **Click ripple.** **Show a ripple at clicks** spreads a ring from every left and right click, in one colour for each button.
+- **Out of the way.** It never takes the focus or a click, and isn't in Alt+Tab. It doesn't show while Seam steps aside for a game or full-screen app, or while Line Up is open. While Seam is paused the shortcut still works, and the shake and the ripple wait. It is drawn on screen, so a recording or a stream shows it.
+- **Animation and contrast.** With Windows' **Animation effects** off, the ring appears and goes without fading, and a ripple is one still ring for a moment. With a contrast theme on, it uses the theme's colours.
+
 ### Screens and monitors
 
 Under **Displays** in the sidebar sit four more pages: **Screens**, **Monitor controls**, **Color profiles** and **Night and timing**. They set what Windows keeps for each screen and what the screen keeps itself. Pick a screen at the top of the first three. [Help](#help) has a topic for each.
@@ -523,6 +534,7 @@ Yes, through the [local API](docs/api.md), which is what the Stream Deck plugin 
 | S (while zones show in a drag) | Stack the window on the one in the zone instead of swapping |
 | None until you set one | **Pause Seam**, **Show overview**, **Rotate windows**, **Reset sizes**, swap, grow, shrink, two thirds, tile, **Quick layout**, **Fit group to screen**, **Size menu**, next and previous zone, **Next window in stack**, **Previous window in stack**, **Float or tile this window**, **Free all windows**, the three pin keys, one capture key, **Snap back to this workspace**, **Switch back to the previous workspace**, **Save windows to the active workspace**, **Focus on this window**, **Spotlight**, and one key per workspace |
 | None until you set one | **Jump to a screen**: a preview of every screen to put the pointer on one. It stays on while Seam steps aside or is paused |
+| None until you set one | **Find the pointer**: shows a ring or a dimmed screen where the pointer is. It stays on while Seam is paused, and is off while Seam steps aside for a game |
 | None until you set one | **Minimize this workspace**: minimizes the windows of the workspace in use, with Undo for 8 seconds |
 | None until you set one | **Close this workspace**: lists the windows of the workspace in use in the Seam window, then asks each you leave ticked to close |
 | None until you set one, per number | **Add window to workspace 1** to **9**: the focused window joins that workspace of the desk, in list order |

@@ -30,6 +30,8 @@ mod jump_win;
 #[cfg(windows)]
 mod live;
 #[cfg(windows)]
+mod locate_win;
+#[cfg(windows)]
 mod minsize;
 #[cfg(windows)]
 mod mousewatch;

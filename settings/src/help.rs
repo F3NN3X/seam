@@ -37,6 +37,7 @@ pub const CARDS: &[(&str, &[&str])] = &[
             "Glue and Not on my desk",
             "Layout views",
             "Jump to a screen",
+            "Find the pointer",
             "Screens",
             "Monitor controls",
             "Color profiles",
@@ -231,6 +232,34 @@ pub const TOPICS: &[Topic] = &[
             Setting { title: "Jump to a screen", page: Page::Shortcuts, section: "Displays" },
         ],
         related: &["Pause and full-screen apps", "Local API"],
+        opens: Some(Page::Displays),
+    },
+    Topic {
+        title: "Find the pointer",
+        about: "Show where the pointer is with a ring or a dimmed screen, and put a ripple at clicks",
+        blocks: &[
+            Text(
+                "**Find the pointer** shows a ring, or a dimmed screen with a bright circle, where the pointer is. Each part is off until you turn it on, and the shortcut has no key until you set one.",
+            ),
+            List(&[
+                "**Show on shake** shows it when you shake the pointer. **Shake sensitivity** sets how little shaking it takes. A slow drag, a window drag or a straight sweep is not a shake",
+                "**Show after a jump** shows it where the pointer landed after Jump to a screen",
+                "**Locator look**, **Locator size**, **Locator time** and **Locator colour** set what it looks like and how long it stays",
+            ]),
+            Text(
+                "**Show a ripple at clicks** spreads a ring from every left and right click, in the two colours you pick. It is for showing someone where you click, and it is off until you turn it on.",
+            ),
+            Text(
+                "It shows over every window and never takes a click or the focus. With Windows' Animation effects off, the ring appears and goes without fading, and a ripple is one still ring for a moment. With a contrast theme on, the theme's colours are used. It doesn't show while Seam steps aside for a game or full-screen app, or while Line Up is open. The shortcut still works while Seam is paused, and the shake and the ripple wait. The cue is drawn on screen, so a recording or a stream shows it. Tools can show it with pointer.locate on the local API.",
+            ),
+        ],
+        settings: &[
+            Setting { title: "Find the pointer", page: Page::Displays, section: "Find the pointer" },
+            Setting { title: "Show on shake", page: Page::Displays, section: "Find the pointer" },
+            Setting { title: "Show a ripple at clicks", page: Page::Displays, section: "Find the pointer" },
+            Setting { title: "Find the pointer", page: Page::Shortcuts, section: "Displays" },
+        ],
+        related: &["Jump to a screen", "Pause and full-screen apps"],
         opens: Some(Page::Displays),
     },
     Topic {

@@ -555,6 +555,8 @@ pub enum Command {
     OverviewShow,
     /// `pointer.jump`: open the Jump preview, or with a target put the pointer there.
     PointerJump(Option<JumpTarget>),
+    /// `pointer.locate`: show the locator where the pointer is.
+    PointerLocate,
     /// The panel picking a screen's layout (None for no zones): the screen's snapped
     /// windows follow it, with Undo.
     ZonesPick {

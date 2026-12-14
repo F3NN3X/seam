@@ -6,6 +6,7 @@ mod ddc;
 mod displays;
 mod escape;
 mod jump;
+mod locate;
 mod messages;
 mod night;
 mod overview;
@@ -46,8 +47,8 @@ use crate::switcher::{
 use crate::tray::{CLASS, WM_APP_API, WM_APP_LINEUP, WM_APP_WINDOWS_CHANGED};
 use crate::wm::{Pinned, WM_APP_WS_MOVED};
 use crate::{
-    altdrag, arrange, dividers, ease, focus_only, hotkey, identify, live, mousewatch, overlay, quicklayout, showlayout,
-    spotlight, switch_label, wincontrol, wm,
+    altdrag, arrange, dividers, ease, focus_only, hotkey, identify, live, locate_win, mousewatch, overlay, quicklayout,
+    showlayout, spotlight, switch_label, wincontrol, wm,
 };
 use commands::{align_finished, busy, drain_api, patch_config, refused, show_window};
 use ddc::answered as ddc_answered;
@@ -246,6 +247,8 @@ const HOTKEY_NIGHT_LIGHT: i32 = 29;
 const HOTKEY_RESET_SCREENS: i32 = 98;
 /// Jump to a screen: the preview of every screen, to put the pointer on one.
 const HOTKEY_JUMP: i32 = 99;
+/// Find the pointer: show the locator where it is.
+const HOTKEY_LOCATE: i32 = 42;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.
@@ -706,7 +709,8 @@ fn relink(app: &mut App) {
 }
 
 /// The pointer's hook is in only while it's wanted, and not while Seam stands by: for the
-/// corner that opens the overview, and for Win+wheel while any screen scrolls. Its corners
+/// corner that opens the overview, for Win+wheel while any screen scrolls, and for the
+/// locator's shake and the click ripple. Its corners
 /// and screens come from the screens, so a display change gets new ones here.
 fn pointer_watch(app: &App) {
     let corner = &app.cfg.windows.corner_overview;
@@ -715,7 +719,15 @@ fn pointer_watch(app: &App) {
     } else {
         Vec::new()
     };
-    mousewatch::configure(app.hwnd.0 as isize, &spots, &tiling::wheel_screens(app));
+    // The locator's shake and the ripple wait with the rest while Seam stands by.
+    let locate = &app.cfg.locate;
+    let watch = if standby::reason().is_none() {
+        mousewatch::Watch { shake: locate.watching_shake(), ripple: locate.ripple }
+    } else {
+        mousewatch::Watch::default()
+    };
+    locate_win::configure(app.hwnd.0 as isize, locate);
+    mousewatch::configure(app.hwnd.0 as isize, &spots, &tiling::wheel_screens(app), watch);
 }
 
 /// Start the panel, which raises the open one if there is one.

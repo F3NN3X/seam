@@ -13,6 +13,7 @@ pub mod hotkey;
 pub mod jump;
 pub mod layout;
 pub mod library;
+pub mod locate;
 pub mod log;
 pub mod margins;
 pub mod overview;

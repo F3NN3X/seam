@@ -4,6 +4,7 @@ use crate::display::theme::ThemeSchedule;
 use crate::display::{Schedule, ScreenPrefs};
 use crate::geom::{EdgeMap, Side};
 pub use crate::jump::{JumpSettings, JumpStyle};
+pub use crate::locate::LocateSettings;
 use crate::log;
 use crate::palette;
 use serde::{Deserialize, Serialize};
@@ -178,6 +179,10 @@ pub struct Hotkeys {
     /// while Seam stands by, so it gets the pointer out of a game.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jump: Option<String>,
+    /// "Find the pointer": show the locator where the pointer is. It is released while a game or
+    /// full-screen app has Seam stand aside, and kept while Seam is paused.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locate: Option<String>,
 }
 
 impl Default for Hotkeys {
@@ -251,6 +256,7 @@ impl Default for Hotkeys {
             night_light: None,
             reset_screens: Some("Ctrl+Win+Shift+R".into()),
             jump: None,
+            locate: None,
         }
     }
 }
@@ -884,6 +890,8 @@ pub struct Config {
     pub pointer: PointerSettings,
     /// "Jump to a screen": its preview's size, layout and look.
     pub jump: JumpSettings,
+    /// "Find the pointer": the locator and the click ripple.
+    pub locate: LocateSettings,
     /// "Brightness step": how far the brightness shortcuts and `brightness.step` move every screen,
     /// in % from 1 to 100.
     pub brightness_step: u32,
@@ -968,6 +976,7 @@ impl Default for Config {
             api: ApiSettings::default(),
             pointer: PointerSettings::default(),
             jump: JumpSettings::default(),
+            locate: LocateSettings::default(),
             brightness_step: DEFAULT_BRIGHTNESS_STEP,
             brightness_schedule: Schedule::default(),
             theme_schedule: ThemeSchedule::default(),

@@ -1333,3 +1333,19 @@ fn an_old_config_has_no_jump_key_and_the_default_jump_settings() {
     assert!(some.jump.free_game_pointer);
     assert_eq!(some.jump.look(), JumpStyle { border_px: 2, ..JumpStyle::preset("compact") });
 }
+
+#[test]
+fn an_old_config_has_no_locate_key_and_every_part_off() {
+    let old: Config =
+        serde_json::from_str(r#"{"version": 2, "enabled": false, "hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
+    assert_eq!(old.hotkeys.locate, None);
+    assert_eq!(old.locate, LocateSettings::default());
+    assert!(!old.locate.shake && !old.locate.after_jump && !old.locate.ripple);
+    let saved = serde_json::to_value(&old).unwrap();
+    assert!(saved["hotkeys"].get("locate").is_none());
+    // A partial section keeps the rest at their defaults.
+    let some: Config = serde_json::from_str(r#"{"version": 2, "locate": {"ripple": true, "look": "dim"}}"#).unwrap();
+    assert!(some.locate.ripple && !some.locate.shake);
+    assert_eq!(some.locate.look, "dim");
+    assert_eq!(some.locate.size, "medium");
+}

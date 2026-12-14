@@ -16,6 +16,17 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Displays, "Type measurements in Line Up", &["/lineup_measure"]),
     (Page::Displays, "Edge resistance", &["/pointer/edge_resistance_px"]),
     (Page::Displays, "Glued edge push", &["/pointer/glue_push_px"]),
+    (Page::Displays, "Find the pointer", &["/hotkeys/locate"]),
+    (Page::Displays, "Show on shake", &["/locate/shake"]),
+    (Page::Displays, "Shake sensitivity", &["/locate/sensitivity"]),
+    (Page::Displays, "Show after a jump", &["/locate/after_jump"]),
+    (Page::Displays, "Locator look", &["/locate/look"]),
+    (Page::Displays, "Locator size", &["/locate/size"]),
+    (Page::Displays, "Locator time", &["/locate/time"]),
+    (Page::Displays, "Locator colour", &["/locate/color"]),
+    (Page::Displays, "Show a ripple at clicks", &["/locate/ripple"]),
+    (Page::Displays, "Left click colour", &["/locate/ripple_left_color"]),
+    (Page::Displays, "Right click colour", &["/locate/ripple_right_color"]),
     (Page::Displays, "Jump to a screen", &["/hotkeys/jump"]),
     (Page::Displays, "Preview width", &["/jump/preview_width_px"]),
     (Page::Displays, "Preview height", &["/jump/preview_height_px"]),
@@ -67,6 +78,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Turn Night light on or off", &["/hotkeys/night_light"]),
     (Page::Shortcuts, "Reset screens", &["/hotkeys/reset_screens"]),
     (Page::Shortcuts, "Jump to a screen", &["/hotkeys/jump"]),
+    (Page::Shortcuts, "Find the pointer", &["/hotkeys/locate"]),
     (Page::Shortcuts, "Brightness step", &["/brightness_step"]),
     (Page::Shortcuts, "Move window left", &["/hotkeys/move_left"]),
     (Page::Shortcuts, "Move window right", &["/hotkeys/move_right"]),
@@ -180,6 +192,7 @@ fn normalised(config: &Config) -> Value {
                 "displays_off",
                 "night_light",
                 "jump",
+                "locate",
             ] {
                 keys.entry(key).or_insert(Value::Null);
             }

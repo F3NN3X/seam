@@ -44,6 +44,7 @@ const PREFERRED: &[(&str, &str)] = &[
     ("snap_back", "Ctrl+Shift+Alt+B"),
     ("quick_save", "Ctrl+Shift+Alt+W"),
     ("jump", "Win+Shift+D"),
+    ("locate", "Ctrl+Shift+Alt+L"),
 ];
 
 /// The four sections of the page, which "In use" and "All" both list.
@@ -183,6 +184,7 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     add("Turn Night light on or off", "night_light", keys.night_light.as_ref(), 954, displays);
     add("Reset screens", "reset_screens", keys.reset_screens.as_ref(), 955, displays);
     add("Jump to a screen", "jump", keys.jump.as_ref(), 956, displays);
+    add("Find the pointer", "locate", keys.locate.as_ref(), 957, displays);
     // One for each connected screen that keeps a pair of inputs, set on Monitor controls too.
     let paired = panel.display.iter().filter(|s| s.active);
     let paired = paired.filter_map(|s| Some((s, panel.config.screens.get(&s.key).filter(|p| p.inputs.is_some())?)));
@@ -308,6 +310,12 @@ mod tests {
         suggest_numbered(&mut items);
         assert_eq!(items[0].preferred.as_deref(), Some("Shift+Win+Alt+3"));
         assert!(items[1..].iter().all(|i| i.preferred.is_none()));
+    }
+
+    #[test]
+    fn locate_has_a_suggested_key_that_is_a_key_seam_reads() {
+        let keys = PREFERRED.iter().find(|(action, _)| *action == "locate").map(|(_, keys)| *keys);
+        assert!(keys.and_then(seam::hotkey::parse).is_some());
     }
 
     #[test]

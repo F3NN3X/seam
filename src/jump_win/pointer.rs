@@ -72,6 +72,7 @@ pub(super) fn jump(to: (i32, i32), desk: &[Rect], before: Option<Rect>) -> bool 
     if cursor() != Some(to) {
         log::info!("jump: the pointer is at {:?}, not {to:?}", cursor());
     }
+    crate::locate_win::landed();
     released
 }
 

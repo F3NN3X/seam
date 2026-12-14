@@ -6,7 +6,8 @@
 
 use crate::geom::Rect;
 use crate::jump;
-use crate::layout::{Crossing, Link, Live, Move, Push, decide};
+use crate::jump_win;
+use crate::layout::{Crossing, Link, Live, Move, Push, Wrap, WrapKey, decide_with};
 use crate::log;
 use std::cell::Cell;
 use std::sync::mpsc::{Sender, channel};
@@ -17,7 +18,7 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, GetCurrentThreadId, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_XBUTTON1, VK_XBUTTON2,
+    GetAsyncKeyState, VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_MBUTTON, VK_RBUTTON, VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -47,7 +48,7 @@ fn bucket(ns: u64) -> usize {
 /// Written by the UI thread, read by the hook. The hook only ever tries the
 /// lock, so at worst one move falls through to Windows during a swap.
 static LIVE: RwLock<Live> =
-    RwLock::new(Live { rects: Vec::new(), links: Vec::new(), edge_resistance: 0, glue_push: 0 });
+    RwLock::new(Live { rects: Vec::new(), links: Vec::new(), edge_resistance: 0, glue_push: 0, wrap: Wrap::OFF });
 
 thread_local! {
     // These four belong to the hook thread.
@@ -77,12 +78,16 @@ pub fn set_live(live: Live) {
 }
 
 /// Swap in Line Up's screens and borders, keeping the glued edge push. Edge
-/// resistance stays off meanwhile, so it doesn't get in the way of trying the
-/// lines; `relink` brings it back.
+/// resistance and wrap stay off meanwhile, so they don't get in the way of trying
+/// the lines; `relink` brings them back.
 pub fn set_borders(rects: Vec<Rect>, links: Vec<Link>) {
     let mut guard = LIVE.write().unwrap_or_else(|e| e.into_inner());
     guard.edge_resistance = 0;
-    let old = (std::mem::replace(&mut guard.rects, rects), std::mem::replace(&mut guard.links, links));
+    let old = (
+        std::mem::replace(&mut guard.rects, rects),
+        std::mem::replace(&mut guard.links, links),
+        std::mem::replace(&mut guard.wrap, Wrap::OFF),
+    );
     drop(guard);
     drop(old); // freed outside the lock
 }
@@ -157,12 +162,14 @@ fn run_command(cmd: usize) {
 fn crossing(from: (i32, i32), pt: (i32, i32)) -> Option<(Move, i32)> {
     let live = LIVE.try_read().ok()?;
     // Most moves cross nothing, so only then pay for the system calls.
-    let m = decide(&live, from, pt)?;
+    let m = decide_with(&live, from, pt, || may_wrap(live.wrap.key))?;
     if cursor_is_confined(&live) {
         return None;
     }
     let need = match m {
         Move::Cross(c) => live.push_needed(c.glue.is_some(), buttons_down),
+        // `may_wrap` found no button down.
+        Move::Wrap(_) => live.push_needed(true, || false),
         Move::Block(_) => 0,
     };
     drop(live);
@@ -176,21 +183,36 @@ fn buttons_down() -> bool {
         .any(|vk| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0)
 }
 
+/// The pointer may wrap: Jump isn't open, the key wrap asks for is down and no button is.
+/// The cheapest check goes first.
+fn may_wrap(key: WrapKey) -> bool {
+    if jump_win::is_open() {
+        return false;
+    }
+    let held = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
+    let key = match key {
+        WrapKey::None => true,
+        WrapKey::Ctrl => held(VK_CONTROL),
+        WrapKey::Shift => held(VK_SHIFT),
+    };
+    key && !buttons_down()
+}
+
 /// Where this move should put the pointer, with the crossing if it crosses. A
 /// crossing waits at the edge until the push past it adds up, and a border
 /// that isn't on the desk keeps the pointer at the edge.
 fn target(from: (i32, i32), pt: (i32, i32)) -> Option<((i32, i32), Option<Crossing>)> {
     let m = crossing(from, pt);
     let (c, need) = match m {
-        Some((Move::Cross(c), need)) => (Some(c), need),
+        Some((Move::Cross(c) | Move::Wrap(c), need)) => (Some(c), need),
         _ => (None, 0),
     };
     let (push, go) = PUSH.get().after(c.as_ref(), need);
     PUSH.set(push);
     match m?.0 {
         Move::Block(at) => Some((at, None)),
-        Move::Cross(c) if go => Some((c.to, Some(c))),
-        Move::Cross(c) => c.hold.map(|at| (at, None)),
+        Move::Cross(c) | Move::Wrap(c) if go => Some((c.to, Some(c))),
+        Move::Cross(c) | Move::Wrap(c) => c.hold.map(|at| (at, None)),
     }
 }
 

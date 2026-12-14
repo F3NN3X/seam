@@ -23,6 +23,7 @@ fn cross(live: &Live, prev: (i32, i32), pt: (i32, i32)) -> Option<Crossing> {
             assert!(src.is_some_and(|r| r.contains(at.0, at.1)), "stop {at:?} off the screen, from {prev:?} to {pt:?}");
             None
         }
+        Some(Move::Wrap(c)) => panic!("a wrap with wrap off: {c:?}"),
         None => None,
     }
 }

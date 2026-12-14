@@ -34,7 +34,7 @@ use crate::api_server::{self, Queued};
 use crate::config::{Config, MAX_EDGE_RESISTANCE_PX, MAX_GLUE_PUSH_PX, signature};
 use crate::desk::{self, has_neighbours, resolve};
 use crate::hook;
-use crate::layout::{Link, Live};
+use crate::layout::{Link, Live, Ways, Wrap, WrapKey, wrap_spans};
 use crate::live::{WM_APP_DETECTED, WM_APP_DRIFT, WM_APP_SENT, WM_APP_SHOW_ROW};
 use crate::log;
 use crate::monitors::{self, Mon};
@@ -54,7 +54,7 @@ use commands::{align_finished, busy, drain_api, patch_config, refused, show_wind
 use ddc::answered as ddc_answered;
 use messages::wndproc;
 use pause::{set_paused, standby_check, standby_configure};
-use pointer::{lineup_done, set_cursor_easing, set_remap, start_lineup, warn_about_ease};
+use pointer::{lineup_done, set_cursor_easing, set_remap, set_wrap, start_lineup, warn_about_ease, wrap_from_key};
 use report::{publish, refresh, send_state_event, snapshot};
 use restore::{
     arm_restore_offer, balloon_faded, cancel_restore_offer, refit_ended, restore_checked, restore_look,
@@ -257,6 +257,8 @@ const HOTKEY_RESET_SCREENS: i32 = 98;
 const HOTKEY_JUMP: i32 = 99;
 /// Find the pointer: show the locator where it is.
 const HOTKEY_LOCATE: i32 = 42;
+/// Turn wrapping the pointer at the edges of the desk on or off.
+const HOTKEY_POINTER_WRAP: i32 = 33;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.
@@ -337,6 +339,8 @@ const ID_PRESET: usize = 21_000;
 const ID_LEAVE_SAFE: usize = 20_002;
 /// Jump to a screen, below Reset screens.
 const ID_JUMP: usize = 20_003;
+/// Wrap the pointer at the edges, checked while it is on, below the remap.
+const ID_POINTER_WRAP: usize = 20_004;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -662,11 +666,36 @@ fn remapping(app: &App) -> bool {
 
 /// (Re)install the hook if it should be running. Unhooking first guarantees a
 /// hook Windows dropped behind our back comes back. Edge resistance needs it at
-/// every border, lined up or not. Paused, the pointer is left to Windows entirely.
+/// every border, lined up or not, and wrap at every outer edge. Paused, the
+/// pointer is left to Windows entirely.
 fn arm_hook(app: &App) {
     hook::enable(false);
-    let resist = app.cfg.pointer.edge_resistance_px > 0 && app.mons.len() > 1;
-    hook::enable(remapping(app) && (!app.links.is_empty() || resist));
+    let several = app.mons.len() > 1;
+    let resist = app.cfg.pointer.edge_resistance_px > 0 && several;
+    let wrap = app.cfg.pointer.wrap.on && several;
+    hook::enable(remapping(app) && (!app.links.is_empty() || resist || wrap));
+}
+
+/// Where the pointer wraps at the outer edges of the desk, as it stands on the desk, kept
+/// clear of the corner that opens the overview.
+fn wrap_table(app: &App) -> Wrap {
+    let corner = &app.cfg.windows.corner_overview;
+    let spots = if corner.on { mousewatch::corner_spots(&app.mons, &corner.corner) } else { Vec::new() };
+    wrap_of(&app.cfg.pointer.wrap, &app.mons, &app.links, &spots)
+}
+
+/// `wrap_table` once the overview's corner spots are known, none while that corner is off.
+fn wrap_of(wrap: &seam::config::PointerWrap, mons: &[Mon], links: &[Link], spots: &[mousewatch::Spot]) -> Wrap {
+    let rects: Vec<crate::geom::Rect> = mons.iter().map(|m| m.rect).collect();
+    let (placed, reached) = desk::walk(mons, links, 0.0);
+    Wrap {
+        spans: wrap_spans(&rects, links, &placed, &reached, Ways::from_name(&wrap.ways)),
+        keep_out: spots
+            .iter()
+            .map(|s| crate::geom::Rect { left: s.left, top: s.top, right: s.right, bottom: s.bottom })
+            .collect(),
+        key: WrapKey::from_name(&wrap.hold),
+    }
 }
 
 /// How backups have gone changed, so the state is published again. Callable from any thread.
@@ -700,6 +729,7 @@ fn relink(app: &mut App) {
         links: if remapping { app.links.clone() } else { Vec::new() },
         edge_resistance: if remapping { pointer.edge_resistance_px.min(MAX_EDGE_RESISTANCE_PX) as i32 } else { 0 },
         glue_push: pointer.glue_push_px.min(MAX_GLUE_PUSH_PX) as i32,
+        wrap: if remapping && pointer.wrap.on { wrap_table(app) } else { Wrap::OFF },
     });
     snap::update(app.hwnd, &app.cfg, &app.sig, &app.mons, aside(app).as_deref());
     let windows = &app.cfg.windows;

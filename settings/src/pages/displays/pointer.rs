@@ -1,11 +1,64 @@
-//! The Pointer card: the remap switch, edge resistance, and the options behind "More pointer options".
+//! The Pointer card: the remap switch, edge resistance, wrap, and the options behind "More pointer
+//! options".
 
 use super::*;
+use crate::pages::shortcuts::shortcut_row;
+use crate::ui::Choice;
 
 /// The rows "More pointer options" opens, and its key.
 const MORE: &str = "More pointer options";
 const HIDDEN: [&str; 2] = ["Glued edge push", "Type measurements in Line Up"];
 const NEEDS_REMAP: &str = "Needs Remap pointer at borders";
+const WRAP: &str = "Wrap the pointer at the edges of the desk";
+const NEEDS_WRAP: &str = "Needs Wrap the pointer at the edges of the desk";
+/// The slot of the wrap shortcut's row, as on Shortcuts.
+const SHORTCUT_SLOT: usize = 958;
+/// The width of the two wrap Selects.
+const WIDTH: f32 = 168.;
+/// Config value and label of each way "Wrap" offers.
+const WAYS: [(&str, &str); 3] =
+    [("both", "Both ways"), ("left_right", "Left and right only"), ("up_down", "Up and down only")];
+/// Config value and label of each key "Only while holding" offers.
+const KEYS: [(&str, &str); 3] = [("none", "None"), ("ctrl", "Ctrl"), ("shift", "Shift")];
+
+/// The wrap switch and the two choices under it, which wait for it. Like the rest of the
+/// card, they wait for the remap.
+fn wrap_rows(panel: &Panel, p: Palette, window: &mut Window, cx: &mut Context<Panel>) -> [Row; 3] {
+    let view = cx.entity();
+    let remap = panel.config.enabled;
+    let wrap = &panel.config.pointer.wrap;
+    let toggle = switch("pointer-wrap", WRAP, wrap.on, window, cx, {
+        let view = view.clone();
+        move |on, window, cx| {
+            if remap {
+                view.update(cx, |panel, cx| panel.patch(json!({ "pointer": { "wrap": { "on": on } } }), window, cx));
+            }
+        }
+    });
+    let why = if !remap { Some(NEEDS_REMAP) } else { (!wrap.on).then_some(NEEDS_WRAP) };
+    // A value the config holds that the menu doesn't know reads as the first one.
+    let pick = |field: &'static str, title: &'static str, options: &[(&'static str, &'static str)], value: &str| {
+        let selected = options.iter().find(|(k, _)| *k == value).map_or(options[0].0, |(k, _)| *k);
+        let choices = options.iter().map(|(k, l)| Choice::new(*k, *l)).collect();
+        let view = view.clone();
+        let id = SharedString::from(format!("pointer-wrap-{field}"));
+        let select = ui::select(id, title, choices, selected, WIDTH, cx, move |key, window, cx| {
+            if why.is_none() {
+                let patch = json!({ "pointer": { "wrap": { field: key } } });
+                view.update(cx, |panel, cx| panel.patch(patch, window, cx));
+            }
+        });
+        ui::dimmed(row(title, None, select, p), SharedString::from(format!("pointer-wrap-{field}-off")), why)
+    };
+    let ways = pick("ways", "Wrap", &WAYS, &wrap.ways);
+    let hold = pick("hold", "Only while holding", &KEYS, &wrap.hold);
+    let about = "Move off one edge to come in at the opposite one, at the same place";
+    [
+        ui::dimmed(row(WRAP, Some(about.into()), toggle, p), "pointer-wrap-off", (!remap).then_some(NEEDS_REMAP)),
+        ways,
+        hold,
+    ]
+}
 
 /// The Pointer card.
 pub(super) fn card_of(panel: &mut Panel, p: Palette, window: &mut Window, cx: &mut Context<Panel>) -> Card {
@@ -56,6 +109,18 @@ pub(super) fn card_of(panel: &mut Panel, p: Palette, window: &mut Window, cx: &m
             "edge-resistance-off",
             why,
         ),
+    ];
+    rows.extend(wrap_rows(panel, p, window, cx));
+    let keys = panel.config.hotkeys.pointer_wrap.as_ref();
+    rows.push(shortcut_row(
+        panel,
+        "Turn pointer wrap on or off".into(),
+        "pointer_wrap".into(),
+        keys,
+        (SHORTCUT_SLOT, None),
+        cx,
+    ));
+    rows.extend([
         row("Also align Windows arrangement", Some("Move screens in Display settings to match".into()), also_align, p),
         ui::disclosure_row(
             "more-pointer-options",
@@ -74,7 +139,7 @@ pub(super) fn card_of(panel: &mut Panel, p: Palette, window: &mut Window, cx: &m
                 }
             },
         ),
-    ];
+    ]);
     if open {
         rows.push(ui::dimmed(
             ui::row(

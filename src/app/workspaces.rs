@@ -158,6 +158,7 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         (HOTKEY_RESET_SCREENS, "reset_screens".to_string(), keys.reset_screens.clone()),
         (HOTKEY_JUMP, "jump".to_string(), keys.jump.clone()),
         (HOTKEY_LOCATE, "locate".to_string(), keys.locate.clone()),
+        (HOTKEY_POINTER_WRAP, "pointer_wrap".to_string(), keys.pointer_wrap.clone()),
     ];
     wanted.extend([
         (HOTKEY_WORKSPACE_NEXT, "workspace_next".to_string(), keys.workspace_next.clone()),

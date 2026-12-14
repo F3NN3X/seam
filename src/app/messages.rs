@@ -608,6 +608,9 @@ unsafe fn on_hotkey(id: i32) {
             HOTKEY_LOCATE => {
                 with_app(locate::show);
             }
+            HOTKEY_POINTER_WRAP => {
+                with_app(wrap_from_key);
+            }
             id @ (HOTKEY_BRIGHTNESS_UP | HOTKEY_BRIGHTNESS_DOWN) => {
                 with_app(|a| ddc::step_from_key(a, id == HOTKEY_BRIGHTNESS_UP));
             }

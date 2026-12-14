@@ -40,6 +40,14 @@ fn fill(value: &str, p: Palette) -> Hsla {
     colours::parse_hex(value).map_or(p.surface_input, |hex| rgb(hex).into())
 }
 
+/// A colour too dark to stand out on a dark card, by its luma out of 255.
+fn is_dark(value: &str) -> bool {
+    colours::parse_hex(value).is_some_and(|hex| {
+        let (r, g, b) = ((hex >> 16) & 0xFF, (hex >> 8) & 0xFF, hex & 0xFF);
+        (299 * r + 587 * g + 114 * b) / 1000 < 0x40
+    })
+}
+
 /// The disc a Left or Right press moves the choice to, from `from`, among `count`. None at the ends.
 fn step(from: usize, count: usize, key: &str) -> Option<usize> {
     match key {
@@ -94,6 +102,8 @@ pub(super) fn picker(
         let pick = pick.clone();
         let handler = move |window: &mut Window, cx: &mut App| pick(value, window, cx);
         // Windows' accent is a plain disc, with a check when it is the one chosen.
+        // A dark colour gets a stronger edge, so it still reads as a disc on a dark card.
+        let edge = if swatch.is_some_and(|s| is_dark(s.value)) { p.text_muted } else { p.hairline_strong };
         let disc = match swatch {
             Some(s) if s.value == ACCENT => div().bg(p.surface_input).when(selected, |d| {
                 d.child(Icon::new(assets::IconName::Check).size(px(12.)).text_color(p.text_primary))
@@ -101,14 +111,8 @@ pub(super) fn picker(
             Some(s) => div().bg(fill(s.value, p)),
             None => div().child(Icon::new(assets::IconName::Minus).size(px(12.)).text_color(p.text_muted)),
         };
-        let disc = disc
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(20.))
-            .rounded_full()
-            .border_1()
-            .border_color(p.hairline_strong);
+        let disc =
+            disc.flex().items_center().justify_center().size(px(20.)).rounded_full().border_1().border_color(edge);
         // The ring of the chosen disc is 2 px out from it, and takes the room of the gap to its
         // neighbour, so the discs stay 8 px apart.
         let slot = ui::selectable_ringed((id, i), format!("{title}: {name}"), selected, (14., 2.), window, cx, handler)
@@ -129,7 +133,18 @@ pub(super) fn picker(
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it holds the kit's glob, whose `test` replaces the std attribute.
-    use super::{ACCENT, JUMP, colours, disc_of, step};
+    use super::{ACCENT, JUMP, colours, disc_of, is_dark, step};
+
+    #[test]
+    fn only_the_darkest_colours_get_the_stronger_edge() {
+        assert!(is_dark("#000000"));
+        assert!(is_dark("#222222"));
+        assert!(is_dark("#191970"));
+        assert!(!is_dark("#808080"));
+        assert!(!is_dark("#0D57D2"));
+        assert!(!is_dark("#F2F2F2"));
+        assert!(!is_dark("accent"));
+    }
 
     #[test]
     fn left_and_right_move_one_disc_and_stop_at_the_ends() {

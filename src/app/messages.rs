@@ -27,6 +27,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 with_app(|a| jump::open_jump(a, true, false));
                 LRESULT(0)
             }
+            crate::locate_win::WM_APP_LOCATE => {
+                let at = (lparam.0 as i16 as i32, (lparam.0 >> 16) as i16 as i32);
+                with_app(|a| locate::requested(a, wparam.0, at));
+                LRESULT(0)
+            }
             WM_HOTKEY => {
                 on_hotkey(wparam.0 as i32);
                 LRESULT(0)
@@ -577,6 +582,9 @@ unsafe fn on_hotkey(id: i32) {
             HOTKEY_PAUSE_SEAM => {
                 with_app(|a| set_paused(a, None));
             }
+            HOTKEY_LOCATE => {
+                with_app(locate::show);
+            }
             id @ (HOTKEY_BRIGHTNESS_UP | HOTKEY_BRIGHTNESS_DOWN) => {
                 with_app(|a| ddc::step_from_key(a, id == HOTKEY_BRIGHTNESS_UP));
             }
@@ -792,6 +800,7 @@ unsafe fn on_destroy() {
         spotlight::stop();
         crate::overview_win::shutdown();
         crate::jump_win::shutdown();
+        crate::locate_win::shutdown();
         // What's left of the second. Without an answer in time the journal stays for the next start.
         if let Some(back) = wallpaper_back
             && back.recv_timeout(until.saturating_duration_since(Instant::now())) != Ok(true)

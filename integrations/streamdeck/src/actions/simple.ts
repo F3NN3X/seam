@@ -85,6 +85,14 @@ export class TileScreen extends Plain {
 	}
 }
 
+/** Shows the locator where the pointer is, like the shortcut does. */
+@action({ UUID: "co.f3nn3x.seam.locate" })
+export class FindPointer extends Plain {
+	protected async press(): Promise<void> {
+		await seam.call("pointer.locate");
+	}
+}
+
 /** Opens the overlay for picking the layout of the screen under the pointer. */
 @action({ UUID: "co.f3nn3x.seam.quick-layout" })
 export class QuickLayout extends Plain {

@@ -233,6 +233,14 @@ const jump = (p) => {
   return { ...base, svg: base.svg + arc + pointer };
 };
 
+const locate = (p) => {
+  const base = mark(p);
+  const thin = Math.min(p.width, 1);
+  const ring = `<circle cx="23" cy="8" r="6.5" fill="none" stroke="${p.line}" stroke-width="${thin}"/>`;
+  const pointer = `<path d="M23 8 V18.5 L25.4 16.2 L27 19.6 L28.8 18.8 L27.2 15.5 H30.4 Z" fill="${p.line}" stroke="${color.page}" stroke-width="0.8" stroke-linejoin="round"/>`;
+  return { ...base, svg: base.svg + ring + pointer };
+};
+
 const place = (glyph, scale, cx, cy) =>
   `<g transform="translate(${cx - (glyph.w * scale) / 2} ${cy - (glyph.h * scale) / 2}) scale(${scale})">${glyph.svg}</g>`;
 
@@ -286,6 +294,7 @@ const actions = {
   "switch-input": { draw: switchInput, states: ["lit"] },
   "night-light": { draw: nightLight, states: ["lit"] },
   jump: { draw: jump, states: ["lit"] },
+  locate: { draw: locate, states: ["lit"] },
 };
 
 for (const [name, { draw, states, lit: look = lit }] of Object.entries(actions)) {

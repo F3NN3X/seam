@@ -1,5 +1,6 @@
 //! Where the pointer goes on the desk: resting it in an outer corner opens the
-//! overview, and Win+wheel over a Scrolling screen scrolls its strip. A low-level mouse
+//! overview, Win+wheel over a Scrolling screen scrolls its strip, and a shake or a click
+//! can show the locator or a ripple. A low-level mouse
 //! hook on a thread of its own (the D204 pattern), in only while something wants it.
 //! The callback reads atomics, the buttons and the Win keys, keeps the rest's and the
 //! wheel's state and posts, and the thread times the rest. It swallows only a wheel
@@ -8,11 +9,14 @@
 //! alone. While it is in, the thread wakes for a rest's timer, for a Win+wheel's key tap,
 //! and once a minute to look whether Windows took the hook out, and for nothing else.
 
+use crate::hook::SEAM_INPUT_TAG;
+use crate::locate_win::{KIND_LEFT, KIND_RIGHT, KIND_SHAKE, WM_APP_LOCATE};
 use crate::log;
 use seam::desk::Mon;
 use seam::geom::Rect;
-use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use seam::locate::{Sensitivity, Shake};
+use std::cell::{Cell, RefCell};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint};
 use windows::Win32::System::SystemInformation::GetTickCount;
@@ -59,6 +63,10 @@ static COUNT: AtomicUsize = AtomicUsize::new(0);
 /// The Scrolling screens, left, top, right and bottom, and how many, written the same way.
 static WHEEL: [[AtomicI32; 4]; MAX_SPOTS] = [const { [const { AtomicI32::new(0) }; 4] }; MAX_SPOTS];
 static WHEEL_COUNT: AtomicUsize = AtomicUsize::new(0);
+/// What shake the hook looks for as `Sensitivity::code`, 0 for none.
+static SHAKE: AtomicU8 = AtomicU8::new(0);
+/// Left and right presses are told to the tray, for the ripple.
+static RIPPLE: AtomicBool = AtomicBool::new(false);
 /// Something wants the hook.
 static ON: AtomicBool = AtomicBool::new(false);
 /// Counts starts and stops: a hook whose generation is gone goes.
@@ -76,6 +84,17 @@ thread_local! {
     static TURNED: Cell<i32> = const { Cell::new(0) };
     /// A Start-suppressing tap was asked for while Win is down; it clears when Win comes up.
     static TAPPED: Cell<bool> = const { Cell::new(false) };
+    /// The shake the pointer's moves make so far.
+    static SHAKING: RefCell<Shake> = const { RefCell::new(Shake::new()) };
+    /// The buttons held, by `held_bit`, so a drag is known without asking Windows on every move.
+    static HELD: Cell<u8> = const { Cell::new(0) };
+}
+
+/// What the locator and the ripple watch for.
+#[derive(Clone, Copy, Default)]
+pub struct Watch {
+    pub shake: Option<Sensitivity>,
+    pub ripple: bool,
 }
 
 /// The spots of the chosen corner on this desk: the screens' outer corners only, each
@@ -95,9 +114,12 @@ fn dpi_of(r: Rect) -> u32 {
 
 /// Put the hook in or take it out. `corner` is where a rest opens the overview, empty
 /// while that is off or Seam stands by; `wheel` the screens Win+wheel scrolls, empty
-/// while none does. Cheap when nothing changed.
-pub fn configure(owner: isize, corner: &[Spot], wheel: &[Rect]) {
+/// while none does; `watch` the shake and the clicks the locator and the ripple want, none
+/// while they are off or Seam stands by. Cheap when nothing changed.
+pub fn configure(owner: isize, corner: &[Spot], wheel: &[Rect], watch: Watch) {
     OWNER.store(owner, Ordering::SeqCst);
+    SHAKE.store(watch.shake.map_or(0, Sensitivity::code), Ordering::SeqCst);
+    RIPPLE.store(watch.ripple, Ordering::SeqCst);
     COUNT.store(0, Ordering::SeqCst);
     for (slot, spot) in SPOTS.iter().zip(corner) {
         for (cell, value) in slot.iter().zip([spot.left, spot.top, spot.right, spot.bottom]) {
@@ -119,7 +141,12 @@ pub fn set_wheel(wheel: &[Rect]) {
         }
     }
     WHEEL_COUNT.store(wheel.len().min(MAX_SPOTS), Ordering::SeqCst);
-    want(COUNT.load(Ordering::SeqCst) > 0 || !wheel.is_empty());
+    want(
+        COUNT.load(Ordering::SeqCst) > 0
+            || !wheel.is_empty()
+            || SHAKE.load(Ordering::SeqCst) != 0
+            || RIPPLE.load(Ordering::SeqCst),
+    );
 }
 
 /// The hook in or out, as `on` says.
@@ -151,6 +178,8 @@ pub fn stop() {
     ON.store(false, Ordering::SeqCst);
     COUNT.store(0, Ordering::SeqCst);
     WHEEL_COUNT.store(0, Ordering::SeqCst);
+    SHAKE.store(0, Ordering::SeqCst);
+    RIPPLE.store(false, Ordering::SeqCst);
     WANTED.fetch_add(1, Ordering::SeqCst);
     let open = OPEN.swap(0, Ordering::SeqCst);
     if open != 0 {
@@ -324,6 +353,58 @@ fn wheel(msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
     true
 }
 
+/// The bit of a button in `HELD`, 0 for a message that isn't one of a button's.
+fn held_bit(msg: u32) -> (u8, bool) {
+    match msg {
+        WM_LBUTTONDOWN => (1, true),
+        WM_LBUTTONUP => (1, false),
+        WM_RBUTTONDOWN => (2, true),
+        WM_RBUTTONUP => (2, false),
+        WM_MBUTTONDOWN => (4, true),
+        WM_MBUTTONUP => (4, false),
+        WM_XBUTTONDOWN => (8, true),
+        WM_XBUTTONUP => (8, false),
+        _ => (0, false),
+    }
+}
+
+/// Keep the buttons held, feed a move to the shake and tell the tray of a click, for the
+/// locator and the ripple. Moves and clicks Seam made itself are left out.
+fn track(msg: u32, info: &MSLLHOOKSTRUCT) {
+    let (bit, down) = held_bit(msg);
+    HELD.set(if down { HELD.get() | bit } else { HELD.get() & !bit });
+    if info.dwExtraInfo == SEAM_INPUT_TAG {
+        // Its own move: start the shake over, so what Seam did is no part of one.
+        if msg == WM_MOUSEMOVE {
+            SHAKING.with_borrow_mut(|s| {
+                s.feed(Sensitivity::Medium.params(), (info.pt.x, info.pt.y), info.time, true, false);
+            });
+        }
+        return;
+    }
+    if msg == WM_MOUSEMOVE {
+        if let Some(sensitivity) = Sensitivity::from_code(SHAKE.load(Ordering::Relaxed)) {
+            let shaken = SHAKING.with_borrow_mut(|s| {
+                s.feed(sensitivity.params(), (info.pt.x, info.pt.y), info.time, false, HELD.get() != 0)
+            });
+            if shaken {
+                locate(KIND_SHAKE, info.pt);
+            }
+        }
+    } else if RIPPLE.load(Ordering::Relaxed) && matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN) {
+        locate(if msg == WM_LBUTTONDOWN { KIND_LEFT } else { KIND_RIGHT }, info.pt);
+    }
+}
+
+/// Tell the tray: a shake, or a press at `pt`.
+fn locate(kind: usize, pt: POINT) {
+    let owner = HWND(OWNER.load(Ordering::SeqCst) as *mut _);
+    let point = (pt.x as u16 as isize) | ((pt.y as u16 as isize) << 16);
+    unsafe {
+        let _ = PostMessageW(Some(owner), WM_APP_LOCATE, WPARAM(kind), LPARAM(point));
+    }
+}
+
 /// Follow the pointer in and out of the corner, and have the thread time a rest. Only a
 /// Win+wheel over a Scrolling screen is swallowed; everything else passes through.
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -335,6 +416,7 @@ unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) 
             if wheel(msg, info) {
                 return LRESULT(1);
             }
+            track(msg, info);
             let press = matches!(msg, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN);
             if press || msg == WM_MOUSEMOVE {
                 let inside = in_corner(info.pt);

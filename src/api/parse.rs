@@ -312,6 +312,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "zones.quick" => Command::ZonesQuick(screen_param(p)?),
         "overview.show" => Command::OverviewShow,
         "pointer.jump" => pointer_jump(p)?,
+        "pointer.locate" => Command::PointerLocate,
         "zones.pick" => zones_pick(p)?,
         "zones.apply" => zones_apply(p)?,
         "zones.layouts" => Command::ZonesLayouts(screen_param(p)?),
@@ -1207,6 +1208,7 @@ mod tests {
             ),
             (request("overview.show", "{}"), anyone, Command::OverviewShow),
             (request("pointer.jump", "{}"), anyone, Command::PointerJump(None)),
+            (request("pointer.locate", "{}"), anyone, Command::PointerLocate),
             (request("pointer.jump", r#"{"screen":2}"#), anyone, Command::PointerJump(Some(JumpTarget::Screen(2)))),
             (
                 request("pointer.jump", r#"{"x":-1080,"y":-240}"#),
@@ -1581,6 +1583,7 @@ mod tests {
             ("workspace.copy_from_desk", r#"{"from":"a|b"}"#),
             ("overview.show", "{}"),
             ("pointer.jump", "{}"),
+            ("pointer.locate", "{}"),
             ("app.quit", "{}"),
             ("app.safe_mode", r#"{"on":false}"#),
             ("session.restore", "{}"),

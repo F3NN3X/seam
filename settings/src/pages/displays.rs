@@ -25,6 +25,7 @@ mod borders;
 mod desks;
 pub mod jump;
 mod layout;
+mod locate;
 mod physical_map;
 mod pointer;
 mod swatches;
@@ -111,6 +112,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     }
     let pointer = pointer::card_of(panel, p, window, cx);
     let jump = jump::card_of(panel, p, window, cx);
+    let locate = locate::card_of(panel, p, window, cx);
 
     div()
         .flex()
@@ -122,6 +124,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         .children(content)
         .child(section("Pointer", pointer, p))
         .child(section("Jump", jump, p))
+        .child(section("Find the pointer", locate, p))
 }
 
 /// "Match Windows to this layout", while Seam isn't doing it for you, and "Line up screens".

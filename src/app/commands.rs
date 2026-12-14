@@ -97,7 +97,7 @@ fn take_config(app: &mut App, mut next: Config) {
     next.restore_apps_saved = app.cfg.restore_apps_saved;
     let remap_turned_on = next.enabled && !app.cfg.enabled;
     let schedule_turned_on = next.brightness_schedule.on && !app.cfg.brightness_schedule.on;
-    let theme_changed = theme::changed(&app.cfg.theme_schedule, &next.theme_schedule);
+    let theme_changed = app.cfg.theme_schedule.needs_apply(&next.theme_schedule);
     let wallpapers_were = app.cfg.wallpapers_enabled;
     app.cfg = next;
     forget_deleted(app);

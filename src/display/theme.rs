@@ -102,6 +102,12 @@ impl ThemeSchedule {
         *self == ThemeSchedule::default()
     }
 
+    /// Whether a change of config from `self` to `now` needs the look set at once: the schedule is on, and it
+    /// isn't what it was.
+    pub fn needs_apply(&self, now: &ThemeSchedule) -> bool {
+        self != now && now.mode != Mode::Off
+    }
+
     /// Times inside the day.
     pub fn checked(self) -> Self {
         ThemeSchedule { light_from: self.light_from % DAY, dark_from: self.dark_from % DAY, ..self }
@@ -156,7 +162,18 @@ impl Switch {
         (self.last.replace(want) != Some(want)).then_some(want)
     }
 
-    /// The schedule was turned on or changed, or the PC woke: the look to set, whatever a hand changed.
+    /// The look an earlier run applied, read back at the start: a look changed by hand since stays unless the
+    /// wanted one has changed too.
+    pub fn restore(&mut self, last: Option<Look>) {
+        self.last = last;
+    }
+
+    /// The look wasn't set: the next tick wanting it tries again.
+    pub fn forget(&mut self) {
+        self.last = None;
+    }
+
+    /// The schedule was turned on or changed: the look to set, whatever a hand changed.
     pub fn now(&mut self, want: Option<Look>) -> Option<Look> {
         want.inspect(|look| self.last = Some(*look))
     }
@@ -295,6 +312,42 @@ mod tests {
         assert_eq!(sw.due(s.wanted(None, 18 * 60)), Some(Look::Light));
         // Asleep from 18:00 to 23:30: one tick, one change.
         assert_eq!(sw.due(s.wanted(None, 23 * 60 + 30)), Some(Look::Dark));
+    }
+
+    #[test]
+    fn a_look_that_failed_is_tried_again_and_one_restored_is_not_set_again() {
+        let s = at_times(7 * 60, 19 * 60);
+        let mut sw = Switch::new();
+        assert_eq!(sw.due(s.wanted(None, 8 * 60)), Some(Look::Light));
+        sw.forget();
+        assert_eq!(sw.due(s.wanted(None, 8 * 60 + 1)), Some(Look::Light));
+        // A start that finds the look it applied before leaves a hand change alone, until the wanted look changes.
+        let mut sw = Switch::new();
+        sw.restore(Some(Look::Light));
+        assert_eq!(sw.due(s.wanted(None, 9 * 60)), None);
+        assert_eq!(sw.due(s.wanted(None, 19 * 60)), Some(Look::Dark));
+    }
+
+    #[test]
+    fn a_change_of_config_needs_the_look_only_while_on_and_different() {
+        let off = ThemeSchedule::default();
+        let on = at_times(60, 120);
+        assert!(off.needs_apply(&on) && on.needs_apply(&ThemeSchedule { change: Change::Apps, ..on }));
+        assert!(!on.needs_apply(&on) && !on.needs_apply(&off));
+    }
+
+    #[test]
+    fn the_state_is_left_out_while_the_schedule_is_off() {
+        let mut state = crate::state::State::default();
+        assert!(serde_json::to_value(&state).unwrap().get("theme").is_none());
+        state.theme = Some(ThemeState {
+            apps: Some(Look::Dark),
+            next: Some(Next { minute: 60, look: Look::Light }),
+            ..ThemeState::default()
+        });
+        let v = serde_json::to_value(&state).unwrap();
+        assert_eq!(v["theme"]["apps"], "dark");
+        assert_eq!(v["theme"]["next"], serde_json::json!({ "minute": 60, "look": "light" }));
     }
 
     #[test]

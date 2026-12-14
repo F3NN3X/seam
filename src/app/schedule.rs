@@ -84,10 +84,10 @@ fn apply_at(app: &App, minute: u32, retry: bool) {
 
 /// `apply_now` when the screens answer after a start or a resume, which is the schedule's own and
 /// not a hand's.
-pub(super) fn apply_due(app: &App) {
+pub(super) fn apply_due(app: &mut App) {
     if !safe::stopped(Auto::Schedule) {
         apply_now(app);
-        theme::apply_now(app);
+        theme::resume(app);
     }
 }
 

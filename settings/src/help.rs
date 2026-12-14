@@ -332,7 +332,7 @@ pub const TOPICS: &[Topic] = &[
     },
     Topic {
         title: "Night and timing",
-        about: "Brightness through the day, Night light, light and dark mode and when screens turn off",
+        about: "Brightness through the day, Night light and when screens turn off",
         blocks: &[
             Text("**Night and timing**, under Displays, has nothing per screen. It has four cards."),
             List(&[

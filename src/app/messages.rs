@@ -385,6 +385,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                         theme_changed(a);
                         // The look may be the schedule's own switch, or a hand's.
                         if a.cfg.theme_schedule.mode != seam::display::theme::Mode::Off {
+                            theme::refresh_looks();
                             publish(a);
                         }
                     });
@@ -442,7 +443,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 LRESULT(0)
             }
             WM_TIMER if wparam.0 == TIMER_SCHEDULE_APPLY => {
-                if with_app(|a| schedule::apply_due(a)).is_some() {
+                if with_app(schedule::apply_due).is_some() {
                     let _ = KillTimer(Some(hwnd), TIMER_SCHEDULE_APPLY);
                 }
                 LRESULT(0)

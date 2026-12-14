@@ -40,6 +40,8 @@ fn caption(action: &str) -> Option<&'static str> {
         "float_tile" => Some("Take the focused window out of smart tiling, or put it back in"),
         "free_tiling" => Some("Stop smart tiling on the screen under the pointer, and put its windows back"),
         "stack_prev" => Some("Put the previous window of the focused window's stack on top"),
+        "cycle_next" => Some("Go to another window of the focused window's app, the most recently used first"),
+        "cycle_prev" => Some("Go round the windows of the focused window's app the other way"),
         "overview" => Some("Every window on every screen and desktop, to search and go to"),
         "rotate" => {
             Some("Move every snapped window on the screen under the pointer to the next zone. Shift added goes back")

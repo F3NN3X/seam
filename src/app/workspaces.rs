@@ -165,6 +165,8 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         (HOTKEY_JUMP, "jump".to_string(), keys.jump.clone()),
         (HOTKEY_LOCATE, "locate".to_string(), keys.locate.clone()),
         (HOTKEY_POINTER_WRAP, "pointer_wrap".to_string(), keys.pointer_wrap.clone()),
+        (HOTKEY_CYCLE_NEXT, "cycle_next".to_string(), keys.cycle_next.clone()),
+        (HOTKEY_CYCLE_PREV, "cycle_prev".to_string(), keys.cycle_prev.clone()),
     ];
     wanted.extend([
         (HOTKEY_WORKSPACE_NEXT, "workspace_next".to_string(), keys.workspace_next.clone()),
@@ -530,6 +532,8 @@ mod tests {
                 (super::HOTKEY_RESET_SCREENS, "reset_screens".to_string(), Some("Ctrl+Win+Shift+R".to_string())),
                 (super::HOTKEY_JUMP, "jump".to_string(), Some("Win+Shift+D".to_string())),
                 (super::HOTKEY_LOCATE, "locate".to_string(), Some("Ctrl+Alt+F".to_string())),
+                (super::HOTKEY_CYCLE_NEXT, "cycle_next".to_string(), Some("Ctrl+Alt+N".to_string())),
+                (super::HOTKEY_CYCLE_PREV, "cycle_prev".to_string(), Some("Ctrl+Alt+M".to_string())),
             ]
         };
         let ids = |list: &[(i32, String, Option<String>)]| list.iter().map(|k| k.0).collect::<Vec<_>>();

@@ -5,6 +5,7 @@ pub mod beside;
 pub mod carry;
 pub mod classify;
 pub mod config;
+pub mod cycle;
 pub mod desk;
 pub mod direction;
 pub mod display;

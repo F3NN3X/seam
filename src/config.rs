@@ -191,6 +191,12 @@ pub struct Hotkeys {
     /// "Wrap the pointer at the edges of the desk": turn it on or off.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pointer_wrap: Option<String>,
+    /// "Next window of this app" and "Previous window of this app": the windows of the focused
+    /// window's app, most recently used first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle_next: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cycle_prev: Option<String>,
 }
 
 impl Default for Hotkeys {
@@ -267,6 +273,8 @@ impl Default for Hotkeys {
             jump: None,
             locate: None,
             pointer_wrap: None,
+            cycle_next: None,
+            cycle_prev: None,
         }
     }
 }
@@ -391,6 +399,11 @@ pub struct WindowSettings {
     /// "Pinned windows stay when I switch workspaces": a switch leaves a window
     /// pinned on top alone, as it does a sticky one. Capture still saves it.
     pub pins_stay_on_switch: bool,
+    /// "Cycle windows of other workspaces": the app's windows another workspace holds are
+    /// walked too.
+    pub cycle_other_workspaces: bool,
+    /// "Include minimized windows": the cycle goes to a minimized window and restores it.
+    pub cycle_minimized: bool,
     /// "Move and resize from anywhere in a window".
     pub alt_drag: AltDrag,
     /// "Open the overview when the pointer rests in a corner".
@@ -424,6 +437,8 @@ impl Default for WindowSettings {
             pin_color: palette::PIN_DEFAULT.into(),
             notify_pinned_close: false,
             pins_stay_on_switch: false,
+            cycle_other_workspaces: false,
+            cycle_minimized: true,
             alt_drag: AltDrag { on: false, key: "alt".into() },
             corner_overview: CornerOverview { on: false, corner: "top_left".into() },
         }

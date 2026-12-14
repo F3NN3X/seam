@@ -2,6 +2,7 @@
 
 mod color;
 mod commands;
+mod cycle;
 mod ddc;
 mod displays;
 mod escape;
@@ -262,6 +263,9 @@ const HOTKEY_JUMP: i32 = 99;
 const HOTKEY_LOCATE: i32 = 42;
 /// Turn wrapping the pointer at the edges of the desk on or off.
 const HOTKEY_POINTER_WRAP: i32 = 33;
+/// Next and previous window of the focused window's app.
+const HOTKEY_CYCLE_NEXT: i32 = 78;
+const HOTKEY_CYCLE_PREV: i32 = 79;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.

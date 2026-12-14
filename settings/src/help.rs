@@ -54,6 +54,7 @@ pub const CARDS: &[(&str, &[&str])] = &[
             "Moving windows",
             "Focus and Spotlight",
             "Pins and borders",
+            "Cycling windows",
             "Apps running as administrator",
             "Pause and full-screen apps",
         ],
@@ -671,6 +672,34 @@ pub const TOPICS: &[Topic] = &[
             },
         ],
         related: &["Focus and Spotlight", "Workspaces"],
+        opens: Some(Page::Windows),
+    },
+    Topic {
+        title: "Cycling windows",
+        about: "Step through the windows of the app you are using",
+        blocks: &[
+            Text(
+                "**Next window of this app** and **Previous window of this app** on Shortcuts go to another window of the app that has focus, across every screen. They have no key until you set one on the Shortcuts page, and Use suggested keys fills them too.",
+            ),
+            Text(
+                "The first press goes to the window of the app you used last, and the presses after it go on round in that order, once each, back to where you began. A window pinned on top comes last in that order. Wait a moment, or change window yourself, and the next press starts again from what you used last. Previous goes round the other way.",
+            ),
+            List(&[
+                "**Cycle windows of other workspaces** is off, so a window a workspace not in use holds is passed over",
+                "**Include minimized windows** is on, so a minimized window is restored when the cycle goes to it",
+                "A window on another virtual desktop is included, and going to it takes Windows to that desktop",
+                "Windows that aren't responding and Seam's own are always passed over",
+                "A window of an app that runs as administrator is passed over too, since Windows won't let Seam switch to it. Seam says so once for each app",
+            ]),
+            Text(
+                "The keys let go while Seam is paused or steps aside for a game. **Next window in stack** is a different key: it works inside one zone.",
+            ),
+        ],
+        settings: &[
+            Setting { title: "Cycle windows of other workspaces", page: Page::Windows, section: "Cycling windows" },
+            Setting { title: "Include minimized windows", page: Page::Windows, section: "Cycling windows" },
+        ],
+        related: &["Pins and borders", "Pause and full-screen apps"],
         opens: Some(Page::Windows),
     },
     Topic {

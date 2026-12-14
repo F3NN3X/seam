@@ -425,6 +425,14 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 with_app(|a| notify(a, "Seam", &body, BalloonAction::OpenPanel("help")));
                 LRESULT(0)
             }
+            crate::cycle_win::WM_APP_CYCLE_SKIPPED => {
+                let who = crate::cycle_win::take_skipped_app().unwrap_or_else(|| "This app".into());
+                let body = format!(
+                    "{who} has windows that run as administrator, so Windows won't let Seam switch to them. Click for how to manage it"
+                );
+                with_app(|a| notify(a, "Seam", &body, BalloonAction::OpenPanel("help")));
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == TIMER_UPDATE => {
                 SetTimer(Some(hwnd), TIMER_UPDATE, UPDATE_CHECK_EVERY_MS, None);
                 if with_app(|a| a.cfg.updates.auto_check).unwrap_or(false) {
@@ -688,6 +696,9 @@ unsafe fn on_hotkey(id: i32) {
                 if let Err(why) = snap::stack_cycle(GetForegroundWindow(), id == HOTKEY_STACK_NEXT, false) {
                     log::info!("stack hotkey: {why}");
                 }
+            }
+            id @ (HOTKEY_CYCLE_NEXT | HOTKEY_CYCLE_PREV) => {
+                with_app(|a| cycle::press(a, id == HOTKEY_CYCLE_PREV));
             }
             HOTKEY_FLOAT_TILE => tiling::float_or_tile(),
             HOTKEY_OVERVIEW => {

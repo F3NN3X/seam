@@ -100,6 +100,44 @@ fn pinned_section(
     section("Pinned windows", card(rows, p), p)
 }
 
+/// The Cycling windows section: what Next and Previous window of this app go to.
+fn cycling_section(
+    panel: &Panel,
+    view: &Entity<Panel>,
+    p: Palette,
+    window: &mut Window,
+    cx: &mut Context<Panel>,
+) -> AnyElement {
+    let windows = &panel.config.windows;
+    let rows = vec![
+        toggle(
+            (
+                "cycle-other-workspaces",
+                "Cycle windows of other workspaces",
+                "Next and Previous window of this app also go to windows a workspace not in use holds",
+            ),
+            (windows.cycle_other_workspaces, |on| json!({ "windows": { "cycle_other_workspaces": on } })),
+            view,
+            p,
+            window,
+            cx,
+        ),
+        toggle(
+            (
+                "cycle-minimized",
+                "Include minimized windows",
+                "Next and Previous window of this app restore a minimized window",
+            ),
+            (windows.cycle_minimized, |on| json!({ "windows": { "cycle_minimized": on } })),
+            view,
+            p,
+            window,
+            cx,
+        ),
+    ];
+    section("Cycling windows", card(rows, p), p)
+}
+
 /// The Games and other window managers section.
 fn others_section(
     panel: &Panel,
@@ -156,6 +194,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         .child(tiling::tiling_section(panel, &view, p, window, cx))
         .child(borders_section(panel, p, window, cx))
         .child(pinned_section(panel, &view, p, window, cx))
+        .child(cycling_section(panel, &view, p, window, cx))
         .child(moving::moving_section(panel, &view, p, window, cx))
         .child(apps::section_view(panel, window, cx))
         .child(others_section(panel, &view, p, window, cx))

@@ -52,6 +52,14 @@ fn on_param(params: &Value) -> Result<bool, RpcError> {
     params.get("on").and_then(Value::as_bool).ok_or_else(|| RpcError::new(INVALID_PARAMS, "on must be true or false"))
 }
 
+/// `back` for `window.cycle`: false when left out.
+fn back_param(params: &Value) -> Result<bool, RpcError> {
+    match params.get("back") {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => v.as_bool().ok_or_else(|| RpcError::new(INVALID_PARAMS, "back must be true or false")),
+    }
+}
+
 /// A patch can't point Seam at a folder or write the shared file's stamp: only `config.set_folder`
 /// chooses the folder (D759), and only Seam stamps the file.
 fn without_folder(mut patch: Value) -> Value {
@@ -268,6 +276,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
             Some("prev") => false,
             _ => return Err(RpcError::new(INVALID_PARAMS, "dir must be next or prev")),
         }),
+        "window.cycle" => Command::WindowCycle { back: back_param(p)? },
         "tiling.set" => tiling_set(p)?,
         "tiling.free" => Command::TilingFree(screen_param(p)?),
         "tiling.scroll" => Command::TilingScroll {
@@ -1180,6 +1189,8 @@ mod tests {
                 Command::WindowStack { hwnd: Some(1234), on: false },
             ),
             (request("window.stack_cycle", r#"{"dir":"next"}"#), anyone, Command::WindowStackCycle(true)),
+            (request("window.cycle", "{}"), anyone, Command::WindowCycle { back: false }),
+            (request("window.cycle", r#"{"back":true}"#), anyone, Command::WindowCycle { back: true }),
             (
                 request("tiling.set", r#"{"number":2,"on":true,"family":"main_stack"}"#),
                 anyone,
@@ -1421,6 +1432,7 @@ mod tests {
             (request("window.ungroup", r#"{"hwnd":"x"}"#), anyone, INVALID_PARAMS),
             (request("window.stack", "{}"), anyone, INVALID_PARAMS),
             (request("window.stack_cycle", r#"{"dir":"left"}"#), anyone, INVALID_PARAMS),
+            (request("window.cycle", r#"{"back":"yes"}"#), anyone, INVALID_PARAMS),
             (request("tiling.set", "{}"), anyone, INVALID_PARAMS),
             (request("tiling.set", r#"{"family":"dwindle"}"#), anyone, INVALID_PARAMS),
             (request("tiling.scroll", "{}"), anyone, INVALID_PARAMS),
@@ -1597,6 +1609,7 @@ mod tests {
             ("display.preset.apply", r#"{"id":"ws_1"}"#),
             ("window.fit", "{}"),
             ("window.stack_cycle", r#"{"dir":"next"}"#),
+            ("window.cycle", "{}"),
             ("window.stack", r#"{"on":true}"#),
             ("tiling.set", r#"{"on":true}"#),
             ("tiling.free", "{}"),

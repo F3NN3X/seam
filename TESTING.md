@@ -638,6 +638,19 @@ Columns on screen 1 with Notepad snapped in the middle zone, **Swap with the win
 - [ ] **No stacks beside.** On a screen with no zones, a snap-beside group: S during a drag changes nothing there and the drop groups as before.
 - [ ] **While paused.** Pause Seam: the bars go, and the keys are given back to the app. Resume: they come back.
 
+### Cycling windows
+
+Three Notepad windows, one on each of two screens and one minimized, plus a browser window; **Next window of this app** and **Previous window of this app** have keys set.
+
+- [ ] **Walk the app.** Focus Notepad A and press Next: the Notepad window used last comes up, the minimized one is restored. Keep pressing within a second or two: each Notepad window comes once, then A again. The browser is never visited. Previous walks the other way, and Next after Previous lands where it began.
+- [ ] **A pause starts again.** Press Next, wait 3 s, change to another Notepad by hand, then press Next: it goes to the one used last before that.
+- [ ] **Minimized off.** Turn off **Include minimized windows** on Windows: the minimized Notepad is passed over.
+- [ ] **Workspaces.** Put one Notepad in a workspace that isn't in use: it is passed over. Turn on **Cycle windows of other workspaces**: it is visited.
+- [ ] **Other desktops, hung and administrator.** A Notepad on another virtual desktop is visited, and Windows goes to that desktop. One that isn't responding is passed over. With an elevated Notepad open, it is passed over and one notification says so, once, until Seam restarts.
+- [ ] **Stacks.** With two Notepad windows in one stack, Next goes to the lower one and it comes to the top, and the stack's order stays.
+- [ ] **While paused.** Pause Seam, or play a full-screen game: the keys are given back to the app.
+- [ ] **API.** `window.cycle` with `{}` answers `{"ok":true}` and moves the focus the same way; with `{"back":true}` the other way; `{"back":"yes"}` is `-32602`.
+
 ### Smart tiling desk gate
 
 Run this before a release that touches tiling. The debug log on, zones on, two virtual desktops, screen 1 with Columns as its own layout. Note `wm stats` and `tiling stats` lines as you go.

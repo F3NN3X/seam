@@ -64,6 +64,8 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Windows, "Pin border", &["/windows/pin_color"]),
     (Page::Windows, "Tell me when a pinned window closes", &["/windows/notify_pinned_close"]),
     (Page::Windows, "Pinned windows stay when I switch workspaces", &["/windows/pins_stay_on_switch"]),
+    (Page::Windows, "Cycle windows of other workspaces", &["/windows/cycle_other_workspaces"]),
+    (Page::Windows, "Include minimized windows", &["/windows/cycle_minimized"]),
     (Page::Windows, "Move and resize from anywhere in a window", &["/windows/alt_drag"]),
     (Page::Windows, "Open the overview from a corner", &["/windows/corner_overview"]),
     (Page::Windows, "When a window moves to another screen", &["/window_size_on_move"]),
@@ -109,6 +111,8 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Fit group to screen", &["/hotkeys/fit_group"]),
     (Page::Shortcuts, "Next window in stack", &["/hotkeys/stack_next"]),
     (Page::Shortcuts, "Previous window in stack", &["/hotkeys/stack_prev"]),
+    (Page::Shortcuts, "Next window of this app", &["/hotkeys/cycle_next"]),
+    (Page::Shortcuts, "Previous window of this app", &["/hotkeys/cycle_prev"]),
     (Page::Shortcuts, "Float or tile this window", &["/hotkeys/float_tile"]),
     (Page::Shortcuts, "Free all windows", &["/hotkeys/free_tiling"]),
     (Page::Shortcuts, "Show overview", &["/hotkeys/overview"]),
@@ -204,6 +208,8 @@ fn normalised(config: &Config) -> Value {
                 "locate",
                 "pointer_wrap",
                 "rotate_screens",
+                "cycle_next",
+                "cycle_prev",
             ] {
                 keys.entry(key).or_insert(Value::Null);
             }

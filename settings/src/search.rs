@@ -579,6 +579,18 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Windows,
+        "Cycle windows of other workspaces",
+        "Next and Previous window of this app also go to windows a workspace not in use holds",
+        "cycle app same window workspace shortcut",
+    ),
+    entry(
+        Page::Windows,
+        "Include minimized windows",
+        "Next and Previous window of this app restore a minimized window",
+        "cycle app same window minimized restore shortcut",
+    ),
+    entry(
+        Page::Windows,
         "Move and resize from anywhere in a window",
         "Hold a key and drag to move, or right-drag to resize. Win leaves Alt+click to apps",
         "alt drag altsnap winscreen move resize anywhere win key right-drag",
@@ -865,6 +877,18 @@ const ENTRIES: &[Entry] = &[
         "Next window in stack",
         "Put the next window of the focused window's stack on top",
         "hotkey keyboard stack cycle tab next zone behind",
+    ),
+    entry(
+        Page::Shortcuts,
+        "Next window of this app",
+        "Go to another window of the focused window's app, the most recently used first",
+        "hotkey keyboard cycle app same window switch next tab",
+    ),
+    entry(
+        Page::Shortcuts,
+        "Previous window of this app",
+        "Go round the windows of the focused window's app the other way",
+        "hotkey keyboard cycle app same window switch previous back tab",
     ),
     entry(
         Page::Shortcuts,

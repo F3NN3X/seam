@@ -12,7 +12,7 @@ use seam::jump::{Layout, MAX_STYLE_PX, MIN_PREVIEW, Style};
 /// The rows "More preview options" opens, and its key.
 const MORE: &str = "More preview options";
 const HIDDEN: [&str; 11] = [
-    "Copy to Custom",
+    "Custom style",
     "Background",
     "Border",
     "Border colour",
@@ -393,7 +393,7 @@ fn custom_rows(
 
     let dim = |row: Row, id: &'static str| ui::dimmed(row, id, why);
     vec![
-        row("Copy to Custom", Some("Start Custom from the style in use".into()), copy, p),
+        row("Custom style", Some("Start Custom from the style in use".into()), copy, p),
         dim(
             row(
                 "Background",

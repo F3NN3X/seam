@@ -98,7 +98,7 @@ const ENTRIES: &[Entry] = &[
         "Colours, borders and bezels for Custom",
         "jump custom look background gradient border bezel padding margin colour color depth",
     ),
-    entry(Page::Displays, "Copy to Custom", "Start Custom from the style in use", "jump style preset copy"),
+    entry(Page::Displays, "Custom style", "Start Custom from the style in use", "jump style preset copy"),
     entry(Page::Displays, "Background", "One colour fills it, two make a gradient", "jump custom colour color"),
     entry(Page::Displays, "Border", "The frame round the preview", "jump custom frame width"),
     entry(Page::Displays, "Border colour", "The colour of the preview's border", "jump custom frame color"),

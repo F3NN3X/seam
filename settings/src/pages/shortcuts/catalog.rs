@@ -44,7 +44,7 @@ const PREFERRED: &[(&str, &str)] = &[
     ("snap_back", "Ctrl+Shift+Alt+B"),
     ("quick_save", "Ctrl+Shift+Alt+W"),
     ("jump", "Win+Shift+D"),
-    ("locate", "Ctrl+Shift+Alt+L"),
+    ("locate", "Ctrl+Shift+Alt+G"),
 ];
 
 /// The four sections of the page, which "In use" and "All" both list.
@@ -310,6 +310,18 @@ mod tests {
         suggest_numbered(&mut items);
         assert_eq!(items[0].preferred.as_deref(), Some("Shift+Win+Alt+3"));
         assert!(items[1..].iter().all(|i| i.preferred.is_none()));
+    }
+
+    #[test]
+    fn no_suggested_key_is_a_default_key_or_another_suggested_key() {
+        let defaults = serde_json::to_value(seam::config::Hotkeys::default()).unwrap();
+        let defaults: Vec<_> =
+            defaults.as_object().unwrap().values().filter_map(|v| seam::hotkey::parse(v.as_str()?)).collect();
+        let suggested: Vec<_> = PREFERRED.iter().map(|(_, keys)| seam::hotkey::parse(keys).unwrap()).collect();
+        for (i, keys) in suggested.iter().enumerate() {
+            assert!(!defaults.contains(keys), "{} is a default key", PREFERRED[i].1);
+            assert_eq!(suggested.iter().filter(|k| *k == keys).count(), 1, "{} is suggested twice", PREFERRED[i].1);
+        }
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! The locator's and the ripple's windows and how they are painted: one layered window of
 //! per-pixel alpha each, in a bitmap of its own, click-through, topmost and never active.
-//! A window is revealed only once its first frame is composed, so it never flashes. It is
-//! not kept out of screen captures: someone recording the screen should see the cue.
+//! A window is revealed only once its first frame is composed, so it never flashes. Unless
+//! the setting says otherwise, it is kept out of screen captures, as Jump's preview is.
 
-use seam::locate::{DIM_ALPHA, disc_coverage, ring_coverage};
+use crate::log;
+use seam::locate::{disc_coverage, ring_coverage};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -31,8 +32,9 @@ pub(super) struct Surface {
 }
 
 impl Surface {
-    /// A hidden window of the class, with a bitmap of `w` by `h` pixels. `None` if Windows won't make one.
-    pub fn new(class: PCWSTR, w: i32, h: i32) -> Option<Surface> {
+    /// A hidden window of the class, with a bitmap of `w` by `h` pixels. `None` if Windows won't make
+    /// one. With `recorded` off it is kept out of screen captures.
+    pub fn new(class: PCWSTR, w: i32, h: i32, recorded: bool) -> Option<Surface> {
         unsafe {
             let hinst = GetModuleHandleW(None).unwrap_or_default();
             let hwnd = CreateWindowExW(
@@ -50,6 +52,7 @@ impl Surface {
                 None,
             )
             .ok()?;
+            keep_out_of_captures(hwnd, recorded);
             let dc = CreateCompatibleDC(None);
             let info = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
@@ -82,6 +85,27 @@ impl Surface {
         }
     }
 
+    /// Only how clear it is changes: the bitmap isn't sent again.
+    pub fn blend(&self, alpha: u8) {
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: alpha,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        unsafe {
+            let _ = UpdateLayeredWindow(self.hwnd, None, None, None, None, None, COLORREF(0), Some(&blend), ULW_ALPHA);
+        }
+    }
+
+    /// Only where it is changes.
+    pub fn move_to(&self, at: (i32, i32)) {
+        let flags = SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+        unsafe {
+            let _ = SetWindowPos(self.hwnd, None, at.0, at.1, 0, 0, flags);
+        }
+    }
+
     pub fn pixels(&mut self) -> &mut [u32] {
         unsafe { std::slice::from_raw_parts_mut(self.bits, (self.w * self.h) as usize) }
     }
@@ -109,12 +133,26 @@ impl Surface {
                 Some(&blend),
                 ULW_ALPHA,
             );
+            self.shown_once();
+        }
+    }
+
+    /// The window shows, without activating it, the first time.
+    fn shown_once(&mut self) {
+        unsafe {
             if !self.shown {
                 self.shown = true;
                 let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
             }
         }
+    }
+}
+
+/// Keep the window out of screen captures, unless `recorded`.
+pub(super) fn keep_out_of_captures(hwnd: HWND, recorded: bool) {
+    if !recorded && unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) }.is_err() {
+        log::info!("locate: the cue can't be kept out of captures");
     }
 }
 
@@ -162,32 +200,5 @@ pub(super) fn paint_ring(
         let halo = ring_coverage(d, radius, thickness + HALO_PX) * HALO * alpha;
         let a = colour + halo * (1.0 - colour);
         *p = pack(a, (f32::from(r) * colour, f32::from(g) * colour, f32::from(b) * colour));
-    }
-}
-
-/// A dim over a `w` by `h` bitmap with a clear circle of `radius` at `at`, and a ring of the
-/// colour round its edge.
-pub(super) fn paint_dim(
-    px: &mut [u32],
-    (w, h): (i32, i32),
-    at: (i32, i32),
-    (r, g, b): Rgb,
-    radius: f32,
-    thickness: f32,
-) {
-    let dim = pack(DIM_ALPHA, (0.0, 0.0, 0.0));
-    px.fill(dim);
-    let reach = radius + thickness / 2.0 + 1.0;
-    let (x0, x1) = ((at.0 as f32 - reach).floor().max(0.0) as i32, (at.0 as f32 + reach).ceil().min(w as f32) as i32);
-    let (y0, y1) = ((at.1 as f32 - reach).floor().max(0.0) as i32, (at.1 as f32 + reach).ceil().min(h as f32) as i32);
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let (dx, dy) = (x as f32 + 0.5 - at.0 as f32, y as f32 + 0.5 - at.1 as f32);
-            let d = (dx * dx + dy * dy).sqrt();
-            let clear = DIM_ALPHA * (1.0 - disc_coverage(d, radius));
-            let ring = ring_coverage(d, radius, thickness);
-            let a = ring + clear * (1.0 - ring);
-            px[(y * w + x) as usize] = pack(a, (f32::from(r) * ring, f32::from(g) * ring, f32::from(b) * ring));
-        }
     }
 }

@@ -150,6 +150,19 @@ pub(super) fn card_of(panel: &mut Panel, p: Palette, window: &mut Window, cx: &m
         colour("locate-colour", "Locator colour", "color", &set.color, window, cx),
         p,
     ));
+    rows.push(row(
+        "Show in recordings and streams",
+        Some("Off keeps the ring, the dim and the ripple out of screen captures".into()),
+        toggle(
+            "locate-recorded",
+            "Show in recordings and streams",
+            "show_in_recordings",
+            set.show_in_recordings,
+            window,
+            cx,
+        ),
+        p,
+    ));
 
     rows.push(row(
         "Show a ripple at clicks",
@@ -185,6 +198,7 @@ mod tests {
             ("size", json!("large")),
             ("time", json!("long")),
             ("color", json!("#000000")),
+            ("show_in_recordings", json!(true)),
             ("ripple", json!(true)),
             ("ripple_left_color", json!("#808080")),
             ("ripple_right_color", json!("accent")),

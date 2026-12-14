@@ -2,7 +2,8 @@
 //! at the pointer, and the ripple at a click. They live on a thread of their own, started the
 //! first time one is wanted and idle in `GetMessage` between cues, so nothing runs while none
 //! shows. The windows are click-through, topmost tool windows that never take focus, so they
-//! are never in Alt+Tab and never block a click. They are not kept out of screen captures.
+//! are never in Alt+Tab and never block a click. They are kept out of screen captures, as Jump's
+//! preview is, unless the setting **Show in recordings and streams** is on.
 //!
 //! They stack above Spotlight's dim, which sits below the window in use or just above the
 //! windows that aren't topmost, so a locator ring and its halo always show over it. The rules
@@ -16,7 +17,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
-use surface::{HALO_PX, Rgb, Surface, paint_dim, paint_ring};
+use surface::{HALO_PX, Rgb, Surface, keep_out_of_captures, paint_ring};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -43,6 +44,8 @@ const MSG_LOCATE: u32 = WM_APP + 1;
 /// To the thread: a ripple at the point in lparam, for the left button if wparam is 1.
 const MSG_RIPPLE: u32 = WM_APP + 2;
 const CLASS: PCWSTR = w!("SeamLocate");
+/// The dim's class, with a black background.
+const DIM_CLASS: PCWSTR = w!("SeamLocateDim");
 /// How often a cue is stepped.
 const FRAME_MS: u32 = 16;
 /// The most ripples at once; the oldest goes when another comes.
@@ -108,13 +111,15 @@ pub fn shutdown() {
 
 fn post(message: u32, wparam: usize, lparam: isize) {
     let mut thread = locked(&THREAD);
-    if *thread == 0 {
-        *thread = start();
-    }
-    if *thread != 0 {
-        unsafe {
-            let _ = PostThreadMessageW(*thread, message, WPARAM(wparam), LPARAM(lparam));
+    // A thread that is gone (it panicked) can't be posted to: start another once.
+    for _ in 0..2 {
+        if *thread == 0 {
+            *thread = start();
         }
+        if *thread != 0 && unsafe { PostThreadMessageW(*thread, message, WPARAM(wparam), LPARAM(lparam)) }.is_ok() {
+            return;
+        }
+        *thread = 0;
     }
 }
 
@@ -167,21 +172,90 @@ fn alpha_byte(alpha: f32) -> u8 {
     (alpha.clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
-/// The locator on screen.
+/// The dimmed screen: one black window of the screen's size with a round hole at the pointer,
+/// faded by its window alpha. A region and a constant alpha cost no bitmap, where a per-pixel
+/// one would be about 33 MB at 4K to build and send on every step of the fade. The hole's edge
+/// is a pixel stair, which the ring over it hides.
+struct Dim {
+    hwnd: HWND,
+}
+
+impl Dim {
+    fn new(screen: RECT, hole: POINT, radius: f32, recorded: bool) -> Option<Dim> {
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let hwnd = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                DIM_CLASS,
+                PCWSTR::null(),
+                WS_POPUP,
+                screen.left,
+                screen.top,
+                1,
+                1,
+                None,
+                None,
+                Some(hinst.into()),
+                None,
+            )
+            .ok()?;
+            keep_out_of_captures(hwnd, recorded);
+            let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA);
+            let (w, h) = (screen.right - screen.left, screen.bottom - screen.top);
+            let _ = SetWindowPos(hwnd, None, screen.left, screen.top, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            let r = radius.round() as i32;
+            let (cx, cy) = (hole.x - screen.left, hole.y - screen.top);
+            let whole = CreateRectRgn(0, 0, w, h);
+            let round = CreateEllipticRgn(cx - r, cy - r, cx + r, cy + r);
+            CombineRgn(Some(whole), Some(whole), Some(round), RGN_DIFF);
+            let _ = DeleteObject(round.into());
+            // The window owns the region from here on.
+            if SetWindowRgn(hwnd, Some(whole), false) == 0 {
+                let _ = DeleteObject(whole.into());
+            }
+            let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+            let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags);
+            Some(Dim { hwnd })
+        }
+    }
+
+    /// How dark it is, as a share of its darkest.
+    fn fade(&self, share: f32) {
+        let alpha = alpha_byte(locate::DIM_ALPHA * share);
+        unsafe {
+            let _ = SetLayeredWindowAttributes(self.hwnd, COLORREF(0), alpha, LWA_ALPHA);
+        }
+    }
+}
+
+impl Drop for Dim {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.hwnd);
+        }
+    }
+}
+
+/// The locator on screen: a ring, and with the dim look a dimmed screen under it. The ring is
+/// painted once for each size it takes while it closes in and then only moved (`SetWindowPos`)
+/// with the pointer and faded (`SourceConstantAlpha`, no bitmap sent), so while the pointer
+/// moves a step costs a window move, not a repaint of up to 830 px square at 4K and 200%. With
+/// the dim look the ring and the dim stay where the pointer was when they came up.
 struct Locator {
-    surface: Surface,
-    look: Look,
+    ring: Surface,
+    dim: Option<Dim>,
     started: Instant,
     total_ms: u32,
     animate: bool,
-    /// The circle's radius and the ring's thickness, in the screen's pixels.
+    /// The circle's radius and the ring's thickness, in the screen's pixels, fixed by the screen
+    /// the pointer was on when it came up.
     radius: f32,
     thickness: f32,
     colour: Rgb,
-    /// The screen's top left, for a dim, which fills the screen it was shown on.
-    origin: (i32, i32),
-    /// What was last painted, so a frame that looks the same isn't painted again.
-    last: Option<(i32, i32, u8, u8)>,
+    /// Where the ring is, its middle.
+    at: POINT,
+    /// What was last painted and set: the size in 64ths and the opacity.
+    last: Option<(u32, u8)>,
 }
 
 impl Locator {
@@ -190,30 +264,22 @@ impl Locator {
         let (scale, screen) = monitor_at(pt);
         let radius = set.diameter_px() as f32 * scale / 2.0;
         let thickness = (radius / 8.0).max(3.0 * scale);
-        let look = set.look_kind();
-        let (w, h, origin) = match look {
-            // Room for the ring at its biggest, when it closes in, and its halo.
-            Look::Ring => {
-                let side = ((radius * 1.5 + thickness + HALO_PX + 2.0) * 2.0).ceil() as i32;
-                (side, side, (0, 0))
-            }
-            Look::Dim => (screen.right - screen.left, screen.bottom - screen.top, (screen.left, screen.top)),
-        };
-        let mut surface = Surface::new(CLASS, w, h)?;
+        // Room for the ring at its biggest, when it closes in, and its halo.
+        let side = ((radius * 1.5 + thickness + HALO_PX + 2.0) * 2.0).ceil() as i32;
+        let dim =
+            if set.look_kind() == Look::Dim { Dim::new(screen, pt, radius, set.show_in_recordings) } else { None };
+        let ring = Surface::new(CLASS, side, side, set.show_in_recordings)?;
         let colour = colour(&set.color, COLOR_HIGHLIGHT);
-        if look == Look::Dim {
-            paint_dim(surface.pixels(), (w, h), (pt.x - origin.0, pt.y - origin.1), colour, radius, thickness);
-        }
         Some(Locator {
-            surface,
-            look,
+            ring,
+            dim,
             started: Instant::now(),
             total_ms: set.show_ms(),
             animate,
             radius,
             thickness,
             colour,
-            origin,
+            at: pt,
             last: None,
         })
     }
@@ -225,34 +291,35 @@ impl Locator {
             return false;
         };
         let alpha = alpha_byte(frame.alpha);
-        match self.look {
-            Look::Ring => {
-                let Some(pt) = cursor() else { return true };
-                let key = (pt.x, pt.y, alpha, alpha_byte(frame.scale / 2.0));
-                if self.last == Some(key) {
-                    return true;
+        let follows = self.dim.is_none();
+        let scale = if follows { frame.scale } else { 1.0 };
+        let size = (scale * 64.0) as u32;
+        let pt = if follows { cursor().unwrap_or(self.at) } else { self.at };
+        let side = self.ring.w;
+        let corner = (pt.x - side / 2, pt.y - side / 2);
+        match self.last {
+            Some((was, _)) if was == size => {
+                if self.last.map(|l| l.1) != Some(alpha) {
+                    self.ring.blend(alpha);
                 }
-                self.last = Some(key);
-                let side = self.surface.w;
-                paint_ring(
-                    self.surface.pixels(),
-                    side,
-                    self.colour,
-                    self.radius * frame.scale,
-                    self.thickness,
-                    frame.alpha,
-                    0.0,
-                );
-                self.surface.present((pt.x - side / 2, pt.y - side / 2), 255);
+                if (pt.x, pt.y) != (self.at.x, self.at.y) {
+                    self.ring.move_to(corner);
+                }
             }
-            Look::Dim => {
-                let key = (0, 0, alpha, 0);
-                if self.last != Some(key) {
-                    self.last = Some(key);
-                    self.surface.present(self.origin, alpha);
-                }
+            _ => {
+                paint_ring(self.ring.pixels(), side, self.colour, self.radius * scale, self.thickness, 1.0, 0.0);
+                self.ring.present(corner, alpha);
             }
         }
+        if let (Some(dim), Some((_, was))) = (&self.dim, self.last) {
+            if was != alpha {
+                dim.fade(frame.alpha);
+            }
+        } else if let Some(dim) = &self.dim {
+            dim.fade(frame.alpha);
+        }
+        self.at = pt;
+        self.last = Some((size, alpha));
         true
     }
 }
@@ -273,7 +340,7 @@ impl Ripple {
         let (scale, _) = monitor_at(at);
         let (radius, thickness) = (RIPPLE_RADIUS_PX * scale, RIPPLE_THICKNESS_PX * scale);
         let side = ((radius + thickness + HALO_PX + 2.0) * 2.0).ceil() as i32;
-        let surface = Surface::new(CLASS, side, side)?;
+        let surface = Surface::new(CLASS, side, side, set.show_in_recordings)?;
         let colour = if left {
             colour(&set.ripple_left_color, COLOR_HIGHLIGHT)
         } else {
@@ -313,8 +380,9 @@ struct Cues {
 impl Cues {
     fn locate(&mut self) {
         let set = settings();
-        self.locator = None;
-        self.locator = Locator::new(&set, winver::animation_effects());
+        // The new one is up before the old one goes, so showing it again doesn't flash.
+        let next = Locator::new(&set, winver::animation_effects());
+        self.locator = next;
         self.step();
     }
 
@@ -365,6 +433,8 @@ fn run(ready: Sender<u32>) {
             ..Default::default()
         };
         RegisterClassExW(&wc); // fails harmlessly if already registered
+        let dim = WNDCLASSEXW { lpszClassName: DIM_CLASS, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..wc };
+        RegisterClassExW(&dim);
         let mut cues = Cues::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             match msg.message {

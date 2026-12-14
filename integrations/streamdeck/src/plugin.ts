@@ -12,6 +12,7 @@ import {
 	RotateWindows,
 	Remap,
 	Desk,
+	FindPointer,
 	FocusOnThisWindow,
 	NightLight,
 	SaveWindows,
@@ -54,6 +55,7 @@ streamDeck.actions.registerAction(new Desk());
 streamDeck.actions.registerAction(new SwitchInput());
 streamDeck.actions.registerAction(new NightLight());
 streamDeck.actions.registerAction(new JumpToScreen());
+streamDeck.actions.registerAction(new FindPointer());
 
 // An error nobody caught must not take the plugin, and so every key, down with it.
 process.on("uncaughtException", (error) => streamDeck.logger.error(`Uncaught: ${error.message}`));

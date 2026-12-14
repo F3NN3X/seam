@@ -203,3 +203,54 @@ fn a_sensitivity_survives_the_trip_through_its_code() {
     }
     assert_eq!(Sensitivity::from_code(0), None);
 }
+
+/// A hard shake sampled at `hz`: strokes of 150 px at 2.5 px/ms, back and forth, `strokes` of them.
+fn shake_at(hz: u32, strokes: u32) -> Vec<((i32, i32), u32)> {
+    let gap = 1000 / hz;
+    let stroke_ms = 60;
+    (0..strokes * stroke_ms / gap)
+        .map(|i| {
+            let t = i * gap;
+            let (n, into) = (t / stroke_ms, t % stroke_ms);
+            let along = (into as f32 * 2.5) as i32;
+            ((if n % 2 == 0 { along } else { 150 - along }, 300), t)
+        })
+        .collect()
+}
+
+fn found(params: Params, moves: &[((i32, i32), u32)], from: u32) -> bool {
+    let mut shake = Shake::new();
+    moves.iter().any(|(p, t)| shake.feed(params, *p, from.wrapping_add(*t), false, false))
+}
+
+#[test]
+fn a_hard_shake_is_found_at_every_polling_rate_and_sensitivity() {
+    for hz in [125, 250, 500, 1000] {
+        for s in [Sensitivity::Low, Sensitivity::Medium, Sensitivity::High] {
+            assert!(found(s.params(), &shake_at(hz, 10), 5000), "{hz} Hz, {s:?}");
+        }
+    }
+}
+
+#[test]
+fn a_slow_wiggle_and_a_sweep_are_not_found_at_a_high_polling_rate() {
+    for hz in [125, 1000] {
+        let gap = 1000 / hz;
+        // Turns every 400 ms: too slow for any window.
+        let wiggle: Vec<_> =
+            (0..4000 / gap).map(|i| (((if (i * gap / 400) % 2 == 0 { 0 } else { 150 }), 300), i * gap)).collect();
+        assert!(!found(Sensitivity::High.params(), &wiggle, 0), "{hz} Hz wiggle");
+        let sweep: Vec<_> = (0..3000 / gap).map(|i| ((i as i32 * gap as i32 * 3, 0), i * gap)).collect();
+        assert!(!found(Sensitivity::High.params(), &sweep, 0), "{hz} Hz sweep");
+    }
+}
+
+#[test]
+fn the_window_is_the_clock_not_a_count_of_moves() {
+    // 1000 Hz for a second: far more moves than the ring holds, and it still never overruns.
+    let mut shake = Shake::new();
+    for t in 0..1000u32 {
+        shake.feed(MEDIUM, (t as i32 % 7, 0), t, false, false);
+        assert!(shake.len <= SAMPLES);
+    }
+}

@@ -117,6 +117,12 @@ const ENTRIES: &[Entry] = &[
     entry(Page::Displays, "Locator colour", "The colour of the ring", "locate locator ring color accent"),
     entry(
         Page::Displays,
+        "Show in recordings and streams",
+        "Off keeps the ring, the dim and the ripple out of screen captures",
+        "locate locator ripple capture record recording stream share screen hide",
+    ),
+    entry(
+        Page::Displays,
         "Show a ripple at clicks",
         "A ring spreads from every left and right click",
         "ripple click locate locator highlight mouse presentation recording",

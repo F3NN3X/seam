@@ -24,6 +24,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Displays, "Locator size", &["/locate/size"]),
     (Page::Displays, "Locator time", &["/locate/time"]),
     (Page::Displays, "Locator colour", &["/locate/color"]),
+    (Page::Displays, "Show in recordings and streams", &["/locate/show_in_recordings"]),
     (Page::Displays, "Show a ripple at clicks", &["/locate/ripple"]),
     (Page::Displays, "Left click colour", &["/locate/ripple_left_color"]),
     (Page::Displays, "Right click colour", &["/locate/ripple_right_color"]),

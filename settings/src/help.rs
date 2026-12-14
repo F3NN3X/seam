@@ -250,7 +250,7 @@ pub const TOPICS: &[Topic] = &[
                 "**Show a ripple at clicks** spreads a ring from every left and right click, in the two colours you pick. It is for showing someone where you click, and it is off until you turn it on.",
             ),
             Text(
-                "It shows over every window and never takes a click or the focus. With Windows' Animation effects off, the ring appears and goes without fading, and a ripple is one still ring for a moment. With a contrast theme on, the theme's colours are used. It doesn't show while Seam steps aside for a game or full-screen app, or while Line Up is open. The shortcut still works while Seam is paused, and the shake and the ripple wait. The cue is drawn on screen, so a recording or a stream shows it. Tools can show it with pointer.locate on the local API.",
+                "It shows over every window and never takes a click or the focus. With Windows' Animation effects off, the ring appears and goes without fading, and a ripple is one still ring for a moment. With a contrast theme on, the theme's colours are used. It doesn't show while Seam steps aside for a game or full-screen app, or while Line Up is open. The shortcut still works while Seam is paused, and the shake and the ripple wait. **Show in recordings and streams** is off by default, so a recording, a screen share or a stream doesn't show the cue; turn it on to have it there. Tools can show it with pointer.locate on the local API.",
             ),
         ],
         settings: &[

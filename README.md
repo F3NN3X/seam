@@ -96,9 +96,9 @@ Windows arranges screens in **raw pixels**. When two screens have different pixe
 
 - **Show on shake.** Shaking the pointer shows it. **Shake sensitivity** (Low, Medium or High) sets how quick and how far the turns have to be. A slow drag, a drag with a button held, a straight sweep and a move Seam made itself are not a shake.
 - **Show after a jump.** Shows where the pointer landed after **Jump to a screen**.
-- **Its look.** **Locator look** is a ring or a dimmed screen with a bright circle, with a size (Small, Medium or Large, scaled to the screen it is on), a time (Short, Medium or Long) and a colour. A ring follows the pointer while it shows; the dim stays where the pointer was when it came up.
+- **Its look.** **Locator look** is a ring or a dimmed screen with a bright circle, with a size (Small, Medium or Large, scaled to the screen it came up on), a time (Short, Medium or Long) and a colour. A ring follows the pointer while it shows; the dim stays where the pointer was when it came up.
 - **Click ripple.** **Show a ripple at clicks** spreads a ring from every left and right click, in one colour for each button.
-- **Out of the way.** It never takes the focus or a click, and isn't in Alt+Tab. It doesn't show while Seam steps aside for a game or full-screen app, or while Line Up is open. While Seam is paused the shortcut still works, and the shake and the ripple wait. It is drawn on screen, so a recording or a stream shows it.
+- **Out of the way.** It never takes the focus or a click, and isn't in Alt+Tab. It doesn't show while Seam steps aside for a game or full-screen app, or while Line Up is open. While Seam is paused the shortcut still works, and the shake and the ripple wait. It is kept out of recordings, screen shares and streams unless **Show in recordings and streams** is on.
 - **Animation and contrast.** With Windows' **Animation effects** off, the ring appears and goes without fading, and a ripple is one still ring for a moment. With a contrast theme on, it uses the theme's colours.
 
 ### Screens and monitors

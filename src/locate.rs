@@ -5,8 +5,13 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The most moves the shake detector keeps, newest last. A fixed ring, so a move allocates nothing.
-pub const SAMPLES: usize = 32;
+/// The most samples the shake detector keeps, newest last. A fixed ring, so a move allocates
+/// nothing. Samples are at least `SAMPLE_GAP_MS` apart, so this covers `SAMPLES * SAMPLE_GAP_MS`
+/// milliseconds, longer than any window, at any polling rate of a mouse.
+pub const SAMPLES: usize = 128;
+/// Moves closer in time than this share one sample, which keeps the newest place. A mouse
+/// reports 125 to 1000 times a second, and the window is told by the clock, not by a count.
+pub const SAMPLE_GAP_MS: u32 = 8;
 /// After a shake is found, the next is looked for this many milliseconds later, so one shake is one cue.
 pub const COOLDOWN_MS: u32 = 1500;
 /// How long a ripple spreads and fades, in milliseconds.
@@ -108,6 +113,8 @@ pub struct LocateSettings {
     pub size: String,
     /// `#RRGGBB` or a swatch name, "accent" being Windows' accent colour.
     pub color: String,
+    /// The cues show in screen recordings and streams. Off, they are kept out of captures.
+    pub show_in_recordings: bool,
     /// How long it stays: "short", "medium" or "long". Anything else reads as "medium".
     pub time: String,
     /// A ripple at every left or right click.
@@ -125,6 +132,7 @@ impl Default for LocateSettings {
             look: "ring".into(),
             size: "medium".into(),
             color: "accent".into(),
+            show_in_recordings: false,
             time: "medium".into(),
             ripple: false,
             ripple_left_color: "accent".into(),
@@ -223,12 +231,19 @@ impl Shake {
             self.start = (self.start + 1) % SAMPLES;
             self.len -= 1;
         }
-        if self.len == SAMPLES {
-            self.start = (self.start + 1) % SAMPLES;
-            self.len -= 1;
+        // A move soon after the last one only carries its place on; the sample keeps its time.
+        if self.len > 0 && time.wrapping_sub(self.at(self.len - 1).t) < SAMPLE_GAP_MS {
+            let last = (self.start + self.len - 1) % SAMPLES;
+            self.ring[last].x = x;
+            self.ring[last].y = y;
+        } else {
+            if self.len == SAMPLES {
+                self.start = (self.start + 1) % SAMPLES;
+                self.len -= 1;
+            }
+            self.ring[(self.start + self.len) % SAMPLES] = Sample { x, y, t: time };
+            self.len += 1;
         }
-        self.ring[(self.start + self.len) % SAMPLES] = Sample { x, y, t: time };
-        self.len += 1;
         if self.len < 4 {
             return false;
         }

@@ -1348,4 +1348,5 @@ fn an_old_config_has_no_locate_key_and_every_part_off() {
     assert!(some.locate.ripple && !some.locate.shake);
     assert_eq!(some.locate.look, "dim");
     assert_eq!(some.locate.size, "medium");
+    assert!(!some.locate.show_in_recordings);
 }

@@ -9,6 +9,7 @@ use crate::hook::SEAM_INPUT_TAG;
 use crate::log;
 use crate::snap::{self, Placement};
 use seam::api::{self, GroupVerb, Reply, RpcError, WindowVerb};
+use seam::carry;
 use seam::config::WindowSize;
 use seam::desk::{self, Mon};
 use seam::direction::{self, Dir, Found, Screen};
@@ -25,6 +26,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+#[path = "carry_win.rs"]
+mod carry_win;
 #[path = "fromwindows.rs"]
 mod fromwindows;
 #[path = "regroup.rs"]
@@ -55,6 +58,9 @@ pub enum Task {
     Pick(Box<tile::Pick>),
     /// Rotate windows: every window in the screen's zones takes the next zone, or the previous one.
     Rotate(tile::At, bool),
+    /// Rotate windows across screens: each taking-part screen's windows go to the next screen, or the
+    /// previous one. The ids are the tiled and Scrolling screens, which sit out.
+    RotateScreens(bool, Vec<String>),
     /// Reset sizes: the screen goes back to the layout it came from, and its windows follow.
     Reset(Box<tile::Pick>),
 }
@@ -263,6 +269,7 @@ fn work() {
             Task::FromWindows(at) => fromwindows::run(&job, *at),
             Task::Pick(pick) => tile::pick(&job, pick),
             Task::Rotate(at, forward) => rotate::run(&job, *at, *forward),
+            Task::RotateScreens(forward, skip) => carry_win::run(&job, *forward, skip),
             Task::Reset(pick) => tile::reset(&job, pick),
         };
         let planned = match outcome {
@@ -285,7 +292,7 @@ fn work() {
         match planned {
             Ok(None) => answer(reply, Ok(json!({ "ok": true }))),
             Ok(Some((list, layout, tile, fresh))) => {
-                let together = matches!(job.task, Task::Rotate(..) | Task::Reset(_));
+                let together = matches!(job.task, Task::Rotate(..) | Task::RotateScreens(..) | Task::Reset(_));
                 let plan = Planned { list, layout, tile, together, fresh, reply, at: Instant::now() };
                 let earlier = PLANNED.lock().unwrap_or_else(|e| e.into_inner()).replace(plan);
                 if let Some(earlier) = earlier {
@@ -303,12 +310,14 @@ fn work() {
                     Task::FromWindows(_) => log::info!("save from windows: {why}"),
                     Task::Pick(_) => log::info!("zones pick: {why}"),
                     Task::Rotate(..) => log::info!("rotate windows: {why}"),
+                    Task::RotateScreens(..) => log::info!("rotate windows across screens: {why}"),
                     Task::Reset(_) => log::info!("reset sizes: {why}"),
                 }
                 // A tile, a rotation or a reset from a key or the tray has nobody to answer, so the screen is told.
                 let title = match job.task {
                     Task::Tile(_) => Some("Tile windows"),
                     Task::Rotate(..) => Some("Rotate windows"),
+                    Task::RotateScreens(..) => Some("Rotate windows across screens"),
                     Task::Reset(_) => Some("Reset sizes"),
                     _ => None,
                 };
@@ -454,22 +463,10 @@ pub fn stamped_in(h: HWND, rect: Rect, placed: &[Rect]) -> Option<(usize, usize,
     close(rect, span, winutil::is_resizable(h)).then_some((from, to, span))
 }
 
-/// Where along the free room a window starts, from 0 to 1.
-fn fraction(at: i32, room: i32) -> f64 {
-    if room <= 0 { 0.5 } else { (at as f64 / room as f64).clamp(0.0, 1.0) }
-}
-
 /// The same place on another screen: the size follows the scale, and the
 /// position keeps its share of the room left in the work area.
 fn relative(rect: Rect, from: &Geo, to: &Geo) -> Rect {
-    let k = to.dpi as f64 / from.dpi.max(1) as f64;
-    let w = ((rect.w as f64 * k).round() as i32).clamp(1, to.full.w.max(1));
-    let h = ((rect.h as f64 * k).round() as i32).clamp(1, to.full.h.max(1));
-    let fx = fraction(rect.x - from.full.x, from.full.w - rect.w);
-    let fy = fraction(rect.y - from.full.y, from.full.h - rect.h);
-    let x = to.full.x + (fx * (to.full.w - w) as f64).round() as i32;
-    let y = to.full.y + (fy * (to.full.h - h) as f64).round() as i32;
-    Rect { x, y, w, h }
+    carry::relative(rect, (from.full, from.dpi), (to.full, to.dpi))
 }
 
 /// "When a window moves to another screen": a window whose frame was `size` on

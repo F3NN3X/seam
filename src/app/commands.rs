@@ -326,6 +326,10 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             turn::start_turn(app, Verb::Rotate, number, !back, Some(reply));
             return;
         }
+        Command::ScreensRotateWindows { back } => {
+            turn::start_across(app, back, Some(reply));
+            return;
+        }
         Command::ScreenResetSizes(number) => {
             turn::start_turn(app, Verb::Reset, number, true, Some(reply));
             return;

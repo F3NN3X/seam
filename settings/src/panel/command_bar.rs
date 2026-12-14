@@ -28,6 +28,7 @@ pub(super) enum Kind {
     LineUp,
     Jump,
     Locate,
+    RotateScreens,
     PauseRemap,
     PauseSeam,
     ShowChanged,
@@ -87,6 +88,12 @@ fn actions(panel: &Panel) -> Vec<Action> {
         name: "Find the pointer".into(),
         page: "Displays",
         hint: hint(keys.locate.as_ref(), "Displays"),
+    });
+    all.push(Action {
+        kind: Kind::RotateScreens,
+        name: "Rotate windows across screens".into(),
+        page: "Shortcuts",
+        hint: hint(keys.rotate_screens.as_ref(), "Shortcuts"),
     });
     all.push(Action {
         kind: Kind::PauseRemap,
@@ -432,6 +439,7 @@ impl Panel {
             Kind::LineUp => self.command("lineup.start", json!({}), window, cx),
             Kind::Jump => self.command("pointer.jump", json!({}), window, cx),
             Kind::Locate => self.command("pointer.locate", json!({}), window, cx),
+            Kind::RotateScreens => self.command("screens.rotate_windows", json!({}), window, cx),
             Kind::PauseRemap => {
                 let on = !self.config.enabled;
                 self.command("remap.set", json!({ "on": on }), window, cx);

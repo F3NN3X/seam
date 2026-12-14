@@ -279,6 +279,9 @@ const HOTKEY_OVERVIEW: i32 = 74;
 const HOTKEY_ROTATE: i32 = 75;
 const HOTKEY_RESET_SIZES: i32 = 76;
 const HOTKEY_ROTATE_BACK: i32 = 77;
+/// Rotate windows across screens, and the same key with Shift added for the other way.
+const HOTKEY_ROTATE_SCREENS: i32 = 34;
+const HOTKEY_ROTATE_SCREENS_BACK: i32 = 35;
 /// "Add window to workspace" 1 to 9, from here up.
 const HOTKEY_ADD_TO: i32 = 80;
 const ADD_TO_KEYS: i32 = 9;

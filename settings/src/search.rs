@@ -904,6 +904,12 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Shortcuts,
+        "Rotate windows across screens",
+        "Move the windows of each screen to the next screen, and the last screen's to the first. Shift added goes back",
+        "hotkey keyboard rotate cycle shift swap move windows screens monitors displays next previous",
+    ),
+    entry(
+        Page::Shortcuts,
         "Scroll left",
         "On a Scrolling screen, focus the column on the left and scroll to it",
         "hotkey keyboard scrolling scroll strip column focus left previous",

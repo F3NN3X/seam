@@ -128,6 +128,11 @@ pub struct Hotkeys {
     /// "Reset sizes": the screen under the pointer goes back to the layout it came from,
     /// with that layout's proportions, or a tiled screen's splits even out.
     pub reset_sizes: Option<String>,
+    /// "Rotate windows across screens": the windows of each screen go to the next screen in
+    /// Seam's numbering, and the last screen's to the first. The same key with Shift added goes
+    /// the other way. Tiled and Scrolling screens sit out.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rotate_screens: Option<String>,
     /// "Add window to workspace 1" to "9": the focused window joins the desk's workspace
     /// with that number, in list order.
     pub add_to_1: Option<String>,
@@ -235,6 +240,7 @@ impl Default for Hotkeys {
             overview: None,
             rotate: None,
             reset_sizes: None,
+            rotate_screens: None,
             add_to_1: None,
             add_to_2: None,
             add_to_3: None,

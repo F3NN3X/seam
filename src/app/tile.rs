@@ -73,6 +73,10 @@ pub(super) fn tile_finished(app: &mut App, result: Option<Result<wincontrol::til
                     left => format!("{left} left where they were. "),
                 };
                 match turn.verb {
+                    Verb::Rotate if turn.across => {
+                        log::info!("rotate windows across screens: {n} moved, {} left", done.left);
+                        (format!("Rotated {n} {windows} across screens"), format!("{left}Click to undo"))
+                    }
                     Verb::Rotate => {
                         log::info!("rotate windows screen {}: {n} moved, {} left", done.number, done.left);
                         (format!("Rotated {n} {windows} on screen {}", done.number), format!("{left}Click to undo"))

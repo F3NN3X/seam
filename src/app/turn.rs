@@ -1,4 +1,4 @@
-//! Rotate windows and Reset sizes from the tray's side: the refusals, the screen they
+//! Rotate windows, Rotate windows across screens and Reset sizes from the tray's side: the refusals, the screen they
 //! mean, and the two ways a screen goes. A screen with zones goes through the window
 //! worker, which reads where the windows are; a tiled screen, whose zones are its tree
 //! in memory, goes through the snapping, by its one rule. Either ends in a tile's
@@ -59,6 +59,19 @@ pub(super) fn start_turn(app: &mut App, verb: Verb, number: Option<u32>, forward
     }
 }
 
+/// Start Rotate windows across screens, forward or back. The tiled and Scrolling screens sit out,
+/// so the worker is told which they are. It, or a notice for a key, answers.
+pub(super) fn start_across(app: &mut App, back: bool, reply: Option<Sender<Reply>>) {
+    // Zones needn't be on: with them off no window has a zone to match, so every one keeps its relative place.
+    let busy =
+        aside(app).or_else(|| crate::switcher::switching().then(|| "A workspace switch is still running".to_string()));
+    if let Some(why) = busy {
+        return refuse(app, "Rotate windows across screens", why, reply);
+    }
+    let tiled = app.mons.iter().filter(|m| snap::is_tiled(&m.id)).map(|m| m.id.clone()).collect();
+    queue_window(app, wincontrol::Task::RotateScreens(!back, tiled), snap::zoned(), reply);
+}
+
 /// The layout a screen goes back to, for a reset: only one the Zones page shows as
 /// Changed has one, and the library finds which it came from.
 fn reset_pick(app: &App, screen: &str, number: usize) -> Result<Pick, String> {
@@ -106,7 +119,7 @@ fn tiled_turned(
         pick: false,
         split: false,
         pulled: false,
-        turn: Some(Turn { verb, tree: turned.tree }),
+        turn: Some(Turn { verb, tree: turned.tree, across: false }),
     };
     tile_finished(app, Some(Ok(done)));
     if let Some(tx) = reply {

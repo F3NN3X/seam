@@ -85,6 +85,8 @@ pub struct Turn {
     /// unless a handle moved the second since. Its windows are tiled,
     /// not in zones of the saved layout, so no layout change says what they were.
     pub tree: Option<(Node, Node)>,
+    /// A Rotate windows across screens: the windows moved between screens, so no one screen is its.
+    pub across: bool,
 }
 
 /// A window the tile moved.
@@ -377,7 +379,7 @@ pub(super) fn reset(job: &Job, p: &Pick) -> Result<Outcome, String> {
         pick: false,
         split: false,
         pulled: false,
-        turn: Some(Turn { verb: Verb::Reset, tree: None }),
+        turn: Some(Turn { verb: Verb::Reset, tree: None, across: false }),
     };
     Ok(Outcome::Tile(Box::new(Plan { list, layout: Some((p.screen.clone(), p.layout.clone())), done })))
 }

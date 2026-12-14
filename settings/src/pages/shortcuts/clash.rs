@@ -66,6 +66,11 @@ fn reserved(combo: Combo) -> Option<(String, &'static str)> {
     })
 }
 
+/// Whether a shortcut registers its keys with Shift added too, to go the other way.
+fn shifted(action: &str) -> bool {
+    matches!(action, "rotate" | "rotate_screens")
+}
+
 /// What `combo` clashes with when it's given to `action`, as the line to show under the row.
 pub fn conflict(combo: &str, action: &str, items: &[Item]) -> Option<String> {
     let pressed = hotkey::parse(combo)?;
@@ -75,16 +80,16 @@ pub fn conflict(combo: &str, action: &str, items: &[Item]) -> Option<String> {
     let held_by = |i: &&Item| {
         let held = i.combo.as_deref();
         let own = held.and_then(hotkey::parse) == Some(pressed);
-        // Rotate windows also registers its keys with Shift added.
+        // Rotate windows, and Rotate windows across screens, also register their keys with Shift added.
         let back =
-            i.action == "rotate" && held.and_then(hotkey::with_shift).and_then(|c| hotkey::parse(&c)) == Some(pressed);
+            shifted(&i.action) && held.and_then(hotkey::with_shift).and_then(|c| hotkey::parse(&c)) == Some(pressed);
         i.action != action && (own || back)
     };
     if let Some(other) = items.iter().find(held_by) {
         return Some(format!("Also used by {}", other.title));
     }
-    // Rotate's Shift variant has to be free too.
-    let back = (action == "rotate").then(|| hotkey::with_shift(combo)).flatten().and_then(|c| hotkey::parse(&c))?;
+    // The Shift variant of Rotate windows, or of Rotate windows across screens, has to be free too.
+    let back = shifted(action).then(|| hotkey::with_shift(combo)).flatten().and_then(|c| hotkey::parse(&c))?;
     let other =
         items.iter().find(|i| i.action != action && i.combo.as_deref().and_then(hotkey::parse) == Some(back))?;
     Some(format!("Its Shift version is used by {}", other.title))
@@ -103,15 +108,15 @@ fn pool() -> impl Iterator<Item = String> {
 /// shortcut that is set, or with another suggestion.
 pub fn suggest(items: &[Item]) -> Vec<(String, String)> {
     let mut taken: Vec<Combo> = items.iter().filter_map(|i| i.combo.as_deref().and_then(hotkey::parse)).collect();
-    // Rotate windows registers its keys with Shift added too.
+    // Rotate windows, and Rotate windows across screens, register their keys with Shift added too.
     let back = |keys: &str| hotkey::with_shift(keys).and_then(|c| hotkey::parse(&c));
-    taken.extend(items.iter().filter(|i| i.action == "rotate").filter_map(|i| back(i.combo.as_deref()?)));
+    taken.extend(items.iter().filter(|i| shifted(&i.action)).filter_map(|i| back(i.combo.as_deref()?)));
     let mut chosen = Vec::new();
     // A screen's input switch, a display preset and Night light have no suggested keys: they are the
     // owner's to pick.
     let own = |action: &str| action.starts_with("input:") || action.starts_with("preset:") || action == "night_light";
     for item in items.iter().filter(|i| i.combo.is_none() && !own(&i.action)) {
-        let rotate = item.action == "rotate";
+        let rotate = shifted(&item.action);
         let mut free = |keys: &String| {
             let combo = hotkey::parse(keys)?;
             let shifted = if rotate { Some(back(keys)?) } else { None };

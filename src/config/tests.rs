@@ -696,6 +696,15 @@ fn an_older_file_has_no_rotate_or_reset_key() {
 }
 
 #[test]
+fn an_older_file_has_no_rotate_across_screens_key() {
+    let old: Config = serde_json::from_str(r#"{"hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
+    assert_eq!(old.hotkeys.rotate_screens, None);
+    assert!(serde_json::to_value(&old).unwrap()["hotkeys"].get("rotate_screens").is_none());
+    let set: Config = serde_json::from_str(r#"{"hotkeys": {"rotate_screens": "Ctrl+Alt+R"}}"#).unwrap();
+    assert_eq!(set.hotkeys.rotate_screens.as_deref(), Some("Ctrl+Alt+R"));
+}
+
+#[test]
 fn an_older_file_has_no_add_to_workspace_keys() {
     let c: Config = serde_json::from_str(r#"{"hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
     assert!(c.hotkeys.add_to_workspace().iter().all(Option::is_none));

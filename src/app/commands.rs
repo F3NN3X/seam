@@ -528,6 +528,10 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
             overview::open_overview(app, false, true);
             ok()
         }
+        Command::ShortcutsShow => {
+            sheet::open_sheet(app, false, true);
+            ok()
+        }
         Command::PointerJump(None) => {
             jump::open_jump(app, false, true);
             Ok(json!({ "shown": true }))

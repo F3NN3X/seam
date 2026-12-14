@@ -224,6 +224,8 @@ pub(in crate::app) fn show_menu(app: &mut App) {
         add_night_menu(menu, night::seen(), &app.cfg.hotkeys);
         add_text(menu, MF_STRING, ID_RESET_SCREENS, &with_hint("Reset screens", hint(&app.cfg.hotkeys.reset_screens)));
         add_text(menu, MF_STRING, ID_JUMP, &with_hint("Jump to a screen", hint(&app.cfg.hotkeys.jump)));
+        let show = with_hint("Show shortcuts", hint(&app.cfg.hotkeys.show_shortcuts));
+        add_text(menu, MF_STRING, ID_SHOW_SHORTCUTS, &show);
         // What Windows says now is read off the tray thread, for the next time the menu opens.
         let (reply, _) = std::sync::mpsc::channel();
         let _ = ddc::ask(app, ddc::Work::NightState, reply);
@@ -289,6 +291,7 @@ pub(in crate::app) fn show_menu(app: &mut App) {
             ID_POINTER_WRAP => {
                 set_wrap(app, None);
             }
+            ID_SHOW_SHORTCUTS => sheet::open_sheet(app, false, false),
             id if (ID_PRESET..ID_PRESET + PRESET_KEYS).contains(&id) => {
                 if let Some(preset) = desk_presets.get(id - ID_PRESET) {
                     presets::apply_from_key(app, &preset.id);

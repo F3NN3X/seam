@@ -111,8 +111,8 @@ fn keep_while_standing_by(wanted: &mut Vec<(i32, String, Option<String>)>, why: 
     }
 }
 
-/// Register the shortcuts that changed. Windows refuses one another app holds.
-pub(super) fn apply_hotkeys(app: &mut App) {
+/// Every shortcut Seam registers, as (id, action, keys), the keys unset or not.
+pub(super) fn wanted_hotkeys(app: &App) -> Vec<(i32, String, Option<String>)> {
     let keys = &app.cfg.hotkeys;
     let mut wanted = vec![
         (HOTKEY_LINE_UP, "line_up".to_string(), keys.line_up.clone()),
@@ -167,6 +167,7 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         (HOTKEY_POINTER_WRAP, "pointer_wrap".to_string(), keys.pointer_wrap.clone()),
         (HOTKEY_CYCLE_NEXT, "cycle_next".to_string(), keys.cycle_next.clone()),
         (HOTKEY_CYCLE_PREV, "cycle_prev".to_string(), keys.cycle_prev.clone()),
+        (HOTKEY_SHOW_SHORTCUTS, "show_shortcuts".to_string(), keys.show_shortcuts.clone()),
     ];
     wanted.extend([
         (HOTKEY_WORKSPACE_NEXT, "workspace_next".to_string(), keys.workspace_next.clone()),
@@ -189,6 +190,12 @@ pub(super) fn apply_hotkeys(app: &mut App) {
     for (id, preset) in (HOTKEY_PRESET..).zip(presets::desk_presets(app).into_iter().take(PRESET_KEYS)) {
         wanted.push((id, format!("preset:{}", preset.id), preset.hotkey));
     }
+    wanted
+}
+
+/// Register the shortcuts that changed. Windows refuses one another app holds.
+pub(super) fn apply_hotkeys(app: &mut App) {
+    let mut wanted = wanted_hotkeys(app);
     // Standing by, the keys go back to the app in front. A paused Seam keeps the one that resumes it.
     keep_while_standing_by(&mut wanted, standby::reason());
     if wanted == app.bound {
@@ -524,6 +531,27 @@ mod tests {
     use crate::standby::Standby;
 
     #[test]
+    fn every_registered_shortcut_has_a_title_for_the_sheet() {
+        let source = include_str!("workspaces.rs");
+        let start = source.find("fn wanted_hotkeys").unwrap();
+        let end = source.find("/// Register the shortcuts that changed").unwrap();
+        let body = &source[start..end];
+        // The ones written out: `"action".to_string()`.
+        let mut actions: Vec<&str> =
+            body.split("\".to_string()").filter_map(|before| before.rsplit('"').next()).collect();
+        actions.pop();
+        assert!(actions.len() > 40, "{} actions found", actions.len());
+        // The numbered and directional ones are built from `Hotkeys`.
+        let keys = seam::config::Hotkeys::default();
+        let built: Vec<String> = keys.directional().iter().map(|(verb, dir, _)| format!("{verb}_{dir}")).collect();
+        let numbered = (1..=keys.add_to_workspace().len()).map(|n| format!("add_to_{n}"));
+        for action in actions.into_iter().map(String::from).chain(built).chain(numbered) {
+            assert!(seam::shortcut_names::title(&action).is_some(), "{action} has no title");
+            assert!(seam::shortcut_names::section(&action).is_some(), "{action} has no section");
+        }
+    }
+
+    #[test]
     fn standing_by_keeps_the_reset_and_jump_keys_and_when_paused_the_resume_key() {
         let all = || {
             vec![
@@ -534,6 +562,7 @@ mod tests {
                 (super::HOTKEY_LOCATE, "locate".to_string(), Some("Ctrl+Alt+F".to_string())),
                 (super::HOTKEY_CYCLE_NEXT, "cycle_next".to_string(), Some("Ctrl+Alt+N".to_string())),
                 (super::HOTKEY_CYCLE_PREV, "cycle_prev".to_string(), Some("Ctrl+Alt+M".to_string())),
+                (super::HOTKEY_SHOW_SHORTCUTS, "show_shortcuts".to_string(), Some("Ctrl+Shift+Alt+K".to_string())),
             ]
         };
         let ids = |list: &[(i32, String, Option<String>)]| list.iter().map(|k| k.0).collect::<Vec<_>>();

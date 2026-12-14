@@ -812,6 +812,12 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Shortcuts,
+        "Show Seam's shortcuts",
+        "Shows the shortcuts that are set, over the screen the pointer is on",
+        "hotkey keyboard cheat sheet list overlay keys help reference",
+    ),
+    entry(
+        Page::Shortcuts,
         "Switch screen's input",
         "One row for each screen that keeps a pair of inputs, set on Monitor controls",
         "hotkey keyboard input hdmi displayport kvm source switch screen monitor ddc",

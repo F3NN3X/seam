@@ -36,7 +36,7 @@ pub fn on_desk(panel: &Panel) -> Vec<DisplayPreset> {
 
 /// What the preset is called on the Shortcuts page, which "Set shortcut" filters to.
 pub fn shortcut_title(name: &str) -> String {
-    format!("Apply preset {name}")
+    seam::shortcut_names::preset_title(name)
 }
 
 /// Set or clear a preset's shortcut. The tray registers it.

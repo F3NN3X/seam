@@ -19,6 +19,7 @@ mod safe_mode;
 mod schedule;
 mod session;
 mod share;
+mod sheet;
 mod signin;
 mod start;
 mod sync;
@@ -266,6 +267,8 @@ const HOTKEY_POINTER_WRAP: i32 = 33;
 /// Next and previous window of the focused window's app.
 const HOTKEY_CYCLE_NEXT: i32 = 78;
 const HOTKEY_CYCLE_PREV: i32 = 79;
+/// Show Seam's shortcuts: the sheet of the ones that are set.
+const HOTKEY_SHOW_SHORTCUTS: i32 = 37;
 /// Pause or resume everything Seam does.
 const HOTKEY_PAUSE_SEAM: i32 = 65;
 /// Stretch the focused window's group to fill its screen.
@@ -351,6 +354,8 @@ const ID_LEAVE_SAFE: usize = 20_002;
 const ID_JUMP: usize = 20_003;
 /// Wrap the pointer at the edges, checked while it is on, below the remap.
 const ID_POINTER_WRAP: usize = 20_004;
+/// Show shortcuts, below Jump to a screen.
+const ID_SHOW_SHORTCUTS: usize = 20_011;
 
 /// What clicking a balloon does.
 #[derive(Clone, Copy, PartialEq, Eq)]

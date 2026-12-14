@@ -1327,6 +1327,15 @@ fn an_old_config_gets_reset_screens_and_a_cleared_one_stays_cleared() {
 }
 
 #[test]
+fn an_old_config_has_no_key_for_the_shortcut_sheet_and_none_is_written() {
+    let old: Config = serde_json::from_str(r#"{"version": 2, "hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();
+    assert_eq!(old.hotkeys.show_shortcuts, None);
+    assert!(serde_json::to_value(&old).unwrap()["hotkeys"].get("show_shortcuts").is_none());
+    let set: Config = serde_json::from_str(r#"{"version": 2, "hotkeys": {"show_shortcuts": "Ctrl+Alt+K"}}"#).unwrap();
+    assert_eq!(set.hotkeys.show_shortcuts.as_deref(), Some("Ctrl+Alt+K"));
+}
+
+#[test]
 fn an_old_config_has_no_jump_key_and_the_default_jump_settings() {
     let old: Config =
         serde_json::from_str(r#"{"version": 2, "enabled": false, "hotkeys": {"overview": "Ctrl+Alt+O"}}"#).unwrap();

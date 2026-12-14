@@ -46,6 +46,8 @@ mod places;
 #[cfg(windows)]
 mod quicklayout;
 #[cfg(windows)]
+mod sheet_win;
+#[cfg(windows)]
 mod showlayout;
 mod snap;
 #[cfg(windows)]

@@ -76,20 +76,20 @@ const BIG_ICON: i32 = 48;
 
 /// The overview's colours: the panel's dark tokens, or Windows' own in high contrast.
 #[derive(Clone, Copy)]
-struct Colours {
-    page: Color,
-    card: Color,
-    raised: Color,
-    hairline: Color,
-    text: Color,
-    secondary: Color,
-    muted: Color,
+pub(crate) struct Colours {
+    pub(crate) page: Color,
+    pub(crate) card: Color,
+    pub(crate) raised: Color,
+    pub(crate) hairline: Color,
+    pub(crate) text: Color,
+    pub(crate) secondary: Color,
+    pub(crate) muted: Color,
     /// The zone a drop lands in: the seam amber, or the system highlight in high contrast.
-    accent: Color,
+    pub(crate) accent: Color,
     /// That zone's fill under its outline.
-    lit: Color,
+    pub(crate) lit: Color,
     /// The keyboard focus ring.
-    ring: Color,
+    pub(crate) ring: Color,
 }
 
 const DARK: Colours = Colours {
@@ -112,7 +112,7 @@ fn sys(index: SYS_COLOR_INDEX) -> Color {
 }
 
 /// Windows' colours while high contrast is on, else the dark tokens.
-fn colours() -> Colours {
+pub(crate) fn colours() -> Colours {
     let mut hc = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
     let read = unsafe {
         SystemParametersInfoW(

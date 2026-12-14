@@ -3,27 +3,20 @@
 use crate::pages::{screens, workspaces};
 use crate::panel::Panel;
 use seam::config::Hotkeys;
-
-/// The Windows rows, in `Hotkeys::directional` order. Search lists the same titles.
-const WINDOW_TITLES: [&str; 12] = [
-    "Move window left",
-    "Move window right",
-    "Move window up",
-    "Move window down",
-    "Focus window to the left",
-    "Focus window to the right",
-    "Focus window above",
-    "Focus window below",
-    "Swap with window to the left",
-    "Swap with window to the right",
-    "Swap with window above",
-    "Swap with window below",
-];
+pub use seam::shortcut_names::Section;
+use seam::shortcut_names::{self as names, input_title};
 
 /// Slots of the screens' input rows, past the other Displays rows.
 const INPUT_SLOT: usize = 2000;
 /// Slots of the display presets' rows, past the screens' input rows.
 const PRESET_SLOT: usize = 3000;
+
+/// The title of a shortcut with a fixed place, from the table the tray's sheet reads too.
+fn title(action: &str) -> &'static str {
+    let found = names::title(action);
+    debug_assert!(found.is_some(), "{action} has no title");
+    found.unwrap_or_default()
+}
 
 /// The keys "Use suggested keys" tries first for an action, before any free one.
 const PREFERRED: &[(&str, &str)] = &[
@@ -48,29 +41,8 @@ const PREFERRED: &[(&str, &str)] = &[
     ("pointer_wrap", "Ctrl+Shift+Alt+E"),
     ("cycle_next", "Ctrl+Shift+Alt+N"),
     ("cycle_prev", "Ctrl+Shift+Alt+M"),
+    ("show_shortcuts", "Ctrl+Shift+Alt+K"),
 ];
-
-/// The four sections of the page, which "In use" and "All" both list.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Section {
-    Displays,
-    Windows,
-    Zones,
-    Workspaces,
-}
-
-impl Section {
-    pub const ALL: [Section; 4] = [Section::Displays, Section::Windows, Section::Zones, Section::Workspaces];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            Section::Displays => "Displays",
-            Section::Windows => "Windows",
-            Section::Zones => "Zones",
-            Section::Workspaces => "Workspaces",
-        }
-    }
-}
 
 /// The groups "Not set yet" folds its shortcuts into.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,7 +93,7 @@ impl Group {
             }
             Group::Zones => "Move window to next zone, Move window to previous zone",
             Group::Sizes => "Grow, Shrink, Tile this screen's windows, Quick layout, Rotate windows and 7 more",
-            Group::Stacks => "Next and previous window in stack, Show overview",
+            Group::Stacks => "Next and previous window in stack, Show overview, Show Seam's shortcuts",
             Group::Scrolling => "Scroll left and right, Move column left and right, Column width",
             Group::Pins => "Pin window on top, Keep window out of workspace switches, Release pinned windows",
             Group::Workspaces => {
@@ -166,6 +138,8 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     let mut out = Vec::new();
     let mut add =
         |title: &str, action: &str, combo: Option<&String>, slot: usize, (section, group): (Section, Group)| {
+            // The sheet the tray shows sorts by the same sections.
+            let section = names::section(action).unwrap_or(section);
             let preferred = PREFERRED.iter().find(|(a, _)| *a == action).map(|(_, combo)| combo.to_string());
             out.push(Item {
                 title: title.to_string(),
@@ -178,22 +152,22 @@ pub fn items(panel: &Panel) -> Vec<Item> {
             });
         };
     let displays = (Section::Displays, Group::Displays);
-    add("Line up screens", "line_up", keys.line_up.as_ref(), 0, displays);
-    add("Pause or resume pointer remap", "pause", keys.pause.as_ref(), 1, displays);
-    add("Pause Seam", "pause_seam", keys.pause_seam.as_ref(), 950, displays);
-    add("Raise brightness", "brightness_up", keys.brightness_up.as_ref(), 951, displays);
-    add("Lower brightness", "brightness_down", keys.brightness_down.as_ref(), 952, displays);
-    add("Turn displays off", "displays_off", keys.displays_off.as_ref(), 953, displays);
-    add("Turn Night light on or off", "night_light", keys.night_light.as_ref(), 954, displays);
-    add("Reset screens", "reset_screens", keys.reset_screens.as_ref(), 955, displays);
-    add("Jump to a screen", "jump", keys.jump.as_ref(), 956, displays);
-    add("Find the pointer", "locate", keys.locate.as_ref(), 957, displays);
-    add("Turn pointer wrap on or off", "pointer_wrap", keys.pointer_wrap.as_ref(), 958, displays);
+    add(title("line_up"), "line_up", keys.line_up.as_ref(), 0, displays);
+    add(title("pause"), "pause", keys.pause.as_ref(), 1, displays);
+    add(title("pause_seam"), "pause_seam", keys.pause_seam.as_ref(), 950, displays);
+    add(title("brightness_up"), "brightness_up", keys.brightness_up.as_ref(), 951, displays);
+    add(title("brightness_down"), "brightness_down", keys.brightness_down.as_ref(), 952, displays);
+    add(title("displays_off"), "displays_off", keys.displays_off.as_ref(), 953, displays);
+    add(title("night_light"), "night_light", keys.night_light.as_ref(), 954, displays);
+    add(title("reset_screens"), "reset_screens", keys.reset_screens.as_ref(), 955, displays);
+    add(title("jump"), "jump", keys.jump.as_ref(), 956, displays);
+    add(title("locate"), "locate", keys.locate.as_ref(), 957, displays);
+    add(title("pointer_wrap"), "pointer_wrap", keys.pointer_wrap.as_ref(), 958, displays);
     // One for each connected screen that keeps a pair of inputs, set on Monitor controls too.
     let paired = panel.display.iter().filter(|s| s.active);
     let paired = paired.filter_map(|s| Some((s, panel.config.screens.get(&s.key).filter(|p| p.inputs.is_some())?)));
     for (n, (screen, prefs)) in paired.enumerate() {
-        let title = format!("Switch screen {}'s input", screen.number);
+        let title = input_title(screen.number);
         add(&title, &format!("input:{}", screen.key), prefs.input_hotkey.as_ref(), INPUT_SLOT + n, displays);
     }
     // One for each display preset on this desk, with no key until one is set.
@@ -203,28 +177,35 @@ pub fn items(panel: &Panel) -> Vec<Item> {
     }
     windows(keys, &mut add);
     let zones = (Section::Zones, Group::Zones);
-    add("Move window to next zone", "next_zone", keys.next_zone.as_ref(), 2, zones);
-    add("Move window to previous zone", "prev_zone", keys.prev_zone.as_ref(), 3, zones);
+    add(title("next_zone"), "next_zone", keys.next_zone.as_ref(), 2, zones);
+    add(title("prev_zone"), "prev_zone", keys.prev_zone.as_ref(), 3, zones);
     // One row for each workspace on this desk, then the capture shortcut.
     let on_desk = workspaces::on_desk(panel);
     let section = (Section::Workspaces, Group::Workspaces);
     for (i, ws) in on_desk.iter().enumerate() {
         add(&ws.name, &format!("workspace:{}", ws.id), ws.hotkey.as_ref(), 20 + i, section);
     }
-    add("Capture current windows", "capture_workspace", keys.capture_workspace.as_ref(), 4, section);
+    add(title("capture_workspace"), "capture_workspace", keys.capture_workspace.as_ref(), 4, section);
     // Slots past the other workspace rows, which stop before 100.
     for (n, combo) in keys.add_to_workspace().into_iter().enumerate() {
-        add(&format!("Add window to workspace {}", n + 1), &format!("add_to_{}", n + 1), combo, 1000 + n, section);
+        let action = format!("add_to_{}", n + 1);
+        add(title(&action), &action, combo, 1000 + n, section);
     }
-    add("Snap back to this workspace", "snap_back", keys.snap_back.as_ref(), 20 + on_desk.len(), section);
-    add("Save windows to the active workspace", "quick_save", keys.quick_save.as_ref(), 21 + on_desk.len(), section);
-    add("Switch back to the previous workspace", "switch_back", keys.switch_back.as_ref(), 22 + on_desk.len(), section);
-    add("Minimize this workspace", "minimize_workspace", keys.minimize_workspace.as_ref(), 23 + on_desk.len(), section);
-    add("Close this workspace", "close_workspace", keys.close_workspace.as_ref(), 24 + on_desk.len(), section);
-    add("Switch to next workspace", "workspace_next", keys.workspace_next.as_ref(), 1010, section);
-    add("Switch to previous workspace", "workspace_prev", keys.workspace_prev.as_ref(), 1011, section);
-    add("Move window to next workspace", "add_to_next", keys.add_to_next.as_ref(), 1012, section);
-    add("Move window to previous workspace", "add_to_prev", keys.add_to_prev.as_ref(), 1013, section);
+    add(title("snap_back"), "snap_back", keys.snap_back.as_ref(), 20 + on_desk.len(), section);
+    add(title("quick_save"), "quick_save", keys.quick_save.as_ref(), 21 + on_desk.len(), section);
+    add(title("switch_back"), "switch_back", keys.switch_back.as_ref(), 22 + on_desk.len(), section);
+    add(
+        title("minimize_workspace"),
+        "minimize_workspace",
+        keys.minimize_workspace.as_ref(),
+        23 + on_desk.len(),
+        section,
+    );
+    add(title("close_workspace"), "close_workspace", keys.close_workspace.as_ref(), 24 + on_desk.len(), section);
+    add(title("workspace_next"), "workspace_next", keys.workspace_next.as_ref(), 1010, section);
+    add(title("workspace_prev"), "workspace_prev", keys.workspace_prev.as_ref(), 1011, section);
+    add(title("add_to_next"), "add_to_next", keys.add_to_next.as_ref(), 1012, section);
+    add(title("add_to_prev"), "add_to_prev", keys.add_to_prev.as_ref(), 1013, section);
     suggest_numbered(&mut out);
     out
 }
@@ -245,40 +226,42 @@ fn suggest_numbered(out: &mut [Item]) {
 /// The Windows section's rows. Slots far past the workspace rows, which count up from 20.
 fn windows(keys: &Hotkeys, add: &mut impl FnMut(&str, &str, Option<&String>, usize, (Section, Group))) {
     let at = |group| (Section::Windows, group);
-    for (i, ((verb, dir, combo), title)) in keys.directional().into_iter().zip(WINDOW_TITLES).enumerate() {
-        add(title, &format!("{verb}_{dir}"), combo, 5 + i, at(Group::SwapAndFocus));
+    for (i, (verb, dir, combo)) in keys.directional().into_iter().enumerate() {
+        let action = format!("{verb}_{dir}");
+        add(title(&action), &action, combo, 5 + i, at(Group::SwapAndFocus));
     }
-    add("Focus on this window", "focus_only", keys.focus_only.as_ref(), 910, at(Group::SwapAndFocus));
-    add("Spotlight", "spotlight", keys.spotlight.as_ref(), 911, at(Group::SwapAndFocus));
+    add(title("focus_only"), "focus_only", keys.focus_only.as_ref(), 910, at(Group::SwapAndFocus));
+    add(title("spotlight"), "spotlight", keys.spotlight.as_ref(), 911, at(Group::SwapAndFocus));
     let sizes = at(Group::Sizes);
-    add("Grow window into its neighbour", "grow", keys.grow.as_ref(), 900, sizes);
-    add("Shrink window", "shrink", keys.shrink.as_ref(), 901, sizes);
-    add("Give window two thirds of its group", "priority", keys.priority.as_ref(), 902, sizes);
-    add("Tile this screen's windows", "tile_screen", keys.tile_screen.as_ref(), 920, sizes);
-    add("Quick layout", "quick_layout", keys.quick_layout.as_ref(), 930, sizes);
-    add("Size menu", "divider_menu", keys.divider_menu.as_ref(), 940, sizes);
-    add("Fit group to screen", "fit_group", keys.fit_group.as_ref(), 960, sizes);
+    add(title("grow"), "grow", keys.grow.as_ref(), 900, sizes);
+    add(title("shrink"), "shrink", keys.shrink.as_ref(), 901, sizes);
+    add(title("priority"), "priority", keys.priority.as_ref(), 902, sizes);
+    add(title("tile_screen"), "tile_screen", keys.tile_screen.as_ref(), 920, sizes);
+    add(title("quick_layout"), "quick_layout", keys.quick_layout.as_ref(), 930, sizes);
+    add(title("divider_menu"), "divider_menu", keys.divider_menu.as_ref(), 940, sizes);
+    add(title("fit_group"), "fit_group", keys.fit_group.as_ref(), 960, sizes);
     let stacks = at(Group::Stacks);
-    add("Next window in stack", "stack_next", keys.stack_next.as_ref(), 970, stacks);
-    add("Previous window in stack", "stack_prev", keys.stack_prev.as_ref(), 971, stacks);
-    add("Next window of this app", "cycle_next", keys.cycle_next.as_ref(), 972, stacks);
-    add("Previous window of this app", "cycle_prev", keys.cycle_prev.as_ref(), 973, stacks);
-    add("Float or tile this window", "float_tile", keys.float_tile.as_ref(), 980, sizes);
-    add("Free all windows", "free_tiling", keys.free_tiling.as_ref(), 981, sizes);
-    add("Show overview", "overview", keys.overview.as_ref(), 990, stacks);
-    add("Rotate windows", "rotate", keys.rotate.as_ref(), 991, sizes);
-    add("Rotate windows across screens", "rotate_screens", keys.rotate_screens.as_ref(), 998, sizes);
-    add("Reset sizes", "reset_sizes", keys.reset_sizes.as_ref(), 992, sizes);
+    add(title("stack_next"), "stack_next", keys.stack_next.as_ref(), 970, stacks);
+    add(title("stack_prev"), "stack_prev", keys.stack_prev.as_ref(), 971, stacks);
+    add(title("cycle_next"), "cycle_next", keys.cycle_next.as_ref(), 972, stacks);
+    add(title("cycle_prev"), "cycle_prev", keys.cycle_prev.as_ref(), 973, stacks);
+    add(title("float_tile"), "float_tile", keys.float_tile.as_ref(), 980, sizes);
+    add(title("free_tiling"), "free_tiling", keys.free_tiling.as_ref(), 981, sizes);
+    add(title("overview"), "overview", keys.overview.as_ref(), 990, stacks);
+    add(title("show_shortcuts"), "show_shortcuts", keys.show_shortcuts.as_ref(), 999, stacks);
+    add(title("rotate"), "rotate", keys.rotate.as_ref(), 991, sizes);
+    add(title("rotate_screens"), "rotate_screens", keys.rotate_screens.as_ref(), 998, sizes);
+    add(title("reset_sizes"), "reset_sizes", keys.reset_sizes.as_ref(), 992, sizes);
     let scrolling = at(Group::Scrolling);
-    add("Scroll left", "scroll_left", keys.scroll_left.as_ref(), 993, scrolling);
-    add("Scroll right", "scroll_right", keys.scroll_right.as_ref(), 994, scrolling);
-    add("Move column left", "column_left", keys.column_left.as_ref(), 995, scrolling);
-    add("Move column right", "column_right", keys.column_right.as_ref(), 996, scrolling);
-    add("Column width", "column_width", keys.column_width.as_ref(), 997, scrolling);
+    add(title("scroll_left"), "scroll_left", keys.scroll_left.as_ref(), 993, scrolling);
+    add(title("scroll_right"), "scroll_right", keys.scroll_right.as_ref(), 994, scrolling);
+    add(title("column_left"), "column_left", keys.column_left.as_ref(), 995, scrolling);
+    add(title("column_right"), "column_right", keys.column_right.as_ref(), 996, scrolling);
+    add(title("column_width"), "column_width", keys.column_width.as_ref(), 997, scrolling);
     let pins = at(Group::Pins);
-    add("Pin window on top", "pin_top", keys.pin_top.as_ref(), 17, pins);
-    add("Keep window out of workspace switches", "pin_sticky", keys.pin_sticky.as_ref(), 18, pins);
-    add("Release pinned windows", "release_all", keys.release_all.as_ref(), 19, pins);
+    add(title("pin_top"), "pin_top", keys.pin_top.as_ref(), 17, pins);
+    add(title("pin_sticky"), "pin_sticky", keys.pin_sticky.as_ref(), 18, pins);
+    add(title("release_all"), "release_all", keys.release_all.as_ref(), 19, pins);
 }
 
 #[cfg(test)]
@@ -338,9 +321,11 @@ mod tests {
     }
 
     #[test]
-    fn jump_has_a_suggested_key_that_is_a_key_seam_reads() {
-        let keys = PREFERRED.iter().find(|(action, _)| *action == "jump").map(|(_, keys)| *keys);
-        assert!(keys.and_then(seam::hotkey::parse).is_some());
+    fn every_suggested_key_is_a_key_seam_reads_for_an_action_with_a_title() {
+        for (action, keys) in PREFERRED {
+            assert!(seam::hotkey::parse(keys).is_some(), "{action}");
+            assert!(names::title(action).is_some(), "{action}");
+        }
     }
 
     #[test]

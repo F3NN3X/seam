@@ -328,6 +328,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
         "zones.from_windows" => Command::ZonesFromWindows(screen_param(p)?),
         "zones.quick" => Command::ZonesQuick(screen_param(p)?),
         "overview.show" => Command::OverviewShow,
+        "shortcuts.show" => Command::ShortcutsShow,
         "pointer.jump" => pointer_jump(p)?,
         "pointer.locate" => Command::PointerLocate,
         "pointer.wrap" => Command::PointerWrap(match p.get("on") {
@@ -1237,6 +1238,7 @@ mod tests {
                 Command::WorkspaceAddWindow { id: Some("ws_1".into()), number: None, hwnd: Some(4660) },
             ),
             (request("overview.show", "{}"), anyone, Command::OverviewShow),
+            (request("shortcuts.show", "{}"), anyone, Command::ShortcutsShow),
             (request("pointer.jump", "{}"), anyone, Command::PointerJump(None)),
             (request("pointer.locate", "{}"), anyone, Command::PointerLocate),
             (request("pointer.jump", r#"{"screen":2}"#), anyone, Command::PointerJump(Some(JumpTarget::Screen(2)))),
@@ -1622,6 +1624,7 @@ mod tests {
             ("workspace.show_row", r#"{"id":"ws_1","row":1}"#),
             ("workspace.copy_from_desk", r#"{"from":"a|b"}"#),
             ("overview.show", "{}"),
+            ("shortcuts.show", "{}"),
             ("pointer.jump", "{}"),
             ("pointer.locate", "{}"),
             ("pointer.wrap", "{}"),

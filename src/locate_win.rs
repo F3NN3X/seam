@@ -111,15 +111,24 @@ pub fn shutdown() {
 
 fn post(message: u32, wparam: usize, lparam: isize) {
     let mut thread = locked(&THREAD);
-    // A thread that is gone (it panicked) can't be posted to: start another once.
-    for _ in 0..2 {
+    // Only a thread that is gone (it panicked) is started again, and once: a post can fail for
+    // a full queue too, and then the thread is still there.
+    let mut restarted = false;
+    loop {
         if *thread == 0 {
             *thread = start();
         }
-        if *thread != 0 && unsafe { PostThreadMessageW(*thread, message, WPARAM(wparam), LPARAM(lparam)) }.is_ok() {
+        if *thread == 0 {
             return;
         }
-        *thread = 0;
+        match unsafe { PostThreadMessageW(*thread, message, WPARAM(wparam), LPARAM(lparam)) } {
+            Ok(()) => return,
+            Err(e) if !restarted && e.code() == ERROR_INVALID_THREAD_ID.to_hresult() => {
+                restarted = true;
+                *thread = 0;
+            }
+            Err(_) => return,
+        }
     }
 }
 
@@ -380,10 +389,13 @@ struct Cues {
 impl Cues {
     fn locate(&mut self) {
         let set = settings();
-        // The new one is up before the old one goes, so showing it again doesn't flash.
-        let next = Locator::new(&set, winver::animation_effects());
+        // The new one is painted and shown before the old one is dropped, so showing it again
+        // leaves no gap. It comes in from clear, so the two cross-fade rather than flash.
+        let mut next = Locator::new(&set, winver::animation_effects());
+        if let Some(n) = next.as_mut() {
+            n.step();
+        }
         self.locator = next;
-        self.step();
     }
 
     fn ripple(&mut self, left: bool, at: POINT) {

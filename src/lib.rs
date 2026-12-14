@@ -10,6 +10,7 @@ pub mod display;
 pub mod geom;
 pub mod groups;
 pub mod hotkey;
+pub mod jump;
 pub mod layout;
 pub mod library;
 pub mod log;

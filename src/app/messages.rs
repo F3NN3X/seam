@@ -22,6 +22,11 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 displays::reset_from_key(hwnd);
                 LRESULT(0)
             }
+            // Kept while Seam stands by, like Reset screens: it gets the pointer out of a game.
+            WM_HOTKEY if wparam.0 as i32 == HOTKEY_JUMP => {
+                with_app(|a| jump::open_jump(a, true, false));
+                LRESULT(0)
+            }
             WM_HOTKEY => {
                 on_hotkey(wparam.0 as i32);
                 LRESULT(0)
@@ -779,6 +784,7 @@ unsafe fn on_destroy() {
         mousewatch::stop();
         spotlight::stop();
         crate::overview_win::shutdown();
+        crate::jump_win::shutdown();
         // What's left of the second. Without an answer in time the journal stays for the next start.
         if let Some(back) = wallpaper_back
             && back.recv_timeout(until.saturating_duration_since(Instant::now())) != Ok(true)

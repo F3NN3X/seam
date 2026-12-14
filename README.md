@@ -78,6 +78,18 @@ Windows arranges screens in **raw pixels**. When two screens have different pixe
 - Each set of screens is a **desk**, with its own borders, zones and workspaces. **Saved desks** lists them, and each desk's menu has **Rename** and **Forget**. Dates follow your Windows region, as "Lined up today", "yesterday" or "3 days ago", and as a day and month for older ones. The **desk menu** under the page title lists the saved desks, with **Rename this desk** and **Forget desks not seen in 30 days**, which names the desks it will remove and offers Undo. Reconnect the same screens and the layout comes back.
 - Seam relies on Windows' **Ease cursor movement between displays**, so the pointer can always leave a screen toward its neighbour. It warns you when that's off, and **Turn it on** (on the Displays page, or when the Seam window asks once) turns it on and checks that Windows kept it. Seam never turns it off.
 
+### Jump to a screen
+
+**Jump to a screen** shows a preview of every screen, scaled to fit on the screen the pointer is on, and puts the pointer where you click. It opens on its shortcut (no key until you set one), from **Jump to a screen** in the tray menu, or with `pointer.jump` in the API, which can also jump straight to a screen or a point with no preview.
+
+- **Click** a screen to put the pointer at the same place on the real screen, however the screens' sizes and scales differ.
+- **Keys.** 1 to 9 (on the number row or the number pad) go to that screen, P to the main screen, Left and Right to the previous and next screen (wrapping), and Home and End to the first and last. Each lands in the middle of the screen. Shift with the arrows moves a marker by an eighth of the screen, and Enter goes there.
+- **Closing it.** **Esc**, a right-click, a jump or a click in another app closes it, and Windows gives the focus back to the window you were using.
+- **Games that hold the pointer.** When a game keeps the pointer on its screen, a jump to another screen lets go of it, and the window under the pointer comes to the front, so the game doesn't take it back. The shortcut stays on while Seam steps aside for a full-screen app or is paused, so it gets you out of a game.
+- **Far-apart screens.** A screen set far from the others in Windows, such as a virtual display, is drawn a short gap away rather than as a speck. The preview can also show the screens where they stand on your desk, once the desk is lined up; a click still lands where Windows has the screen.
+- **What it shows.** Each screen shows its picture, taken as the preview opens, HDR screens included, with its number and name, and an outline on the screen under the mouse. Until a picture comes, the last one shows dimmed, or a plain fill. The picture fades in, unless Windows' **Animation effects** is off. With a contrast theme on, the preview uses its colours. Narrator reads each screen as "Screen 2, DELL U2723QE". The preview never shows in screen captures, its own included.
+- **Its look.** The **Jump** section of Displays has the shortcut, the preview's largest size (1600 by 1200 pixels by default), how it lays the screens out, and its style: **Compact**, **Bezelled** or **Custom**.
+
 ### Screens and monitors
 
 Under **Displays** in the sidebar sit four more pages: **Screens**, **Monitor controls**, **Color profiles** and **Night and timing**. They set what Windows keeps for each screen and what the screen keeps itself. Pick a screen at the top of the first three. [Help](#help) has a topic for each.
@@ -337,6 +349,7 @@ The tray icon shows three states. **On** is the Seam mark. **Paused** is the qui
 - **Tile windows**, **Free all windows** (only while a screen is tiled), **Switch input** (a submenu with one item per screen that has a pair of inputs, such as "Screen 1, PG32UCDM"), **Night light** (checked while it is on, with its shortcut, and left out until Night light has been opened once in Windows Settings) and **Release pinned windows** follow, then a separator.
 - **Display presets**, a submenu of the desk's presets with their shortcuts, comes after **Switch input** and is left out while the desk has none: choosing one applies it.
 - **Reset screens**, with its shortcut, comes after **Night light** and before **Release pinned windows**: it puts the screens back after a change that left one unusable.
+- **Jump to a screen**, with its shortcut, comes after **Reset screens**: it opens the preview of every screen to put the pointer on one.
 - **Line up screens**, **Pause pointer remap** (then **Resume pointer remap**), **Pause Seam** (then **Resume Seam**) and **Overview**, with their shortcuts written beside them, then a separator.
 - **Open Seam** and **Quit Seam** end the menu.
 
@@ -509,6 +522,7 @@ Yes, through the [local API](docs/api.md), which is what the Stream Deck plugin 
 | Shift (while dragging) | Show the zones. Add Ctrl to cover several zones |
 | S (while zones show in a drag) | Stack the window on the one in the zone instead of swapping |
 | None until you set one | **Pause Seam**, **Show overview**, **Rotate windows**, **Reset sizes**, swap, grow, shrink, two thirds, tile, **Quick layout**, **Fit group to screen**, **Size menu**, next and previous zone, **Next window in stack**, **Previous window in stack**, **Float or tile this window**, **Free all windows**, the three pin keys, one capture key, **Snap back to this workspace**, **Switch back to the previous workspace**, **Save windows to the active workspace**, **Focus on this window**, **Spotlight**, and one key per workspace |
+| None until you set one | **Jump to a screen**: a preview of every screen to put the pointer on one. It stays on while Seam steps aside or is paused |
 | None until you set one | **Minimize this workspace**: minimizes the windows of the workspace in use, with Undo for 8 seconds |
 | None until you set one | **Close this workspace**: lists the windows of the workspace in use in the Seam window, then asks each you leave ticked to close |
 | None until you set one, per number | **Add window to workspace 1** to **9**: the focused window joins that workspace of the desk, in list order |
@@ -547,6 +561,8 @@ The hook runs on its own high-priority thread, so UI work can never delay mouse 
 - An app or game confines the pointer (`ClipCursor`).
 - Input is injected (remote desktop, automation tools).
 - The screens no longer touch on the same side as when you calibrated, or for glued screens, no longer face each other on that side.
+
+Seam's own moves, such as a jump to a screen, carry a tag the hook knows, so it lets them through untouched: a jump is never remapped at a border, held by edge resistance or stopped at an edge that isn't on your desk. A jump moves the pointer with `SetCursorPos`, checks it got there, then sends one absolute move across the whole virtual screen, so apps see it.
 
 ## Debug log
 

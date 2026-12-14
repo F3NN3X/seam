@@ -232,6 +232,8 @@ pub struct Panel {
     /// The Edge resistance and Glued edge push sliders, sent the same way.
     pub edge_resistance: Entity<SliderState>,
     pub glue_push: Entity<SliderState>,
+    /// The Jump card's sliders, in the order of `pages::displays::jump::Field::ALL`, sent the same way.
+    pub jump_sliders: [Entity<SliderState>; 8],
     /// The Space between screens slider of the picture across all screens, sent the same way.
     pub screen_gap: Entity<SliderState>,
     pub search: Entity<InputState>,
@@ -352,7 +354,9 @@ impl Panel {
         });
         let screen_gap = cx
             .new(|_| SliderState::new().min(0.).max(seam::config::MAX_SCREEN_GAP_MM as f32).step(1.).default_value(0.));
+        let jump_sliders = pages::displays::jump::sliders(cx);
         let mut subscriptions = slider_subscriptions(&edge_resistance, &glue_push, &gap, window, cx);
+        subscriptions.extend(pages::displays::jump::subscriptions(&jump_sliders, window, cx));
         subscriptions.push(pages::workspaces::gap_subscription(&screen_gap, window, cx));
         subscriptions.extend(pages::zones::margins::subscriptions(&margins, window, cx));
         subscriptions.extend(field_subscriptions(
@@ -430,6 +434,7 @@ impl Panel {
             margins,
             edge_resistance,
             glue_push,
+            jump_sliders,
             screen_gap,
             search,
             command_list,

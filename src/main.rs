@@ -5,7 +5,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
-use seam::{config, desk, ease, geom, hotkey, layout, log, monitors, tray};
+use seam::{config, desk, ease, geom, hotkey, jump, layout, log, monitors, tray};
 
 #[cfg(windows)]
 mod altdrag;
@@ -25,6 +25,8 @@ mod focus_only;
 mod hook;
 #[cfg(windows)]
 mod identify;
+#[cfg(windows)]
+mod jump_win;
 #[cfg(windows)]
 mod live;
 #[cfg(windows)]

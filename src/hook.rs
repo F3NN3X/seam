@@ -5,6 +5,7 @@
 //! UI work like painting the overlay can never delay mouse input.
 
 use crate::geom::Rect;
+use crate::jump;
 use crate::layout::{Crossing, Link, Live, Move, Push, decide};
 use crate::log;
 use std::cell::Cell;
@@ -58,7 +59,10 @@ thread_local! {
     static NEXT_NS: Cell<u64> = const { Cell::new(0) };
 }
 
-/// Marks the empty mouse move window control sends so Windows lets it take focus.
+/// Marks Seam's own input: the empty mouse move window control sends so Windows lets it
+/// take focus, and the move a jump sends. `ll_proc` passes tagged input on untouched, so a
+/// jump is never remapped at a border, held by edge resistance or stopped at an edge that
+/// isn't on the desk.
 pub const SEAM_INPUT_TAG: usize = 0x5EA3_F0C5;
 const WM_APP_COMMAND: u32 = WM_APP + 20;
 const OFF: usize = 0;
@@ -196,19 +200,8 @@ fn cursor_is_confined(live: &Live) -> bool {
     if unsafe { GetClipCursor(&mut clip) }.is_err() {
         return false;
     }
-    confined(&clip, &live.rects)
-}
-
-/// The clip leaves out part of the area the screens cover.
-fn confined(clip: &RECT, rects: &[Rect]) -> bool {
-    let (mut l, mut t, mut r, mut b) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
-    for rc in rects {
-        l = l.min(rc.left);
-        t = t.min(rc.top);
-        r = r.max(rc.right);
-        b = b.max(rc.bottom);
-    }
-    clip.left > l || clip.top > t || clip.right < r || clip.bottom < b
+    let clip = Rect { left: clip.left, top: clip.top, right: clip.right, bottom: clip.bottom };
+    jump::confined(&clip, &live.rects)
 }
 
 unsafe extern "system" fn ll_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -327,43 +320,6 @@ unsafe fn on_mouse(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn clip(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
-        RECT { left, top, right, bottom }
-    }
-
-    /// Main 2560x1440 at the origin, a 1080x1920 portrait screen to its left.
-    fn desk() -> Vec<Rect> {
-        vec![Rect::new(0, 0, 2560, 1440), Rect::new(-1080, -240, 1080, 1920)]
-    }
-
-    #[test]
-    fn the_free_pointer_is_clipped_to_the_whole_desk_and_isnt_confined() {
-        assert!(!confined(&clip(-1080, -240, 2560, 1680), &desk()));
-    }
-
-    #[test]
-    fn a_clip_larger_than_the_desk_isnt_confined() {
-        assert!(!confined(&clip(-5000, -5000, 5000, 5000), &desk()));
-    }
-
-    #[test]
-    fn a_clip_short_of_the_desk_on_any_side_is_confined() {
-        assert!(confined(&clip(-1079, -240, 2560, 1680), &desk()));
-        assert!(confined(&clip(-1080, -239, 2560, 1680), &desk()));
-        assert!(confined(&clip(-1080, -240, 2559, 1680), &desk()));
-        assert!(confined(&clip(-1080, -240, 2560, 1679), &desk()));
-    }
-
-    #[test]
-    fn a_game_clipped_to_one_screen_is_confined() {
-        assert!(confined(&clip(0, 0, 2560, 1440), &desk()));
-    }
-
-    #[test]
-    fn with_no_screens_nothing_is_confined() {
-        assert!(!confined(&clip(0, 0, 1, 1), &[]));
-    }
 
     #[test]
     fn buckets_are_log2_microseconds_and_the_last_takes_the_rest() {

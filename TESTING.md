@@ -324,6 +324,18 @@ Needs an external screen that lists two inputs over DDC/CI (for example DisplayP
 
 Needs a PC with Night light set up in Windows (open **Settings > System > Display > Night light** once), and at least one screen with brightness (DDC/CI, built-in or software). A laptop or a battery for the on battery rows. Note Night light and the screen timeout first and put them back after: these checks change Windows' own settings. Open **Night and timing** under Displays: it has no screen chips and three cards.
 
+### Light and dark mode
+
+- [ ] **Off by default.** The **Light and dark mode** card reads "Switch Windows between light and dark by itself" with **Off**, and no other rows. `config.json` has no `theme_schedule`.
+- [ ] **At set times.** Choose **At set times**: **Light from** (07:00), **Dark from** (19:00), **What to change** (Apps and system) and the hint "A change you make by hand stays until the next time" show, and the row reads "Next: ..." with the next time. The look for now is set at once. Set **Dark from** two minutes ahead: at that minute Windows' apps and taskbar go dark with the page open and with it closed, and the log has "light and dark mode: Dark".
+- [ ] **A hand change stays.** Change Windows' **Choose your mode** by hand: Seam leaves it until the next time, and the page and `state.get` show the new look.
+- [ ] **Apps only and system only.** With **Apps only**, only apps change and the taskbar stays; with **System only**, the reverse.
+- [ ] **Sleep through a time.** Sleep the PC across a time and wake it: 8 seconds after waking the look is the one for now.
+- [ ] **Follow Night light.** Choose **Follow Night light**: dark while Night light is on, light when it is off, and the look follows **Night light** on the same page within a minute. With Night light not set up, the hint says to open it in Windows Settings and nothing changes.
+- [ ] **Pause, a game and safe mode.** While Seam is paused, stepped aside for a full-screen app or in safe mode, no switch happens; it catches up at the next minute after.
+- [ ] **A contrast theme.** With a contrast theme on, the hint reads "A contrast theme is on, so Seam leaves light and dark mode alone" and nothing changes.
+- [ ] **Off.** Choosing **Off** stops it and leaves Windows' look as it is.
+
 ### Brightness by time of day
 
 - [ ] **Switch it on.** **Brightness by time of day** reads "Change brightness on every screen through the day". Switch it on with no steps: two steps appear, 70% at 07:30 and 25% at 22:30, **Smooth transition** (off) and the hint "A change you make by hand stays until the next step" show, and the row reads "70% at 07:30, 25% at 22:30". Every screen with brightness goes to the level now due at once. A screen with no brightness isn't touched. The log has a line for the write.

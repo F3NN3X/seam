@@ -1230,6 +1230,20 @@ fn an_old_config_has_no_brightness_schedule_and_none_is_written_until_one_is_set
 }
 
 #[test]
+fn an_old_config_has_no_theme_schedule_and_none_is_written_until_one_is_set() {
+    use crate::display::theme::Mode;
+    let c: Config = serde_json::from_str(r#"{"enabled": false}"#).unwrap();
+    assert!(c.theme_schedule.is_default() && c.theme_schedule.mode == Mode::Off);
+    assert!(serde_json::to_value(&c).unwrap().get("theme_schedule").is_none());
+    let set =
+        c.patched(&json!({ "theme_schedule": { "mode": "at_times", "light_from": 1500, "dark_from": 1200 } })).unwrap();
+    // The times come back inside the day, and it is written once it isn't the default.
+    assert_eq!((set.theme_schedule.light_from, set.theme_schedule.dark_from), (60, 1200));
+    let back: Config = serde_json::from_value(serde_json::to_value(&set).unwrap()).unwrap();
+    assert_eq!(back.theme_schedule, set.theme_schedule);
+}
+
+#[test]
 fn a_brightness_schedule_comes_through_a_patch_checked() {
     let c = Config::default();
     let patch = json!({ "brightness_schedule": {

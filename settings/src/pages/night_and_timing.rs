@@ -14,6 +14,7 @@ use seam::api::CallError;
 use seam::display::nightlight::{Mode, NightView};
 use seam::display::schedule::{Schedule, Step, clock};
 use seam::display::screen_off::{self, ScreenOffView};
+use seam::display::theme::{self, Look, ThemeSchedule};
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
@@ -463,6 +464,104 @@ fn night_section(night: NightView, window: &mut Window, cx: &mut Context<Panel>,
     section("Night light", card(rows, p), p)
 }
 
+/// A `theme_schedule` change from one of the rows below.
+fn patch_theme(panel: &mut Panel, change: Value, window: &mut Window, cx: &mut Context<Panel>) {
+    panel.patch(json!({ "theme_schedule": change }), window, cx);
+}
+
+fn theme_mode_key(mode: theme::Mode) -> &'static str {
+    match mode {
+        theme::Mode::Off => "off",
+        theme::Mode::AtTimes => "at_times",
+        theme::Mode::NightLight => "night_light",
+    }
+}
+
+fn theme_change_key(change: theme::Change) -> &'static str {
+    match change {
+        theme::Change::Both => "both",
+        theme::Change::Apps => "apps",
+        theme::Change::System => "system",
+    }
+}
+
+/// "Next: dark at 19:00".
+fn next_switch(panel: &Panel) -> Option<String> {
+    let next = panel.state.as_ref()?.theme?.next?;
+    let look = if next.look == Look::Light { "light" } else { "dark" };
+    Some(format!("Next: {look} at {}", clock(next.minute)))
+}
+
+fn theme_section(panel: &mut Panel, cx: &mut Context<Panel>) -> AnyElement {
+    let p = palette(cx);
+    let view = cx.entity();
+    let ThemeSchedule { mode, change, light_from, dark_from } = panel.config.theme_schedule;
+    let modes = [
+        (theme::Mode::Off, "Off"),
+        (theme::Mode::AtTimes, "At set times"),
+        (theme::Mode::NightLight, "Follow Night light"),
+    ];
+    let options = modes.iter().map(|(m, name)| Choice::new(theme_mode_key(*m), *name)).collect();
+    let pick = {
+        let view = view.clone();
+        move |to: &str, window: &mut Window, cx: &mut App| {
+            let to = to.to_string();
+            view.update(cx, |panel, cx| patch_theme(panel, json!({ "mode": to }), window, cx));
+        }
+    };
+    let select = ui::select("theme-mode", "Light and dark mode", options, theme_mode_key(mode), SELECT_WIDTH, cx, pick);
+    let about = next_switch(panel).filter(|_| mode == theme::Mode::AtTimes);
+    let about = about.unwrap_or_else(|| "Switch Windows between light and dark by itself".into());
+    let mut rows = vec![row("Light and dark mode", Some(about.into()), select, p)];
+    if mode == theme::Mode::AtTimes {
+        for (title, id, at, other, key) in [
+            ("Light from", "theme-light-from", light_from, dark_from, "light_from"),
+            ("Dark from", "theme-dark-from", dark_from, light_from, "dark_from"),
+        ] {
+            let view = view.clone();
+            let pick = move |to: &str, window: &mut Window, cx: &mut App| {
+                let Ok(to) = to.parse::<u32>() else { return };
+                view.update(cx, |panel, cx| patch_theme(panel, json!({ key: to }), window, cx));
+            };
+            let select = ui::select(id, title, times(at, &[other]), &at.to_string(), TIME_WIDTH, cx, pick);
+            rows.push(row(title, None, select, p));
+        }
+    }
+    if mode != theme::Mode::Off {
+        let changes = [
+            (theme::Change::Both, "Apps and system"),
+            (theme::Change::Apps, "Apps only"),
+            (theme::Change::System, "System only"),
+        ];
+        let options = changes.iter().map(|(c, name)| Choice::new(theme_change_key(*c), *name)).collect();
+        let pick = move |to: &str, window: &mut Window, cx: &mut App| {
+            let to = to.to_string();
+            view.update(cx, |panel, cx| patch_theme(panel, json!({ "change": to }), window, cx));
+        };
+        let select =
+            ui::select("theme-change", "What to change", options, theme_change_key(change), SELECT_WIDTH, cx, pick);
+        rows.push(row("What to change", None, select, p));
+        let contrast = panel.state.as_ref().and_then(|s| s.theme).is_some_and(|t| t.contrast);
+        let unset = mode == theme::Mode::NightLight && panel.timing.night.is_some_and(|n| !n.set_up);
+        let hint = if contrast {
+            "A contrast theme is on, so Seam leaves light and dark mode alone"
+        } else if unset {
+            "Night light isn't set up yet. Open it once in Windows Settings"
+        } else if mode == theme::Mode::NightLight {
+            "Dark while Night light is on, light while it is off"
+        } else {
+            "A change you make by hand stays until the next time"
+        };
+        let hint = text_style(div(), tokens::CAPTION)
+            .px(px(tokens::SPACE_16))
+            .py(px(tokens::SPACE_8))
+            .text_color(p.text_muted)
+            .child(hint);
+        rows.push(hint.into_any_element().into());
+    }
+    section("Light and dark mode", card(rows, p), p)
+}
+
 /// One timeout Select: "plugged in" or "on battery".
 fn timeout_row(
     title: &'static str,
@@ -502,7 +601,7 @@ fn timeout_section(power: ScreenOffView, cx: &mut Context<Panel>) -> AnyElement 
 
 pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -> impl IntoElement + use<> {
     let p = palette(cx);
-    let subtitle = "Brightness through the day, Night light and when screens turn off";
+    let subtitle = "Brightness through the day, Night light, light and dark mode and when screens turn off";
     let header = ui::page_header("Night and timing", subtitle, Some("Night and timing"), p, cx);
     let mut body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
     body = body.child(schedule_section(panel, window, cx));
@@ -512,6 +611,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         let p = palette(cx);
         body = body.child(section("Night light", ui::note(why, None, p), p));
     }
+    body = body.child(theme_section(panel, cx));
     if let Some(power) = panel.timing.power {
         body = body.child(timeout_section(power, cx));
     }

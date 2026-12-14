@@ -30,6 +30,9 @@ mod prefs;
 mod rules;
 pub mod schedule;
 pub mod screen_off;
+pub mod theme;
+#[cfg(windows)]
+pub mod theme_reg;
 pub mod vcp;
 #[cfg(windows)]
 pub mod veil;

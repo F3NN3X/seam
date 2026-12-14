@@ -145,6 +145,7 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
         backup_failed: backup.failed,
         last_backup: backup.last_good,
         safe_mode: seam::safe::is_on(),
+        theme: theme::state(app),
     };
     Snapshot { state, config: serde_json::to_value(&app.cfg).unwrap_or_default() }
 }

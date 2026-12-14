@@ -248,6 +248,9 @@ pub struct State {
     /// Seam started in safe mode and it isn't over: it changes no screen by itself. Left out while false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub safe_mode: bool,
+    /// Light and dark mode by schedule: what Windows has and the next switch. Left out while the schedule is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<crate::display::theme::ThemeState>,
 }
 
 /// What API reads are served from. The tray replaces it whole, so a reader

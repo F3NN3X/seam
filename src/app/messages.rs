@@ -381,7 +381,13 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 }
                 // The colours changed, which is what switching the taskbar light or dark sends.
                 if lparam.0 != 0 && PCWSTR(lparam.0 as *const u16).to_string().is_ok_and(|s| s == "ImmersiveColorSet") {
-                    with_app(theme_changed);
+                    with_app(|a| {
+                        theme_changed(a);
+                        // The look may be the schedule's own switch, or a hand's.
+                        if a.cfg.theme_schedule.mode != seam::display::theme::Mode::Off {
+                            publish(a);
+                        }
+                    });
                 }
                 DefWindowProcW(hwnd, msg, wparam, lparam)
             }

@@ -1,5 +1,6 @@
 //! Settings and saved layouts, stored as JSON in %APPDATA%\Seam\config.json.
 
+use crate::display::theme::ThemeSchedule;
 use crate::display::{Schedule, ScreenPrefs};
 use crate::geom::{EdgeMap, Side};
 pub use crate::jump::{JumpSettings, JumpStyle};
@@ -890,6 +891,10 @@ pub struct Config {
     /// kept on this PC.
     #[serde(skip_serializing_if = "Schedule::is_default")]
     pub brightness_schedule: Schedule,
+    /// "Light and dark mode": when Windows' app and system theme switch by themselves. Left out while it is
+    /// the default, and kept on this PC.
+    #[serde(skip_serializing_if = "ThemeSchedule::is_default")]
+    pub theme_schedule: ThemeSchedule,
     /// Screen key (EDID model and serial, see `display::identity`) -> what Seam keeps for that screen.
     /// Left out while empty, and an older Seam drops it, which gives every screen its defaults.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -965,6 +970,7 @@ impl Default for Config {
             jump: JumpSettings::default(),
             brightness_step: DEFAULT_BRIGHTNESS_STEP,
             brightness_schedule: Schedule::default(),
+            theme_schedule: ThemeSchedule::default(),
             screens: BTreeMap::new(),
             desks: BTreeMap::new(),
             seen: Vec::new(),
@@ -1033,7 +1039,7 @@ impl Desk {
 
 impl Config {
     /// What a hand edit can't leave among the screens: a step that isn't from 1 to 100 (0 is the
-    /// default one), a brightness schedule out of bounds, and each screen's own repairs. A screen
+    /// default one), a brightness schedule and a theme schedule out of bounds, and each screen's own repairs. A screen
     /// left with nothing set has no entry.
     pub fn repair_screens(&mut self) {
         self.brightness_step = match self.brightness_step {
@@ -1041,6 +1047,7 @@ impl Config {
             step => step.min(100),
         };
         self.brightness_schedule = std::mem::take(&mut self.brightness_schedule).checked();
+        self.theme_schedule = self.theme_schedule.checked();
         self.screens.values_mut().for_each(ScreenPrefs::repair);
         self.screens.retain(|_, prefs| !prefs.is_default());
     }

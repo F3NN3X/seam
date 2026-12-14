@@ -87,6 +87,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Jump to a screen", &["/hotkeys/jump"]),
     (Page::Shortcuts, "Find the pointer", &["/hotkeys/locate"]),
     (Page::Shortcuts, "Turn pointer wrap on or off", &["/hotkeys/pointer_wrap"]),
+    (Page::Shortcuts, "Show Seam's shortcuts", &["/hotkeys/show_shortcuts"]),
     (Page::Shortcuts, "Brightness step", &["/brightness_step"]),
     (Page::Shortcuts, "Move window left", &["/hotkeys/move_left"]),
     (Page::Shortcuts, "Move window right", &["/hotkeys/move_right"]),
@@ -210,6 +211,7 @@ fn normalised(config: &Config) -> Value {
                 "rotate_screens",
                 "cycle_next",
                 "cycle_prev",
+                "show_shortcuts",
             ] {
                 keys.entry(key).or_insert(Value::Null);
             }

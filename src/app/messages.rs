@@ -701,6 +701,9 @@ unsafe fn on_hotkey(id: i32) {
                 with_app(|a| cycle::press(a, id == HOTKEY_CYCLE_PREV));
             }
             HOTKEY_FLOAT_TILE => tiling::float_or_tile(),
+            HOTKEY_SHOW_SHORTCUTS => {
+                with_app(|a| sheet::open_sheet(a, true, false));
+            }
             HOTKEY_OVERVIEW => {
                 with_app(|a| overview::open_overview(a, true, false));
             }
@@ -841,6 +844,7 @@ unsafe fn on_destroy() {
         crate::overview_win::shutdown();
         crate::jump_win::shutdown();
         crate::locate_win::shutdown();
+        crate::sheet_win::shutdown();
         // What's left of the second. Without an answer in time the journal stays for the next start.
         if let Some(back) = wallpaper_back
             && back.recv_timeout(until.saturating_duration_since(Instant::now())) != Ok(true)

@@ -360,6 +360,8 @@ Open it from the tray menu's **Open Seam**, or by running `seam.exe` again. It h
 
 ![The Shortcuts page](docs/images/shortcuts.png)
 
+**Show Seam's shortcuts** opens a sheet over the screen the pointer is on, with the shortcuts that are set in the page's sections (Displays, Windows, Zones and Workspaces), each as its name and keys. Shortcuts with no key are left out, and with none set the sheet says where to set them. It has no key until you set one (**Ctrl+Shift+Alt+K** is suggested), and it opens from **Show shortcuts** in the tray menu, the command bar or `shortcuts.show` in the API. Esc, a click, the shortcut again or another app taking the focus closes it. It fades in unless Animation effects are off, follows Windows' text size and high contrast colours, and is named "Seam shortcuts" for a screen reader. It is released while Seam steps aside for a game or is paused.
+
 Shortcuts work anywhere in Windows, even with the Seam window closed. Each has its own row on the Shortcuts page, and each workspace can have one too. If another app already holds a combination, its keys turn red and Seam keeps running without it. The table is under [Shortcuts](#shortcuts-reference).
 
 - **In use and All.** The page opens on **In use**, the shortcuts that have keys. **All** adds the rest, with those not set yet folded by group under "Not set yet". A filter box finds a shortcut by name or by its keys.
@@ -377,6 +379,7 @@ The tray icon shows three states. **On** is the Seam mark. **Paused** is the qui
 - **Reset screens**, with its shortcut, comes after **Night light** and before **Release pinned windows**: it puts the screens back after a change that left one unusable.
 - **Jump to a screen**, with its shortcut, comes after **Reset screens**: it opens the preview of every screen to put the pointer on one.
 - **Wrap the pointer at the edges**, with its shortcut, comes after the remap's item, checked while wrap is on. A click turns it over.
+- **Show shortcuts**, with its shortcut, comes after **Jump to a screen**: it opens the sheet of the shortcuts that are set.
 - **Line up screens**, **Pause pointer remap** (then **Resume pointer remap**), **Pause Seam** (then **Resume Seam**) and **Overview**, with their shortcuts written beside them, then a separator.
 - **Open Seam** and **Quit Seam** end the menu.
 
@@ -552,6 +555,7 @@ Yes, through the [local API](docs/api.md), which is what the Stream Deck plugin 
 | None until you set one | **Jump to a screen**: a preview of every screen to put the pointer on one. It stays on while Seam steps aside or is paused |
 | None until you set one | **Find the pointer**: shows a ring or a dimmed screen where the pointer is. It stays on while Seam is paused, and is off while Seam steps aside for a game |
 | None until you set one | **Turn pointer wrap on or off**: wrap the pointer at the edges of the desk, or stop |
+| None until you set one | **Show Seam's shortcuts**: a sheet of the shortcuts that are set, over the screen the pointer is on |
 | None until you set one | **Minimize this workspace**: minimizes the windows of the workspace in use, with Undo for 8 seconds |
 | None until you set one | **Close this workspace**: lists the windows of the workspace in use in the Seam window, then asks each you leave ticked to close |
 | None until you set one, per number | **Add window to workspace 1** to **9**: the focused window joins that workspace of the desk, in list order |

@@ -197,6 +197,10 @@ pub struct Hotkeys {
     pub cycle_next: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cycle_prev: Option<String>,
+    /// "Show Seam's shortcuts": a sheet of the shortcuts that are set, over the screen under the
+    /// pointer.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show_shortcuts: Option<String>,
 }
 
 impl Default for Hotkeys {
@@ -275,6 +279,7 @@ impl Default for Hotkeys {
             pointer_wrap: None,
             cycle_next: None,
             cycle_prev: None,
+            show_shortcuts: None,
         }
     }
 }

@@ -565,6 +565,8 @@ pub enum Command {
     ZonesQuick(Option<u32>),
     /// `overview.show`: open the overview of every window on every screen.
     OverviewShow,
+    /// `shortcuts.show`: open the sheet of the shortcuts that are set.
+    ShortcutsShow,
     /// `pointer.jump`: open the Jump preview, or with a target put the pointer there.
     PointerJump(Option<JumpTarget>),
     /// `pointer.locate`: show the locator where the pointer is.

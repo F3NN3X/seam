@@ -32,6 +32,7 @@ fn caption(action: &str) -> Option<&'static str> {
         "displays_off" => Some("Put every screen to sleep until a key or the mouse wakes it"),
         "reset_screens" => Some("Put back the change waiting to be kept, or else what Windows has saved"),
         "locate" => Some("Shows a ring or a dimmed screen where the pointer is"),
+        "show_shortcuts" => Some("Shows the shortcuts that are set, over the screen the pointer is on"),
         "jump" => Some("Shows every screen. Click one or press its number to put the pointer there"),
         "pointer_wrap" => Some("Wrap the pointer at the edges of the desk, or stop"),
         "night_light" => Some("Turn Windows' Night light on if it is off, and off if it is on"),

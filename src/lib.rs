@@ -21,6 +21,8 @@ pub mod margins;
 pub mod overview;
 pub mod palette;
 pub mod safe;
+pub mod shortcut_names;
+pub mod shortcuts_sheet;
 pub mod stack;
 pub mod state;
 pub mod strip;

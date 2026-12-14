@@ -900,6 +900,9 @@ pub const TOPICS: &[Topic] = &[
                 "Switch to next workspace, Switch to previous workspace, Move window to next workspace and Move window to previous workspace have no key until you set one, and go round the list from the workspace in use",
             ]),
             Text(
+                "**Show Seam's shortcuts** has no key until you set one. It opens a sheet over the screen the pointer is on with the shortcuts that are set, in the sections of this page, each as its name and keys. Esc, a click, the shortcut again or another app closes it. You can also open it from the tray menu, the command bar or the local API.",
+            ),
+            Text(
                 "Each workspace can have its own shortcut too. Press **Change** on a row, then the keys. Esc keeps the old ones and Backspace clears them. Ctrl+Shift+Alt plus a number is a good choice, since Ctrl+Alt alone types characters on many keyboards.",
             ),
             Text("If another app already holds a shortcut, its keys turn red and Seam keeps running without it."),
@@ -907,6 +910,7 @@ pub const TOPICS: &[Topic] = &[
         settings: &[
             Setting { title: "Line up screens", page: Page::Shortcuts, section: "Displays" },
             Setting { title: "Capture current windows", page: Page::Shortcuts, section: "Workspaces" },
+            Setting { title: "Show Seam's shortcuts", page: Page::Shortcuts, section: "Windows" },
         ],
         related: &["Moving windows", "Focus and Spotlight", "Workspaces"],
         opens: Some(Page::Shortcuts),

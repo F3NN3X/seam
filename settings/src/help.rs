@@ -334,10 +334,11 @@ pub const TOPICS: &[Topic] = &[
         title: "Night and timing",
         about: "Brightness through the day, Night light and when screens turn off",
         blocks: &[
-            Text("**Night and timing**, under Displays, has nothing per screen. It has three cards."),
+            Text("**Night and timing**, under Displays, has nothing per screen. It has four cards."),
             List(&[
                 "**Brightness by time of day** changes the brightness of every screen that takes it, in up to 12 steps, each a time on a 15-minute grid and a level. **Smooth transition** glides from one step to the next. A screen you change by hand keeps that level until the next step. The schedule applies again 8 seconds after the PC wakes or Seam starts, and stays on this PC.",
                 "**Night light** turns Windows' Night light on or off and sets its **Strength** and **Schedule**: Off, Sunset to sunrise or Set hours, with **Turn on at** and **Turn off at**. Seam reads every change back from Windows, and when Windows didn't take one it puts it back and says why. Night light has to be opened once in Windows Settings first, and the card says so until then.",
+                "**Light and dark mode** switches Windows' app and system theme by itself. **At set times** has a **Light from** and a **Dark from** time, and **Follow Night light** is dark while Night light is on. **What to change** picks apps and system, apps only or system only. Only those two Windows settings change: wallpaper, accent color and contrast themes stay as they are, and with a contrast theme on Seam does nothing. A change you make by hand stays until the next time, and a start or a wake keeps it too. Seam sets the look for now only when you turn a mode on or change it, or when the schedule changed since Seam last set the look. It waits while Seam is paused, stepped aside for a game or in safe mode. Windows' own **Choose your mode** setting still works, and Off is the undo. It is off until you choose a mode, and stays on this PC.",
                 "**Screen timeout** sets how long Windows waits before it turns the screens off, plugged in and on battery, from 1 minute to 5 hours or Never. It changes the active power plan, the same value as Windows Settings.",
             ]),
             Text(
@@ -354,6 +355,10 @@ pub const TOPICS: &[Topic] = &[
             Setting { title: "Night light", page: Page::NightAndTiming, section: "Night light" },
             Setting { title: "Strength", page: Page::NightAndTiming, section: "Night light" },
             Setting { title: "Schedule", page: Page::NightAndTiming, section: "Night light" },
+            Setting { title: "Light and dark mode", page: Page::NightAndTiming, section: "Light and dark mode" },
+            Setting { title: "Light from", page: Page::NightAndTiming, section: "Light and dark mode" },
+            Setting { title: "Dark from", page: Page::NightAndTiming, section: "Light and dark mode" },
+            Setting { title: "What to change", page: Page::NightAndTiming, section: "Light and dark mode" },
             Setting { title: "Screen timeout", page: Page::NightAndTiming, section: "Screen timeout" },
             Setting { title: "Turn Night light on or off", page: Page::Shortcuts, section: "Displays" },
         ],

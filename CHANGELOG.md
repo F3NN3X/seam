@@ -6,6 +6,7 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
+- **Light and dark mode by schedule.** **Night and timing** has a **Light and dark mode** card that switches Windows' app and system theme **At set times** (**Light from** and **Dark from**) or with **Follow Night light**, which is dark while Night light is on. **What to change** picks apps and system, apps only or system only. It is off until you choose a mode, and Off is the undo. A change you make by hand stays until the next time, a start or a wake keeps a look you picked by hand until the schedule's next switch (the look is set at once only when the schedule is turned on or changed, or when it changed since Seam last set the look), and it waits while Seam is paused, stepped aside for a game or in safe mode, and does nothing while a contrast theme is on. Wallpaper and accent color are never touched. The `theme_schedule` config block sets it (it stays on this PC), and `state.get` shows a `theme` with the look Windows has and the next switch
 - **Jump to a screen.** A preview of every screen, on its own shortcut (no key until you set one) or from the tray menu, puts the pointer where you click. Number keys, P, the arrows, Home and End go to a screen, and Shift with the arrows moves a marker that Enter goes to. A jump out of a screen a game holds the pointer on lets go of it, and the shortcut stays on while Seam steps aside or is paused. `pointer.jump` in the API, `seam_jump` for assistants and a Stream Deck action jump too
 
 ## [0.15.0] - 2026-12-13

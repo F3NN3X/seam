@@ -266,6 +266,20 @@ const ENTRIES: &[Entry] = &[
     entry(Page::NightAndTiming, "Turn off at", "When Night light turns off", "night light set hours end"),
     entry(
         Page::NightAndTiming,
+        "Light and dark mode",
+        "Switch Windows between light and dark by itself: at set times or with Night light",
+        "theme dark light mode automatic schedule night apps system",
+    ),
+    entry(Page::NightAndTiming, "Light from", "When Windows goes light", "theme light mode time morning"),
+    entry(Page::NightAndTiming, "Dark from", "When Windows goes dark", "theme dark mode time evening"),
+    entry(
+        Page::NightAndTiming,
+        "What to change",
+        "Apps and system, apps only or system only",
+        "theme light dark mode apps system taskbar",
+    ),
+    entry(
+        Page::NightAndTiming,
         "Screen timeout",
         "How long Windows waits before it turns the screens off",
         "sleep display off power idle",

@@ -64,6 +64,10 @@ fn every_field_set() -> Value {
         workspaces_restore_on_return: false,
         wallpapers_enabled: true,
         brightness_schedule: Schedule { on: true, ..Schedule::default() },
+        theme_schedule: crate::display::theme::ThemeSchedule {
+            mode: crate::display::theme::Mode::NightLight,
+            ..Default::default()
+        },
         custom_layouts: vec![json!(1)],
         restore_apps_saved: Some(1),
         seen: vec!["x".into()],

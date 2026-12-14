@@ -17,7 +17,7 @@ const PAST_THE_MINUTE_MS: u32 = 50;
 static TICKS: Mutex<Ticks> = Mutex::new(Ticks::new());
 
 /// (day of the month, minutes since midnight, milliseconds into the minute), local time.
-fn now() -> (u32, u32, u32) {
+pub(super) fn now() -> (u32, u32, u32) {
     let t = unsafe { GetLocalTime() };
     (
         u32::from(t.wDay),
@@ -60,6 +60,7 @@ pub(super) fn tick(app: &mut App) {
     if safe::stopped(Auto::Schedule) {
         return;
     }
+    theme::tick(app);
     let (day, minute, _) = now();
     let Some(prev) = TICKS.lock().unwrap_or_else(|e| e.into_inner()).next(day, minute) else { return };
     // A step that didn't reach every screen at its own tick is asked again at this one, while it is
@@ -83,9 +84,10 @@ fn apply_at(app: &App, minute: u32, retry: bool) {
 
 /// `apply_now` when the screens answer after a start or a resume, which is the schedule's own and
 /// not a hand's.
-pub(super) fn apply_due(app: &App) {
+pub(super) fn apply_due(app: &mut App) {
     if !safe::stopped(Auto::Schedule) {
         apply_now(app);
+        theme::resume(app);
     }
 }
 

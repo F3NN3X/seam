@@ -20,6 +20,7 @@ mod share;
 mod signin;
 mod start;
 mod sync;
+mod theme;
 mod tile;
 mod tiling;
 mod tray_icon;

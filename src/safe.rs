@@ -56,7 +56,8 @@ pub fn started(mut runs: Vec<Run>, now: u64) -> Vec<Run> {
 pub enum Auto {
     /// A desk's default workspace puts its display settings on the screens that connected.
     OnConnect,
-    /// Brightness by time of day, after a start or a resume, and each of its steps.
+    /// Brightness by time of day and light and dark mode by schedule, after a start or a resume, and each of
+    /// their steps.
     Schedule,
     /// A start puts back the screens a stopped Seam left changed.
     PutBack,

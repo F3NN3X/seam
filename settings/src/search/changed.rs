@@ -2,6 +2,7 @@
 
 use crate::panel::Page;
 use seam::config::Config;
+use seam::display::theme::ThemeSchedule;
 use seam::display::{Range, Schedule, ScreenPrefs};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -117,6 +118,10 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Move window to previous workspace", &["/hotkeys/add_to_prev"]),
     (Page::NightAndTiming, "Brightness by time of day", &["/brightness_schedule/on", "/brightness_schedule/steps"]),
     (Page::NightAndTiming, "Smooth transition", &["/brightness_schedule/smooth"]),
+    (Page::NightAndTiming, "Light and dark mode", &["/theme_schedule/mode"]),
+    (Page::NightAndTiming, "Light from", &["/theme_schedule/light_from"]),
+    (Page::NightAndTiming, "Dark from", &["/theme_schedule/dark_from"]),
+    (Page::NightAndTiming, "What to change", &["/theme_schedule/change"]),
     (Page::General, "Offer to line up new screens", &["/ask_new_desks"]),
     (Page::General, "Who reopens the apps", &["/restore_apps"]),
     (Page::General, "Clicking the tray icon", &["/tray_click"]),
@@ -160,6 +165,9 @@ fn normalised(config: &Config) -> Value {
         fields
             .entry("brightness_schedule")
             .or_insert_with(|| serde_json::to_value(Schedule::default()).unwrap_or_default());
+        fields
+            .entry("theme_schedule")
+            .or_insert_with(|| serde_json::to_value(ThemeSchedule::default()).unwrap_or_default());
         // Keys with no default are left out of the file while unset.
         if let Some(keys) = fields.get_mut("hotkeys").and_then(Value::as_object_mut) {
             for key in [
@@ -259,6 +267,14 @@ mod tests {
             HashSet::from(["Block DDC/CI on this screen", "Lowest brightness", "Highest brightness"])
         );
         assert!(titles(Page::Screens, &config).is_empty());
+    }
+
+    #[test]
+    fn a_theme_schedule_names_its_rows() {
+        let mut config = Config::default();
+        config.theme_schedule.mode = seam::display::theme::Mode::AtTimes;
+        config.theme_schedule.dark_from += 60;
+        assert_eq!(titles(Page::NightAndTiming, &config), HashSet::from(["Light and dark mode", "Dark from"]));
     }
 
     #[test]

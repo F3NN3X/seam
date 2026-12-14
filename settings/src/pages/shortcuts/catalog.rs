@@ -118,7 +118,7 @@ impl Group {
                 "Swap with the window to the left, right, above or below, Focus on this window, Spotlight"
             }
             Group::Zones => "Move window to next zone, Move window to previous zone",
-            Group::Sizes => "Grow, Shrink, Tile this screen's windows, Quick layout, Rotate windows and 6 more",
+            Group::Sizes => "Grow, Shrink, Tile this screen's windows, Quick layout, Rotate windows and 7 more",
             Group::Stacks => "Next and previous window in stack, Show overview",
             Group::Scrolling => "Scroll left and right, Move column left and right, Column width",
             Group::Pins => "Pin window on top, Keep window out of workspace switches, Release pinned windows",
@@ -263,6 +263,7 @@ fn windows(keys: &Hotkeys, add: &mut impl FnMut(&str, &str, Option<&String>, usi
     add("Free all windows", "free_tiling", keys.free_tiling.as_ref(), 981, sizes);
     add("Show overview", "overview", keys.overview.as_ref(), 990, stacks);
     add("Rotate windows", "rotate", keys.rotate.as_ref(), 991, sizes);
+    add("Rotate windows across screens", "rotate_screens", keys.rotate_screens.as_ref(), 998, sizes);
     add("Reset sizes", "reset_sizes", keys.reset_sizes.as_ref(), 992, sizes);
     let scrolling = at(Group::Scrolling);
     add("Scroll left", "scroll_left", keys.scroll_left.as_ref(), 993, scrolling);

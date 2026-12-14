@@ -699,6 +699,9 @@ unsafe fn on_hotkey(id: i32) {
             id @ (HOTKEY_ROTATE | HOTKEY_ROTATE_BACK) => {
                 with_app(|a| turn::start_turn(a, Verb::Rotate, None, id == HOTKEY_ROTATE, None));
             }
+            id @ (HOTKEY_ROTATE_SCREENS | HOTKEY_ROTATE_SCREENS_BACK) => {
+                with_app(|a| turn::start_across(a, id == HOTKEY_ROTATE_SCREENS_BACK, None));
+            }
             HOTKEY_RESET_SIZES => {
                 with_app(|a| turn::start_turn(a, Verb::Reset, None, true, None));
             }

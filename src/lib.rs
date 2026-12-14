@@ -2,6 +2,7 @@
 
 pub mod api;
 pub mod beside;
+pub mod carry;
 pub mod classify;
 pub mod config;
 pub mod desk;

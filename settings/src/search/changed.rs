@@ -113,6 +113,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Shortcuts, "Free all windows", &["/hotkeys/free_tiling"]),
     (Page::Shortcuts, "Show overview", &["/hotkeys/overview"]),
     (Page::Shortcuts, "Rotate windows", &["/hotkeys/rotate"]),
+    (Page::Shortcuts, "Rotate windows across screens", &["/hotkeys/rotate_screens"]),
     (Page::Shortcuts, "Reset sizes", &["/hotkeys/reset_sizes"]),
     (Page::Shortcuts, "Scroll left", &["/hotkeys/scroll_left"]),
     (Page::Shortcuts, "Scroll right", &["/hotkeys/scroll_right"]),
@@ -202,6 +203,7 @@ fn normalised(config: &Config) -> Value {
                 "jump",
                 "locate",
                 "pointer_wrap",
+                "rotate_screens",
             ] {
                 keys.entry(key).or_insert(Value::Null);
             }

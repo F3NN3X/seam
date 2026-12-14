@@ -123,6 +123,7 @@ Set keys for **Rotate windows** and **Reset sizes** on Shortcuts (neither has a 
 - [ ] **Tiled screen, rotate.** Turn on smart tiling on a screen with four windows and rotate. They step round the tiles, floating ones stay out, and a window you moved by hand with Win+arrow floats first and is not moved back. Undo puts them in their old tiles.
 - [ ] **Tiled screen, reset.** On a tiled screen drag a gap's handle, then press Reset. The splits are even again (Main + stack goes back to its default share), and Undo gives the dragged splits back.
 - [ ] **API.** `screen.rotate` with `{"number":2,"dir":"back"}` rotates screen 2 the other way and answers `{ok, moved, left}`. `screen.reset_sizes` answers the same, and `3` with the reason for a layout that hasn't changed. `{"number":9}` answers `1`, and a `dir` that isn't `next` or `back` answers -32602.
+- [ ] **Across screens.** With three screens (one with zones, one without, one tiled), bind **Rotate windows across screens** and press it. The windows on the first two swap places, a window in zone 2 lands in zone 2 where there is one, a maximized window stays maximized, the tiled screen's windows stay, and Undo puts every window back. With Shift added it goes the other way.
 - [ ] **Assistants.** With **Let assistants use Seam (MCP)** on, an assistant's call of either answers that assistants can't do that.
 - [ ] **Stand-by.** With Seam paused, or another window manager running, both keys say why in a notice and nothing moves.
 

@@ -546,6 +546,11 @@ pub enum Command {
         number: Option<u32>,
         back: bool,
     },
+    /// `screens.rotate_windows`: the windows of each screen move to the next screen in Seam's
+    /// numbering, or with `back` the previous one.
+    ScreensRotateWindows {
+        back: bool,
+    },
     /// `screen.reset_sizes`: a screen whose layout was changed goes back to the layout it
     /// came from, or a tiled one evens out its splits. Its Line Up number, or the one under the pointer.
     ScreenResetSizes(Option<u32>),

@@ -44,6 +44,9 @@ fn caption(action: &str) -> Option<&'static str> {
         "rotate" => {
             Some("Move every snapped window on the screen under the pointer to the next zone. Shift added goes back")
         }
+        "rotate_screens" => Some(
+            "Move the windows of each screen to the next screen, and the last screen's to the first. Shift added goes back",
+        ),
         "reset_sizes" => {
             Some("Put the screen under the pointer back to the layout it came from, or even out its tiles")
         }

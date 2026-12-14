@@ -146,6 +146,12 @@ pub(super) fn apply_hotkeys(app: &mut App) {
         (HOTKEY_ROTATE, "rotate".to_string(), keys.rotate.clone()),
         (HOTKEY_RESET_SIZES, "reset_sizes".to_string(), keys.reset_sizes.clone()),
         (HOTKEY_ROTATE_BACK, "rotate".to_string(), keys.rotate.as_deref().and_then(hotkey::with_shift)),
+        (HOTKEY_ROTATE_SCREENS, "rotate_screens".to_string(), keys.rotate_screens.clone()),
+        (
+            HOTKEY_ROTATE_SCREENS_BACK,
+            "rotate_screens".to_string(),
+            keys.rotate_screens.as_deref().and_then(hotkey::with_shift),
+        ),
         (HOTKEY_SCROLL_LEFT, "scroll_left".to_string(), keys.scroll_left.clone()),
         (HOTKEY_SCROLL_RIGHT, "scroll_right".to_string(), keys.scroll_right.clone()),
         (HOTKEY_COLUMN_LEFT, "column_left".to_string(), keys.column_left.clone()),

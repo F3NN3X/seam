@@ -73,7 +73,7 @@ pub(super) fn run(job: &Job, at: At, forward: bool) -> Result<Outcome, String> {
         pick: false,
         split: false,
         pulled: false,
-        turn: Some(Turn { verb: Verb::Rotate, tree: None }),
+        turn: Some(Turn { verb: Verb::Rotate, tree: None, across: false }),
     };
     Ok(Outcome::Tile(Box::new(Plan { list, layout: None, done })))
 }

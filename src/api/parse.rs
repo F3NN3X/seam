@@ -308,6 +308,13 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
                 Some(_) => return Err(RpcError::new(INVALID_PARAMS, "dir must be next or back")),
             },
         },
+        "screens.rotate_windows" => Command::ScreensRotateWindows {
+            back: match p.get("back") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(back)) => *back,
+                Some(_) => return Err(RpcError::new(INVALID_PARAMS, "back must be true or false")),
+            },
+        },
         "screen.reset_sizes" => Command::ScreenResetSizes(screen_param(p)?),
         "zones.from_windows" => Command::ZonesFromWindows(screen_param(p)?),
         "zones.quick" => Command::ZonesQuick(screen_param(p)?),
@@ -1201,6 +1208,12 @@ mod tests {
                 anyone,
                 Command::ScreenRotate { number: Some(2), back: true },
             ),
+            (request("screens.rotate_windows", "{}"), anyone, Command::ScreensRotateWindows { back: false }),
+            (
+                request("screens.rotate_windows", r#"{"back":true}"#),
+                anyone,
+                Command::ScreensRotateWindows { back: true },
+            ),
             (request("screen.reset_sizes", r#"{"number":3}"#), anyone, Command::ScreenResetSizes(Some(3))),
             (
                 request("workspace.add_window", r#"{"number":2}"#),
@@ -1415,6 +1428,7 @@ mod tests {
             (request("screen.identify", r#"{"number":-1}"#), anyone, INVALID_PARAMS),
             (request("screen.rotate", r#"{"dir":"left"}"#), anyone, INVALID_PARAMS),
             (request("screen.rotate", r#"{"dir":5}"#), anyone, INVALID_PARAMS),
+            (request("screens.rotate_windows", r#"{"back":"yes"}"#), anyone, INVALID_PARAMS),
             (request("workspace.move", r#"{"id":"ws_1","to":0}"#), panel, INVALID_PARAMS),
             (request("workspace.move", r#"{"id":"ws_1"}"#), panel, INVALID_PARAMS),
             (request("workspace.move", r#"{"to":2}"#), panel, INVALID_PARAMS),
@@ -1588,6 +1602,7 @@ mod tests {
             ("tiling.free", "{}"),
             ("tiling.scroll", r#"{"dir":"left"}"#),
             ("screen.rotate", "{}"),
+            ("screens.rotate_windows", "{}"),
             ("screen.reset_sizes", "{}"),
             ("workspace.add_window", r#"{"number":1}"#),
             ("workspace.move", r#"{"id":"ws_1","to":2}"#),

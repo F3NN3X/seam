@@ -56,6 +56,23 @@ impl Spot {
     }
 }
 
+/// A wheel turned over the tray icon: from what was left of a notch (`turned`) and this event's `delta`,
+/// the notches to raise brightness by, lowering as negative, and what is left. Up on the wheel raises, a
+/// turn the other way starts again, and a touchpad's small steps add up to a notch.
+pub fn icon_notches(turned: i32, delta: i32, notch: i32) -> (i32, i32) {
+    let (steps, left) = seam::strip::notches(turned, delta, true, notch);
+    (-steps, left)
+}
+
+/// Whether a window class is the taskbar, a second screen's taskbar, or the flyout of hidden icons: the
+/// windows a wheel over the tray icon may be swallowed in.
+pub fn is_taskbar_class(class: &str) -> bool {
+    matches!(
+        class,
+        "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland"
+    )
+}
+
 /// The chosen corner of each screen, where it is an outer corner of the desk: no screen
 /// holds a pixel just past its spot, along either edge or diagonally. A corner another
 /// screen touches, or nearly touches, is where the pointer crosses, so it never counts.
@@ -151,6 +168,33 @@ mod tests {
 
     fn spot(left: i32, top: i32, right: i32, bottom: i32) -> Spot {
         Spot { left, top, right, bottom }
+    }
+
+    #[test]
+    fn a_wheel_over_the_icon_raises_up_and_lowers_down_a_notch_at_a_time() {
+        assert_eq!(icon_notches(0, 120, 120), (1, 0));
+        assert_eq!(icon_notches(0, -120, 120), (-1, 0));
+        assert_eq!(icon_notches(0, 360, 120), (3, 0));
+        assert_eq!(icon_notches(0, 0, 120), (0, 0));
+    }
+
+    #[test]
+    fn only_the_taskbar_and_its_flyout_take_the_wheel() {
+        assert!(
+            ["Shell_TrayWnd", "Shell_SecondaryTrayWnd", "NotifyIconOverflowWindow"].into_iter().all(is_taskbar_class)
+        );
+        assert!(!["", "UnrealWindow", "Chrome_WidgetWin_1", "Progman"].into_iter().any(is_taskbar_class));
+    }
+
+    #[test]
+    fn a_touchpad_adds_up_and_turning_back_starts_again() {
+        let (steps, left) = icon_notches(0, 50, 120);
+        assert_eq!((steps, left), (0, 50));
+        let (steps, left) = icon_notches(left, 50, 120);
+        assert_eq!((steps, left), (0, 100));
+        assert_eq!(icon_notches(left, 50, 120), (1, 30));
+        // Turned back, what was left is dropped.
+        assert_eq!(icon_notches(100, -50, 120), (0, -50));
     }
 
     #[test]

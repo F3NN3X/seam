@@ -1,6 +1,8 @@
 //! What Seam keeps for one screen: how to talk to it over DDC/CI, and what it said it can do.
 
-use super::vcp::{BRIGHTNESS_CODES, Range, SYSTEM_CODES, VCP_INPUT, brightness_code, shown_codes};
+use super::vcp::{
+    BRIGHTNESS_CODES, POWER_ON, Range, SYSTEM_CODES, VCP_COLOR_TEMP, VCP_INPUT, VCP_POWER, brightness_code, shown_codes,
+};
 use crate::hotkey;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -67,11 +69,16 @@ impl ScreenPrefs {
         self.caps.get(&code).is_some_and(|list| list.iter().any(|&v| u32::from(v) == value))
     }
 
-    /// The controls the quick panel shows: the codes chosen that the screen still lists, in the order
-    /// Monitor controls shows them.
+    /// The controls the quick panel shows: the codes chosen that the screen still lists, and its color
+    /// temperature when it lists that, in the order Monitor controls shows them.
     pub fn quick_shown(&self) -> Vec<u8> {
         let listed = shown_codes(&self.caps, &self.extra_codes, self.brightness_code(), false);
-        listed.into_iter().filter(|c| self.quick_codes.contains(c)).collect()
+        listed.into_iter().filter(|c| *c == VCP_COLOR_TEMP || self.quick_codes.contains(c)).collect()
+    }
+
+    /// The screen lists power with a value that wakes it, so Seam can wake it from standby by hand.
+    pub fn can_wake(&self) -> bool {
+        !self.blocked && self.allows(VCP_POWER, POWER_ON)
     }
 
     /// Whether `pair` can be kept: two different inputs, both in the list the screen gave.
@@ -296,6 +303,25 @@ mod tests {
         // A screen whose codes aren't known shows none.
         let unread = ScreenPrefs { quick_codes: vec![0x12], ..ScreenPrefs::default() };
         assert!(unread.quick_shown().is_empty());
+    }
+
+    #[test]
+    fn a_screen_that_lists_color_temperature_shows_it_without_being_asked() {
+        let mut s = ScreenPrefs { caps: BTreeMap::from([(0x0C, vec![]), (0x12, vec![])]), ..ScreenPrefs::default() };
+        assert_eq!(s.quick_shown(), vec![0x0C]);
+        s.quick_codes = vec![0x12];
+        assert_eq!(s.quick_shown(), vec![0x12, 0x0C]);
+        // Not listed, not shown.
+        assert!(ScreenPrefs { quick_codes: vec![0x0C], ..ScreenPrefs::default() }.quick_shown().is_empty());
+    }
+
+    #[test]
+    fn a_screen_can_be_woken_only_when_it_lists_power_on_and_isnt_blocked() {
+        let power = BTreeMap::from([(0xD6, vec![1, 5])]);
+        assert!(ScreenPrefs { caps: power.clone(), ..ScreenPrefs::default() }.can_wake());
+        assert!(!ScreenPrefs { caps: power, blocked: true, ..ScreenPrefs::default() }.can_wake());
+        assert!(!ScreenPrefs { caps: BTreeMap::from([(0xD6, vec![4, 5])]), ..ScreenPrefs::default() }.can_wake());
+        assert!(!ScreenPrefs::default().can_wake());
     }
 
     #[test]

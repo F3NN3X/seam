@@ -7,18 +7,21 @@ use crate::theme::tokens;
 use crate::ui::{Row, card, row, section};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::*;
-use seam::display::vcp::shown_codes;
+use seam::display::vcp::{VCP_COLOR_TEMP, shown_codes};
 use seam::display::{PrefsChange, ScreenPrefs, ScreenView, code_name};
 
-/// The controls that can be picked: the named ones the page shows, in its order.
+/// The controls that can be picked: the named ones the page shows, in its order. Color temperature is
+/// always in the quick panel when the screen lists it, so it isn't one to pick.
 fn pickable(prefs: &ScreenPrefs, read: &Read) -> Vec<u8> {
-    shown_codes(&read.caps, &prefs.extra_codes, prefs.brightness_code(), false)
+    let mut codes = shown_codes(&read.caps, &prefs.extra_codes, prefs.brightness_code(), false);
+    codes.retain(|c| *c != VCP_COLOR_TEMP);
+    codes
 }
 
 /// What the picks become with `code` ticked or unticked. A code the screen stopped listing goes with it.
 fn picked(prefs: &ScreenPrefs, code: u8, on: bool) -> Vec<u8> {
     let mut codes = prefs.quick_shown();
-    codes.retain(|c| *c != code);
+    codes.retain(|c| *c != code && *c != VCP_COLOR_TEMP);
     if on {
         codes.push(code);
     }

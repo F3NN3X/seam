@@ -9,14 +9,14 @@ use super::*;
 use seam::display::brightness::{Engine, Screens};
 use seam::display::nightlight::Mode;
 use seam::display::schedule::{Holds, clock};
-use seam::display::vcp::{self, SYSTEM_CODES, VCP_INPUT};
+use seam::display::vcp::{self, POWER_ON, SYSTEM_CODES, VCP_INPUT, VCP_POWER};
 use seam::display::{
     BrightnessState, BrightnessView, CapsView, ControlView, PrefsChange, ScreenPrefs, ValuesView, ddc, identity,
     next_input,
 };
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Receiver;
 
 /// What the worker is asked.
@@ -504,9 +504,15 @@ const NOT_CONNECTED: &str = "That screen isn't connected";
 
 /// Send one code. A setting with a list takes one of its values, any other a %.
 fn set_code(id: &str, prefs: &ScreenPrefs, code: u8, value: u32) -> Result<(), String> {
-    // Power would put the screen to sleep in a way only its own button undoes.
-    if SYSTEM_CODES.contains(&code) || code == vcp::VCP_POWER {
+    if SYSTEM_CODES.contains(&code) {
         return Err("Seam doesn't send that code".into());
+    }
+    // Any power value but on would put the screen to sleep in a way only its own button undoes.
+    if code == VCP_POWER {
+        if value != POWER_ON || !prefs.allows(code, value) {
+            return Err("Seam only sends power to wake a screen that lists it".into());
+        }
+        return Ok(ddc::set_value(id, prefs, code, value)?);
     }
     if prefs.discrete(code) {
         if !prefs.allows(code, value) {
@@ -629,6 +635,52 @@ pub(super) fn answered(app: &mut App) {
     seam::display::veil::sync(&app.mons);
 }
 
+/// Notches the wheel over the tray icon turned that the screens haven't been asked for yet, raising as positive.
+static WHEEL_NOTCHES: AtomicI32 = AtomicI32::new(0);
+/// The timer that asks for them is running.
+static WHEEL_TIMED: AtomicBool = AtomicBool::new(false);
+/// How long the wheel's notches add up before the screens are asked, so a fast wheel is one request.
+const WHEEL_GAP_MS: u32 = 100;
+
+/// The wheel over the tray icon turned `notches`: keep them, and have a timer ask for them in a moment.
+pub(super) fn wheel_turned(hwnd: HWND, notches: i32) {
+    WHEEL_NOTCHES.fetch_add(notches, Ordering::SeqCst);
+    if !WHEEL_TIMED.swap(true, Ordering::SeqCst) {
+        unsafe {
+            SetTimer(Some(hwnd), TIMER_TRAY_WHEEL, WHEEL_GAP_MS, None);
+        }
+    }
+}
+
+/// What the screens show, in %: the average of those with a level.
+fn shown_level(views: &[BrightnessView]) -> Option<u32> {
+    let levels: Vec<u32> = views.iter().filter_map(|v| v.level).collect();
+    let count = u32::try_from(levels.len()).ok().filter(|n| *n > 0)?;
+    Some((levels.iter().sum::<u32>() + count / 2) / count)
+}
+
+/// The wheel's notches have added up: step brightness by the step of the keys for each, off the tray thread,
+/// and tell the tray the level when the screens answer.
+pub(super) fn wheel_due(app: &mut App) {
+    WHEEL_TIMED.store(false, Ordering::SeqCst);
+    let net = WHEEL_NOTCHES.swap(0, Ordering::SeqCst);
+    if net == 0 || standby::paused() || !app.cfg.tray_wheel_brightness {
+        return;
+    }
+    let step = app.cfg.brightness_step.saturating_mul(net.unsigned_abs()).min(100);
+    let asker = Asker::of(app);
+    let owner = asker.owner();
+    let _ = std::thread::Builder::new().name("seam-tray-wheel".into()).spawn(move || {
+        let answer = asker.ask(Work::Step { up: net > 0, step }, None);
+        let state = answer.ok().and_then(|v| serde_json::from_value::<BrightnessState>(v).ok());
+        if let Some(level) = state.and_then(|s| shown_level(&s.screens)) {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(owner as *mut _)), WM_APP_TRAY_LEVEL, WPARAM(level as usize), LPARAM(0));
+            }
+        }
+    });
+}
+
 /// "Raise brightness" and "Lower brightness", from a shortcut.
 pub(super) fn step_from_key(app: &App, up: bool) {
     let (reply, _) = std::sync::mpsc::channel();
@@ -694,6 +746,14 @@ mod tests {
     }
 
     #[test]
+    fn the_level_the_wheel_shows_is_the_average_of_the_screens_with_one() {
+        let view = |level| BrightnessView { id: "a".into(), level, how: seam::display::How::Ddc };
+        assert_eq!(shown_level(&[view(Some(40)), view(None), view(Some(61))]), Some(51));
+        assert_eq!(shown_level(&[view(None)]), None);
+        assert_eq!(shown_level(&[]), None);
+    }
+
+    #[test]
     fn steps_and_reads_are_never_dropped() {
         let jobs = [
             Work::Step { up: true, step: 10 },
@@ -715,6 +775,8 @@ mod tests {
         // Power is refused, listed or not.
         let power = ScreenPrefs { caps: BTreeMap::from([(0xD6, vec![1, 5])]), ..ScreenPrefs::default() };
         assert!(set_code("m", &power, 0xD6, 5).is_err() && set_code("m", &prefs, 0xD6, 50).is_err());
+        // Only waking is sent, and only to a screen that lists it.
+        assert!(set_code("m", &prefs, 0xD6, 1).is_err() && set_code("m", &power, 0xD6, 4).is_err());
     }
 
     #[test]

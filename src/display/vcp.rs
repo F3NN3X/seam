@@ -8,6 +8,10 @@ pub const VCP_BRIGHTNESS: u8 = 0x10;
 pub const VCP_INPUT: u8 = 0x60;
 pub const VCP_MUTE: u8 = 0x8D;
 pub const VCP_POWER: u8 = 0xD6;
+/// The color temperature the quick panel shows for every screen that lists it.
+pub const VCP_COLOR_TEMP: u8 = 0x0C;
+/// The power value that wakes a screen from standby.
+pub const POWER_ON: u32 = 1;
 
 /// The codes that can be a screen's brightness, in the order Seam tries them.
 pub const BRIGHTNESS_CODES: [u8; 3] = [0x10, 0x13, 0x6B];
@@ -323,7 +327,7 @@ pub enum Group {
 impl Group {
     /// The group of a code, and its place in it.
     pub fn of(code: u8) -> (Group, usize) {
-        const PICTURE: [u8; 6] = [0x12, 0x14, 0x87, 0x16, 0x18, 0x1a];
+        const PICTURE: [u8; 7] = [0x12, 0x14, VCP_COLOR_TEMP, 0x87, 0x16, 0x18, 0x1a];
         const SOUND: [u8; 2] = [0x62, VCP_MUTE];
         if let Some(at) = PICTURE.iter().position(|c| *c == code) {
             (Group::Picture, at)

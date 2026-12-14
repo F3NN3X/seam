@@ -298,6 +298,14 @@ fn startup_section(
         cx,
         setter(view, |on| json!({ "ask_new_desks": on })),
     );
+    let tray_wheel = switch(
+        "tray-wheel-brightness",
+        "Scroll on the tray icon changes brightness",
+        panel.config.tray_wheel_brightness,
+        window,
+        cx,
+        setter(view, |on| json!({ "tray_wheel_brightness": on })),
+    );
     let sig = desk_sig(panel);
     let sign_in = panel.config.desks.get(&sig).map(|d| d.choice()).unwrap_or_default();
     let workspaces = all(panel);
@@ -424,6 +432,12 @@ fn startup_section(
         ),
         row("Offer to line up new screens", Some("Asks once when a screen Seam hasn't seen connects".into()), offer, p),
         row("Clicking the tray icon", Some("Right-click always shows the menu".into()), tray_click, p),
+        row(
+            "Scroll on the tray icon changes brightness",
+            Some("Moves every screen by the brightness step, which is set on Shortcuts".into()),
+            tray_wheel,
+            p,
+        ),
     ]);
     section(
         "Startup",

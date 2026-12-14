@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 pub const LOCAL_TOP: &[&str] = &[
     "setup_done",
     "tray_click",
+    "tray_wheel_brightness",
     "debug_log",
     "hotkeys",
     "restore_apps",

@@ -826,6 +826,9 @@ pub struct Config {
     /// the mouse that didn't snap. Does nothing while the size is Windows'.
     pub window_size_on_drag: bool,
     pub tray_click: TrayClick,
+    /// "Scroll on the tray icon changes brightness": the wheel over the icon moves every screen's brightness by
+    /// `brightness_step`. Kept on this PC, like `tray_click`.
+    pub tray_wheel_brightness: bool,
     /// "Step aside for games and full-screen apps": while one is in front, hotkeys, snapping
     /// and Spotlight wait until it is gone (D390).
     pub step_aside_fullscreen: bool,
@@ -895,6 +898,9 @@ pub struct Config {
     /// "Brightness step": how far the brightness shortcuts and `brightness.step` move every screen,
     /// in % from 1 to 100.
     pub brightness_step: u32,
+    /// "Keep each screen's offset": the quick panel's All screens slider moves every screen by the same amount,
+    /// so screens set apart stay apart, instead of setting them all to one value.
+    pub linked_brightness: bool,
     /// "Brightness by time of day": one schedule for every screen. Left out while it is the default, and
     /// kept on this PC.
     #[serde(skip_serializing_if = "Schedule::is_default")]
@@ -953,6 +959,7 @@ impl Default for Config {
             window_size_on_move: WindowSize::Windows,
             window_size_on_drag: false,
             tray_click: TrayClick::Open,
+            tray_wheel_brightness: false,
             step_aside_fullscreen: true,
             debug_log: false,
             hotkeys: Hotkeys::default(),
@@ -978,6 +985,7 @@ impl Default for Config {
             jump: JumpSettings::default(),
             locate: LocateSettings::default(),
             brightness_step: DEFAULT_BRIGHTNESS_STEP,
+            linked_brightness: false,
             brightness_schedule: Schedule::default(),
             theme_schedule: ThemeSchedule::default(),
             screens: BTreeMap::new(),

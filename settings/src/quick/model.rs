@@ -2,6 +2,7 @@
 
 use gpui_kit::ScrollDelta;
 use seam::config::Config;
+use seam::display::vcp::VCP_COLOR_TEMP;
 use seam::display::{BrightnessView, How, ScreenView};
 use serde_json::Value;
 
@@ -26,6 +27,8 @@ pub struct ScreenRow {
     pub codes: Vec<u8>,
     /// The screen has two inputs to go between.
     pub pair: bool,
+    /// The screen lists the power value that wakes it from standby.
+    pub wake: bool,
 }
 
 impl ScreenRow {
@@ -52,8 +55,9 @@ pub fn screen_rows(screens: &[ScreenView], brightness: &[BrightnessView], config
                 brightness: level.map(|b| b.level.unwrap_or(100)),
                 codes: prefs.filter(|_| !blocked).map(|p| p.quick_shown()).unwrap_or_default(),
                 pair: !blocked && prefs.is_some_and(|p| p.inputs.is_some()),
+                wake: prefs.is_some_and(|p| p.can_wake()),
             };
-            (row.brightness.is_some() || !row.codes.is_empty() || row.pair).then_some(row)
+            (row.brightness.is_some() || !row.codes.is_empty() || row.pair || row.wake).then_some(row)
         })
         .collect();
     rows.sort_by_key(|r| r.number);
@@ -66,6 +70,14 @@ pub fn all_screens_level(rows: &[ScreenRow]) -> Option<u32> {
     let levels: Vec<u32> = rows.iter().filter_map(|r| r.brightness).collect();
     let count = u32::try_from(levels.len()).ok().filter(|n| *n >= 2)?;
     Some((levels.iter().sum::<u32>() + count / 2) / count)
+}
+
+/// Where each screen goes when the All screens slider moves from `from` to `to` with the screens linked: by
+/// the same amount, so each keeps its offset from the others, stopping at 0 and 100. `levels` are the
+/// screens' own levels when the drag began, by id, so a screen that stopped at an end comes back to its offset.
+pub fn linked_levels(levels: &[(String, u32)], from: u32, to: u32) -> Vec<(String, u32)> {
+    let by = i64::from(to) - i64::from(from);
+    levels.iter().map(|(id, now)| (id.clone(), (i64::from(*now) + by).clamp(0, 100) as u32)).collect()
 }
 
 /// The wheel's turns added up: a notch is 120 units, the Windows wheel delta. A free-spinning or
@@ -141,12 +153,19 @@ pub fn estimate_height(rows: &[ScreenRow], night: bool, workspaces: bool) -> f32
         if row.pair {
             brightness += BUTTON;
         }
+        if row.wake {
+            brightness += BUTTON;
+        }
     }
     if !rows.is_empty() {
         height += brightness + GROUP_GAP;
     }
     if night {
         height += LABEL + SLIDER + CHOICE + GROUP_GAP;
+        // The caption about color temperature.
+        if rows.iter().any(|r| r.codes.contains(&VCP_COLOR_TEMP)) {
+            height += LABEL;
+        }
     }
     if workspaces {
         height += LABEL + CHOICE + GROUP_GAP;
@@ -163,7 +182,8 @@ pub fn active_workspace(list: &[Workspace]) -> Option<&str> {
 mod tests {
     // Not `super::*`: it would bring in gpui's own `test` attribute.
     use super::{
-        ScreenRow, Wheel, active_workspace, all_screens_level, estimate_height, screen_rows, wheel_level, workspaces,
+        ScreenRow, Wheel, active_workspace, all_screens_level, estimate_height, linked_levels, screen_rows,
+        wheel_level, workspaces,
     };
     use gpui_kit::{ScrollDelta, point, px};
     use seam::config::Config;
@@ -194,7 +214,15 @@ mod tests {
     }
 
     fn row(number: u32, brightness: Option<u32>) -> ScreenRow {
-        ScreenRow { id: format!("id{number}"), number, name: "X".into(), brightness, codes: vec![], pair: false }
+        ScreenRow {
+            id: format!("id{number}"),
+            number,
+            name: "X".into(),
+            brightness,
+            codes: vec![],
+            pair: false,
+            wake: false,
+        }
     }
 
     #[test]
@@ -207,6 +235,35 @@ mod tests {
         // One screen, or none, has no All screens slider.
         assert_eq!(all_screens_level(&[row(1, Some(40)), row(2, None)]), None);
         assert_eq!(all_screens_level(&[]), None);
+    }
+
+    #[test]
+    fn linked_screens_move_by_the_same_amount_and_stop_at_the_ends() {
+        let levels = [("a".to_string(), 20), ("b".to_string(), 50), ("c".to_string(), 90)];
+        let at = |from, to| linked_levels(&levels, from, to).into_iter().map(|(_, l)| l).collect::<Vec<_>>();
+        assert_eq!(at(50, 60), [30, 60, 100]);
+        assert_eq!(at(50, 30), [0, 30, 70]);
+        assert_eq!(at(50, 50), [20, 50, 90]);
+        assert!(linked_levels(&[], 10, 20).is_empty());
+        // Worked from where the drag began, a trip up and back restores every offset.
+        let up = linked_levels(&levels, 50, 80);
+        assert_eq!(up.iter().map(|(_, l)| *l).collect::<Vec<_>>(), [50, 80, 100]);
+        assert_eq!(linked_levels(&levels, 50, 50), levels);
+    }
+
+    #[test]
+    fn a_screen_that_can_be_woken_has_a_row_even_with_nothing_else_to_show() {
+        let screens = [screen(1, "A", true)];
+        let mut config = Config::default();
+        config.screens.insert(
+            "key1".into(),
+            ScreenPrefs { caps: BTreeMap::from([(0xD6, vec![1, 4])]), ..ScreenPrefs::default() },
+        );
+        let rows = screen_rows(&screens, &[], &config);
+        assert_eq!(rows.iter().map(|r| (r.number, r.wake)).collect::<Vec<_>>(), [(1, true)]);
+        // Blocked, it has none.
+        config.screens.get_mut("key1").unwrap().blocked = true;
+        assert!(screen_rows(&screens, &[], &config).is_empty());
     }
 
     #[test]

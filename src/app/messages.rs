@@ -194,6 +194,26 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 with_app(|a| tiling::wheel(a, left, at, lag));
                 LRESULT(0)
             }
+            mousewatch::WM_APP_TRAY_WHEEL => {
+                ddc::wheel_turned(hwnd, wparam.0 as i16 as i32);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_TRAY_WHEEL => {
+                if with_app(ddc::wheel_due).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_TRAY_WHEEL);
+                }
+                LRESULT(0)
+            }
+            WM_APP_TRAY_LEVEL => {
+                with_app(|a| show_wheel_level(a, wparam.0 as u32));
+                SetTimer(Some(hwnd), TIMER_TRAY_TIP, 2_000, None);
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_TRAY_TIP => {
+                let _ = KillTimer(Some(hwnd), TIMER_TRAY_TIP);
+                with_app(update_tip);
+                LRESULT(0)
+            }
             WM_TIMER if wparam.0 == TIMER_OVERVIEW => {
                 if with_app(overview::overview_moves) == Some(true) {
                     let _ = KillTimer(Some(hwnd), TIMER_OVERVIEW);
@@ -508,6 +528,9 @@ unsafe fn on_tray_event(hwnd: HWND, wparam: WPARAM, lparam: LPARAM) {
             }
             NIN_SELECT | NIN_KEYSELECT => {
                 let _ = PostMessageW(Some(hwnd), WM_APP + 12, wparam, LPARAM(0));
+            }
+            WM_MOUSEMOVE => {
+                with_app(icon_hovered);
             }
             NIN_BALLOONUSERCLICK => on_balloon_click(hwnd),
             NIN_BALLOONTIMEOUT | NIN_BALLOONHIDE => {

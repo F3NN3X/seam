@@ -11,7 +11,7 @@ use gpui_kit::component::dialog::{DialogAction, DialogClose, DialogFooter};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::component::{Disableable, WindowExt};
 use gpui_kit::*;
-use seam::display::vcp::{BRIGHTNESS_CODES, SYSTEM_CODES, VCP_MUTE, VCP_POWER, hex, percent};
+use seam::display::vcp::{BRIGHTNESS_CODES, POWER_ON, SYSTEM_CODES, VCP_MUTE, VCP_POWER, hex, percent};
 use seam::display::{
     CapsView, ControlView, Group, PrefsChange, ScreenPrefs, ScreenView, ValuesView, code_name, known_name,
     known_value_name,
@@ -180,6 +180,16 @@ fn pick_value(panel: &Panel, id: &str, code: u8, value: u32, window: &mut Window
             cx.notify();
         }
         Err(e) => window.push_notification(refusal("Setting not changed", &error_text(&e)), cx),
+    });
+}
+
+/// Wake a screen from standby, the way its own button would.
+fn wake(panel: &Panel, id: &str, window: &mut Window, cx: &mut Context<Panel>) {
+    let params = json!({ "id": id, "code": VCP_POWER, "value": POWER_ON });
+    panel.call("ddc.set", params, window, cx, |_, result, window, cx| {
+        if let Err(e) = result {
+            window.push_notification(refusal("Screen not woken", &error_text(&e)), cx);
+        }
     });
 }
 
@@ -482,6 +492,12 @@ fn advanced(
             .on_click(move |_, window, cx| view.update(cx, |_, cx| add_code(key.clone(), listed.clone(), window, cx)))
     };
     let mut rows = ranges;
+    if prefs.can_wake() {
+        let (view, id) = (view.clone(), id);
+        let button = ui::secondary("ddc-wake", "Wake screen", cx)
+            .on_click(move |_, window, cx| view.update(cx, |panel, cx| wake(panel, &id, window, cx)));
+        rows.push(row("Wake from standby", Some("For a screen that doesn't wake by itself".into()), button, p));
+    }
     rows.extend([
         row("Brightness code", Some("Change it if the brightness slider does nothing".into()), code, p),
         row("Block DDC/CI on this screen", Some("For a screen that slows down when asked".into()), block, p),
@@ -505,7 +521,34 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         cx,
     )
     .child(div().flex_none().child(again));
-    let body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header);
+    let linked = {
+        let view = cx.entity();
+        let toggle = move |on: bool, window: &mut Window, cx: &mut App| {
+            view.update(cx, |panel, cx| panel.patch(json!({ "linked_brightness": on }), window, cx));
+        };
+        ui::switch(
+            "ddc-linked-brightness",
+            "Keep each screen's offset",
+            panel.config.linked_brightness,
+            window,
+            cx,
+            toggle,
+        )
+    };
+    let all_screens = section(
+        "All screens",
+        card(
+            vec![row(
+                "Keep each screen's offset",
+                Some("All screens in the quick panel moves every screen by the same amount".into()),
+                linked,
+                p,
+            )],
+            p,
+        ),
+        p,
+    );
+    let body = div().flex().flex_col().gap(px(ui::SECTION_GAP)).child(header).child(all_screens);
     let Some(at) = at else {
         return body.child(ui::description("Start Seam to see the screens", p));
     };

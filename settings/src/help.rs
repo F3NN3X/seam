@@ -301,7 +301,10 @@ pub const TOPICS: &[Topic] = &[
             List(&[
                 "**Advanced** sets the **Lowest brightness** and **Highest brightness** for a screen that lights up differently, the **Brightness code**, **Block DDC/CI on this screen** for one that slows down when asked, and **Add a control by code**",
                 "**Raise brightness**, **Lower brightness** and **Turn displays off** are on Shortcuts, with no keys until you set them. **Brightness step**, there, is how far each key moves it: 5%, 10% or 20%.",
-                "**Show in the quick panel** picks the controls the quick panel shows for this screen. Brightness is always there.",
+                "**Show in the quick panel** picks the controls the quick panel shows for this screen. Brightness is always there, and so is **Color temperature** when the screen lists it.",
+                "**Wake from standby**, under Advanced, sends the power-on code to a screen that lists it, for one that doesn't wake by itself. The quick panel has a **Wake screen** button for the same screens. Seam sends no other power value.",
+                "**Keep each screen's offset**, in the **All screens** section at the top, makes **All screens** in the quick panel move every screen by the same amount, so screens set apart stay apart, stopping at 0% and 100%. It is off by default, and **All screens** then sets every screen to one value.",
+                "**Scroll on the tray icon changes brightness**, on General, moves every screen by the **Brightness step** for each notch of the mouse wheel over the icon, and shows the level in the icon's tip. It is off by default and off while Seam is paused, and the wheel is taken only when the taskbar is under the pointer, not a window over it. The wheel works over the icon on the taskbar.",
             ]),
             Text(
                 "Some monitors answer slowly or wrongly. If another brightness app such as Twinkle Tray, Monitorian or a vendor tool is running, it may fight Seam over DDC/CI: close it, or block DDC/CI on this screen.",
@@ -313,6 +316,7 @@ pub const TOPICS: &[Topic] = &[
             Setting { title: "Lower brightness", page: Page::Shortcuts, section: "Displays" },
             Setting { title: "Brightness step", page: Page::Shortcuts, section: "Displays" },
             Setting { title: "Turn displays off", page: Page::Shortcuts, section: "Displays" },
+            Setting { title: "Scroll on the tray icon changes brightness", page: Page::General, section: "Startup" },
         ],
         related: &["Screens", "Input switching", "Quick panel"],
         opens: Some(Page::MonitorControls),

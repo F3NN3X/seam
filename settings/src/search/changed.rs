@@ -138,6 +138,8 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::General, "Offer to line up new screens", &["/ask_new_desks"]),
     (Page::General, "Who reopens the apps", &["/restore_apps"]),
     (Page::General, "Clicking the tray icon", &["/tray_click"]),
+    (Page::General, "Scroll on the tray icon changes brightness", &["/tray_wheel_brightness"]),
+    (Page::MonitorControls, "Keep each screen's offset", &["/linked_brightness"]),
     (Page::Windows, "Step aside for games and full-screen apps", &["/step_aside_fullscreen"]),
     (Page::General, "Let other apps control Seam", &["/api/enabled"]),
     (Page::General, "Let assistants use Seam (MCP)", &["/api/mcp"]),

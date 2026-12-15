@@ -6107,7 +6107,7 @@ checksum = "1c107b6f4780854c8b126e228ea8869f4d7b71260f962fefb57b996b8959ba6b"
 
 [[package]]
 name = "seam"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "divan",
  "proptest",
@@ -6118,7 +6118,7 @@ dependencies = [
 
 [[package]]
 name = "seam-mcp"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "seam",
  "serde_json",
@@ -6126,7 +6126,7 @@ dependencies = [
 
 [[package]]
 name = "seam-settings"
-version = "0.16.0"
+version = "0.16.1"
 dependencies = [
  "gpui-kit",
  "minisign-verify",

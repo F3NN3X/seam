@@ -4,6 +4,8 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-15
+
 ### Changed
 
 - **The Seam window and the quick panel open faster.** On the PC they were timed on, the window shows in about two thirds of the time it took, and the quick panel in half. Both now run on gpui-kit 1.0.

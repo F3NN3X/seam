@@ -628,7 +628,7 @@ mod night;
 mod parse;
 
 pub use client::{CallError, Client, Event, pipe_name};
-pub use parse::parse_request;
+pub use parse::{expires, parse_request};
 
 pub fn result_line(id: &Value, result: &Value) -> String {
     json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string()

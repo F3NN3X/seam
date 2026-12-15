@@ -4,6 +4,18 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Added
+
+- **A request to the API can say when it expires.** With `expires`, a time in milliseconds since 1970, Seam drops a request it hasn't started by then and says nothing was changed. It is described in the API docs under Lifecycle
+
+### Fixed
+
+- **Settings are kept when their file can't be read or saved.** If another program held `config.json` while Seam started, Seam took it for a first start and could save the defaults over your settings. It now tries again, and if the file still can't be read it leaves it alone and works from defaults until the next start. A save that fails is tried again every 30 seconds and when Seam quits. Overview and General say so while changes aren't being saved
+- **The pointer no longer risks stalling while screens are aligned.** Seam lets go of the pointer while Windows moves the screens, but could take it back before they were done. It now waits until the alignment is over, and Line Up doesn't open meanwhile
+- **Edge resistance starts from nothing after a change.** A push against an edge that was only half done could count towards the next one after the screens had changed
+- **A command Seam said had failed no longer runs later.** One sent by another app while Seam was busy, such as while the tray menu was open, was reported as failed after 60 seconds and then ran anyway. It is now dropped, and the error says whether anything was changed
+- **A Stream Deck key pressed while Seam is busy no longer acts late.** A press Seam can't start within 10 seconds is dropped and the key shows an alert. A slow workspace switch no longer shows one after 15 seconds while it is still going. This needs the Stream Deck plugin 0.10.1
+
 ## [0.16.1] - 2026-12-15
 
 ### Changed

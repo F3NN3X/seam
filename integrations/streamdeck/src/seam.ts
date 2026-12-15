@@ -60,7 +60,10 @@ export class SeamError extends Error {
 
 const MIN_DELAY = 1_000;
 const MAX_DELAY = 30_000;
-const CALL_TIMEOUT = 15_000;
+/** How long a key press is good for: Seam drops one it hasn't started by then. */
+const START_WITHIN = 10_000;
+/** Seam answers within 60 s of starting on a request, so this only ends one it never answers. */
+const CALL_TIMEOUT = 75_000;
 const TOPICS = ["state", "workspace", "desk"];
 
 type Pending = { resolve: (value: never) => void; reject: (error: SeamError) => void; timer: NodeJS.Timeout };
@@ -96,20 +99,25 @@ class SeamConnection {
 		this.#listeners.add(listener);
 	}
 
-	async call<T = unknown>(method: string, params: object = {}): Promise<T> {
-		if (this.status !== "online") {
-			throw new SeamError(OFFLINE, "Seam isn't running");
-		}
-		return this.#send<T>(method, params);
+	/** Asks Seam to do something, and never later than a key press should. */
+	call<T = unknown>(method: string, params: object = {}): Promise<T> {
+		return this.#ask<T>(method, params, Date.now() + START_WITHIN);
 	}
 
 	workspaces(): Promise<Workspace[]> {
-		return this.call<Workspace[]>("workspaces.list");
+		return this.#ask<Workspace[]>("workspaces.list");
 	}
 
 	/** A screen's layouts, by Line Up number or the screen under the pointer. */
 	layouts(number?: number): Promise<ScreenLayouts> {
-		return this.call<ScreenLayouts>("zones.layouts", number === undefined ? {} : { number });
+		return this.#ask<ScreenLayouts>("zones.layouts", number === undefined ? {} : { number });
+	}
+
+	async #ask<T>(method: string, params: object = {}, expires?: number): Promise<T> {
+		if (this.status !== "online") {
+			throw new SeamError(OFFLINE, "Seam isn't running");
+		}
+		return this.#send<T>(method, params, expires);
 	}
 
 	#changed(): void {
@@ -169,7 +177,7 @@ class SeamConnection {
 		setTimeout(() => this.#connect(), delay);
 	}
 
-	#send<T>(method: string, params: object = {}): Promise<T> {
+	#send<T>(method: string, params: object = {}, expires?: number): Promise<T> {
 		const socket = this.#socket;
 		if (!socket) {
 			return Promise.reject(new SeamError(OFFLINE, "Seam isn't running"));
@@ -181,7 +189,7 @@ class SeamConnection {
 				reject(new SeamError(OFFLINE, "Seam didn't answer in time"));
 			}, CALL_TIMEOUT);
 			this.#pending.set(id, { resolve: resolve as (value: never) => void, reject, timer });
-			socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+			socket.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params, expires })}\n`);
 		});
 	}
 

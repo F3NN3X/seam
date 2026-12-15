@@ -84,6 +84,8 @@ Error `4` is therefore not a bug in your call. It means the method isn't open to
 
 A command that has to run on Seam's main thread waits up to 60 seconds for an answer, then fails with error `2`. The message says which of two things happened. "Seam was busy for 60 seconds, so nothing was changed" means the command never started and won't run later, so it is safe to send again. "Seam didn't answer in time" means it had started and may still finish, so read the state before you send it again.
 
+A request can carry `expires` beside `method`, a time in milliseconds since 1970. One Seam hasn't started by then is dropped, with error `2` and "Seam was busy, so nothing was changed", and one that has started is answered as usual. Seam takes a connection's requests one at a time, so the time a request waits behind your earlier ones counts too. Use it for what shouldn't happen late: the Stream Deck plugin gives a key press 10 seconds. An `expires` that isn't a whole number gives `-32600`, and an older Seam ignores it.
+
 ## Methods
 
 Every method takes `params` as an object, or none. Unknown params are ignored. A wrong or missing one gives `-32602`. Error codes are listed [below](#error-codes), and `-32601` (no such method) can happen for any name. With the API off, every method but `hello` answers `5` to a client that isn't the panel or a Seam exe, and `hello` itself answers `5`.

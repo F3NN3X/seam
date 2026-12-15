@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
@@ -48,11 +48,15 @@ const MAX_CLIENTS: u32 = 16;
 const PIPE_BUFFER: u32 = 64 * 1024;
 const WRITE_TIMEOUT_MS: u32 = 2000;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
+/// What a client hears when its command never left the queue.
+const NEVER_RAN: &str = "Seam was busy for 60 seconds, so nothing was changed";
 /// A client with no `events.subscribe` that sends no request line for this long is dropped.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// A command waiting for the main thread.
 pub struct Queued {
+    /// Which one it is, for a client that gives up to take it back.
+    id: u64,
     pub command: Command,
     pub reply: Sender<Reply>,
     /// Sent by the panel the tray started, which proved it with the token.
@@ -98,6 +102,7 @@ struct Shared {
 
 static SHARED: OnceLock<Shared> = OnceLock::new();
 static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
+static NEXT_COMMAND: AtomicU64 = AtomicU64::new(1);
 
 fn guard<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -444,9 +449,28 @@ fn refused(message: impl Into<String>) -> RpcError {
 
 fn run_on_main_thread(shared: &Shared, command: Command, panel: bool, client: &str, assistant: bool) -> Reply {
     let (reply, answer) = channel();
-    guard(&shared.queue).push_back(Queued { command, reply, panel, client: client.to_string(), assistant });
+    let id = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
+    guard(&shared.queue).push_back(Queued { id, command, reply, panel, client: client.to_string(), assistant });
     wake_main_thread(shared);
-    answer.recv_timeout(COMMAND_TIMEOUT).map_err(|_| RpcError::new(BUSY, "Seam didn't answer in time"))?
+    wait_for_answer(&shared.queue, id, &answer, COMMAND_TIMEOUT)
+}
+
+/// The answer to command `id`. When none comes in time the command is taken back out of the queue, so
+/// one the client was told had failed never runs later. One the main thread has already taken may still
+/// finish, and the error says which it was.
+fn wait_for_answer(queue: &Mutex<VecDeque<Queued>>, id: u64, answer: &Receiver<Reply>, timeout: Duration) -> Reply {
+    if let Ok(reply) = answer.recv_timeout(timeout) {
+        return reply;
+    }
+    let mut waiting = guard(queue);
+    let place = waiting.iter().position(|queued| queued.id == id);
+    let taken_back = place.and_then(|i| waiting.remove(i));
+    drop(waiting);
+    if taken_back.is_some() {
+        return Err(RpcError::new(BUSY, NEVER_RAN));
+    }
+    // The answer may have come just as the time ran out.
+    answer.try_recv().unwrap_or_else(|_| Err(RpcError::new(BUSY, "Seam didn't answer in time")))
 }
 
 /// A backup changed how backups are doing, which the state carries: the main thread publishes it again.
@@ -632,8 +656,16 @@ fn queue_event(kind: &str, data: &Value, panels_only: bool) {
     }
 }
 
-pub fn take_commands() -> Vec<Queued> {
-    SHARED.get().map_or_else(Vec::new, |shared| guard(&shared.queue).drain(..).collect())
+/// The commands that wait, for the main thread to run.
+pub fn take_commands() -> impl Iterator<Item = Queued> {
+    SHARED.get().into_iter().flat_map(|shared| take_from(&shared.queue))
+}
+
+/// One at a time, so a command behind a slow one stays in the queue, where its client can take it back.
+/// Only as many as wait now: one that comes meanwhile has its own message.
+fn take_from(queue: &Mutex<VecDeque<Queued>>) -> impl Iterator<Item = Queued> {
+    let waiting = guard(queue).len();
+    (0..waiting).map_while(move |_| guard(queue).pop_front())
 }
 
 /// The names of connected clients, if they changed since the last call.
@@ -647,7 +679,50 @@ pub fn take_client_names() -> Option<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
-    use super::may_receive;
+    use super::*;
+
+    fn queued(id: u64) -> (Queued, Receiver<Reply>) {
+        let (reply, answer) = channel();
+        (
+            Queued { id, command: Command::LineupStart, reply, panel: false, client: "test".into(), assistant: false },
+            answer,
+        )
+    }
+
+    #[test]
+    fn a_command_its_client_gave_up_on_is_never_run() {
+        let ((first, _first), (second, answer), (third, _third)) = (queued(1), queued(2), queued(3));
+        let queue = Mutex::new(VecDeque::from([first, second, third]));
+        let error = wait_for_answer(&queue, 2, &answer, Duration::from_millis(1)).unwrap_err();
+        assert_eq!((error.code, error.message.as_str()), (BUSY, NEVER_RAN));
+        // The others still wait their turn.
+        assert_eq!(guard(&queue).iter().map(|q| q.id).collect::<Vec<_>>(), [1, 3]);
+    }
+
+    #[test]
+    fn a_command_already_taken_isnt_said_to_have_done_nothing() {
+        let ((taken, answer), (other, _other)) = (queued(1), queued(2));
+        let queue = Mutex::new(VecDeque::from([other]));
+        let error = wait_for_answer(&queue, 1, &answer, Duration::from_millis(1)).unwrap_err();
+        assert_eq!((error.code, error.message.as_str()), (BUSY, "Seam didn't answer in time"));
+        assert_eq!(guard(&queue).len(), 1);
+        // An answer in time is passed on as it is.
+        taken.reply.send(Ok(json!({ "ok": true }))).unwrap();
+        assert!(wait_for_answer(&queue, 1, &answer, Duration::from_secs(5)).is_ok());
+    }
+
+    #[test]
+    fn a_command_behind_a_slow_one_can_still_be_taken_back() {
+        let ((slow, _slow), (next, answer)) = (queued(1), queued(2));
+        let queue = Mutex::new(VecDeque::from([slow, next]));
+        let mut ran = Vec::new();
+        for command in take_from(&queue) {
+            ran.push(command.id);
+            // While the first one runs, the second one's client gives up.
+            assert!(wait_for_answer(&queue, 2, &answer, Duration::from_millis(1)).is_err());
+        }
+        assert_eq!(ran, [1]);
+    }
 
     #[test]
     fn an_assistant_gets_events_only_while_both_switches_are_on() {

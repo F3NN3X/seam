@@ -513,6 +513,7 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
             Ok(json!({ "on": on }))
         }
         Command::LineupStart if overlay::is_active() => busy("Line Up is already open"),
+        Command::LineupStart if aligning() => busy("Already aligning the arrangement"),
         Command::LineupStart => {
             start_lineup(app);
             ok()

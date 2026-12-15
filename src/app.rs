@@ -202,6 +202,8 @@ const TIMER_SAFE_STABLE: usize = 50;
 const TIMER_TRAY_WHEEL: usize = 51;
 /// Puts the tray icon's tip back after it showed the brightness the wheel set.
 const TIMER_TRAY_TIP: usize = 52;
+/// An alignment finished while the app was busy (menu open).
+const TIMER_ALIGNED: usize = 53;
 /// How long after the refresh, with Keep windows in their zones off.
 const RESTORE_OFFER_AFTER_MS: u32 = 3_000;
 /// The same with it on, in case its run never ends: normally its end starts the look.
@@ -690,10 +692,26 @@ fn remapping(app: &App) -> bool {
 /// pointer is left to Windows entirely.
 fn arm_hook(app: &App) {
     hook::enable(false);
-    let several = app.mons.len() > 1;
-    let resist = app.cfg.pointer.edge_resistance_px > 0 && several;
-    let wrap = app.cfg.pointer.wrap.on && several;
-    hook::enable(remapping(app) && (!app.links.is_empty() || resist || wrap));
+    hook::enable(hook_wanted(remapping(app), aligning(), app.mons.len(), !app.links.is_empty(), &app.cfg.pointer));
+}
+
+/// Whether an `arrangement.align` is still moving the screens on its worker. One that is done and only
+/// waits to be answered no longer counts.
+fn aligning() -> bool {
+    ALIGNING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|job| job.result.is_none())
+}
+
+/// Whether the hook should be in. Never during an alignment, whatever asks for it meanwhile: the mode
+/// set can stall input, and `align_finished` brings the hook back.
+fn hook_wanted(
+    remapping: bool,
+    aligning: bool,
+    screens: usize,
+    borders: bool,
+    pointer: &seam::config::PointerSettings,
+) -> bool {
+    let edges = screens > 1 && (pointer.edge_resistance_px > 0 || pointer.wrap.on);
+    remapping && !aligning && (borders || edges)
 }
 
 /// Where the pointer wraps at the outer edges of the desk, as it stands on the desk, kept

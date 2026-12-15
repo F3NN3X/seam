@@ -254,7 +254,16 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 LRESULT(0)
             }
             WM_APP_ALIGNED => {
-                with_app(align_finished);
+                // Busy (menu open): the hook and the answer wait for the timer.
+                if with_app(align_finished).is_none() {
+                    SetTimer(Some(hwnd), TIMER_ALIGNED, 100, None);
+                }
+                LRESULT(0)
+            }
+            WM_TIMER if wparam.0 == TIMER_ALIGNED => {
+                if with_app(align_finished).is_some() {
+                    let _ = KillTimer(Some(hwnd), TIMER_ALIGNED);
+                }
                 LRESULT(0)
             }
             WM_APP_DISPLAYED => {

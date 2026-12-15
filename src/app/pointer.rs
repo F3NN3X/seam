@@ -106,6 +106,11 @@ pub(super) fn set_hide_pointer_typing(app: &mut App, on: bool) -> Reply {
 }
 
 pub(super) fn start_lineup(app: &mut App) {
+    // The screens are about to move under it, and it would put the hook in during the mode set.
+    if aligning() {
+        log::info!("line up not opened: the arrangement is being aligned");
+        return;
+    }
     let mons = monitors::enumerate();
     let sig = signature(mons.iter().map(|m| m.id.as_str()));
     let saved = app.cfg.desks.get(&sig).map(|d| d.borders.clone()).unwrap_or_default();
@@ -180,6 +185,40 @@ mod tests {
         cfg.pointer.wrap.ways = "up_down".into();
         switch_wrap(&mut cfg, Some(true));
         assert_eq!(cfg.pointer.wrap.ways, "up_down");
+    }
+
+    #[test]
+    fn the_hook_is_in_only_when_wanted_and_never_during_an_alignment() {
+        let plain = Config::default().pointer;
+        let mut resist = plain.clone();
+        resist.edge_resistance_px = 60;
+        let mut wrap = plain.clone();
+        wrap.wrap.on = true;
+        // Borders are enough on their own, and edge resistance or wrap once there are two screens.
+        assert!(hook_wanted(true, false, 2, true, &plain));
+        assert!(!hook_wanted(true, false, 2, false, &plain));
+        for pointer in [&resist, &wrap] {
+            assert!(hook_wanted(true, false, 2, false, pointer));
+            assert!(!hook_wanted(true, false, 1, false, pointer));
+        }
+        for pointer in [&plain, &resist, &wrap] {
+            // Off or paused, and while the screens are being moved.
+            assert!(!hook_wanted(false, false, 2, true, pointer));
+            assert!(!hook_wanted(true, true, 2, true, pointer));
+        }
+    }
+
+    #[test]
+    fn an_alignment_counts_only_until_the_screens_have_moved() {
+        let set = |job| *ALIGNING.lock().unwrap() = job;
+        assert!(!aligning());
+        let (reply, _answer) = channel();
+        set(Some(Aligning { reply: reply.clone(), result: None }));
+        assert!(aligning());
+        // Done, and only waiting for the tray to answer, as while its menu is open.
+        set(Some(Aligning { reply, result: Some(Ok(true)) }));
+        assert!(!aligning());
+        set(None);
     }
 
     fn mon(i: usize, rect: Rect) -> Mon {

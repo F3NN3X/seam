@@ -138,6 +138,8 @@ fn run_command(cmd: usize) {
         write_stats();
         return;
     }
+    // A push from before the hook went out, or from another layout, counts for nothing.
+    PUSH.set(Push::default());
     HOOK.with(|h| unsafe {
         match (cmd == ON, h.get()) {
             (true, None) => match SetWindowsHookExW(WH_MOUSE_LL, Some(ll_proc), None, 0) {
@@ -360,5 +362,17 @@ mod tests {
         for (ns, want) in cases {
             assert_eq!(bucket(ns), want, "{ns}ns");
         }
+    }
+
+    #[test]
+    fn a_push_starts_again_once_the_hook_goes_out() {
+        let edge =
+            Crossing { to: (0, 0), src: 0, dst: 1, side: crate::geom::Side::Right, over: 49, glue: None, hold: None };
+        let (push, crossed) = Push::default().after(Some(&edge), 60);
+        assert!(!crossed && push != Push::default());
+        PUSH.set(push);
+        // This thread has no hook, so taking it out only drops the push.
+        run_command(OFF);
+        assert_eq!(PUSH.get(), Push::default());
     }
 }

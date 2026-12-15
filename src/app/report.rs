@@ -142,6 +142,7 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
         tiling: tiling::tiling_state(app),
         config_sync: state::ConfigSync { state: seam::config::folder::state() },
         saves_held: Config::saves_held(),
+        save_problem: Config::save_problem(),
         stepped_aside_for: standby::full_screen_app(),
         backup_failed: backup.failed,
         last_backup: backup.last_good,

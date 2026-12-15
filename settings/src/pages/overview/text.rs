@@ -7,7 +7,7 @@ use seam::config::folder::FolderState;
 use seam::display::ModeNow;
 use seam::display::nightlight::{Mode, NightView};
 use seam::display::schedule::{Step, clock};
-use seam::state::{BorderState, Remap, State, TilingRef};
+use seam::state::{BorderState, Remap, SaveProblem, State, TilingRef};
 
 /// The colour of a status dot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,7 @@ pub fn needs(state: &State, new_screen: bool) -> Vec<Need> {
     let rows = [
         (state.safe_mode, Need::SafeMode),
         (new_screen, Need::NewScreen),
-        (state.saves_held, Need::SavesHeld),
+        (state.saves_held || state.save_problem.is_some(), Need::SavesHeld),
         (state.backup_failed.is_some(), Need::BackupFailed),
         (!state.hotkey_errors.is_empty(), Need::Shortcuts),
         (state.config_sync.state == FolderState::Unavailable, Need::FolderGone),
@@ -131,7 +131,13 @@ pub fn describe(need: &Need, state: &State, title_of: &dyn Fn(&str) -> Option<St
         ),
         Need::SavesHeld => row(
             "Changes aren't being saved",
-            "Seam couldn't keep a copy of your old settings",
+            match state.save_problem {
+                None => "Seam couldn't keep a copy of your old settings",
+                Some(SaveProblem::Unread) => {
+                    "Seam couldn't read your settings file when it started. Restart Seam to try again"
+                }
+                Some(SaveProblem::Failed) => "Seam couldn't write your settings file. It tries again every 30 seconds",
+            },
             Some("Not saved"),
             None,
             Page::General,
@@ -407,6 +413,20 @@ mod tests {
         // Safe mode is the first thing that needs the user.
         state.safe_mode = true;
         assert_eq!(needs(&state, true)[..2], [Need::SafeMode, Need::NewScreen]);
+    }
+
+    #[test]
+    fn the_saves_row_says_why_changes_arent_saved() {
+        let mut state = State { saves_held: true, ..State::default() };
+        let about = |state: &State| describe(&Need::SavesHeld, state, &|_| None).about;
+        assert_eq!(about(&state), "Seam couldn't keep a copy of your old settings");
+        state.save_problem = Some(SaveProblem::Unread);
+        assert_eq!(about(&state), "Seam couldn't read your settings file when it started. Restart Seam to try again");
+        state.save_problem = Some(SaveProblem::Failed);
+        assert_eq!(about(&state), "Seam couldn't write your settings file. It tries again every 30 seconds");
+        // A failed write alone, with nothing held, is a reason too.
+        state.saves_held = false;
+        assert_eq!(needs(&state, false), vec![Need::SavesHeld]);
     }
 
     #[test]

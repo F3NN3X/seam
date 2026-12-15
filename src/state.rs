@@ -238,6 +238,9 @@ pub struct State {
     /// Left out while false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub saves_held: bool,
+    /// Why changes aren't being saved, besides no copy of the file being kept. Left out while there is no reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub save_problem: Option<SaveProblem>,
     /// The app's name, such as "Cyberpunk 2077", while Seam is stepped aside for it. Left out otherwise.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stepped_aside_for: Option<String>,
@@ -253,6 +256,16 @@ pub struct State {
     /// Light and dark mode by schedule: what Windows has and the next switch. Left out while the schedule is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<crate::display::theme::ThemeState>,
+}
+
+/// Why changes aren't being saved, besides no copy of the file being kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveProblem {
+    /// `config.json` couldn't be read when Seam started.
+    Unread,
+    /// The last write of `config.json` failed.
+    Failed,
 }
 
 /// What API reads are served from. The tray replaces it whole, so a reader
@@ -289,6 +302,7 @@ mod tests {
             }),
             last_backup: Some("2026-12-07T09:12:00+01:00".into()),
             safe_mode: true,
+            save_problem: Some(SaveProblem::Failed),
             ..State::default()
         };
         let back: State = serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
@@ -314,7 +328,7 @@ mod tests {
     #[test]
     fn what_is_missing_is_left_out_of_the_state() {
         let state = serde_json::to_value(State::default()).unwrap();
-        for field in ["stepped_aside_for", "backup_failed", "last_backup", "safe_mode"] {
+        for field in ["stepped_aside_for", "backup_failed", "last_backup", "safe_mode", "save_problem"] {
             assert!(state.get(field).is_none(), "{field}");
         }
         let ws = WorkspaceRef { id: "a".into(), name: "A".into(), drifted: false, moved: None, not_open: None };

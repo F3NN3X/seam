@@ -16,6 +16,7 @@ mod pointer;
 mod report;
 mod restore;
 mod safe_mode;
+mod save_loop;
 mod schedule;
 mod session;
 mod share;
@@ -66,7 +67,7 @@ use restore::{
     restore_offered, settle_restore_offer,
 };
 use seam::api::{self, Client, Command, FocusScope, GroupVerb, PinKind, Reply, RpcError, WindowVerb};
-use seam::config::{ClosedApps, RestoreApps, TrayClick};
+use seam::config::{ClosedApps, RestoreApps, TrayClick, Turn};
 use seam::direction::Dir;
 use seam::state::{
     self, AlignResult, DeskRef, HotkeyError, Remap, Screen, ScreenRect, SessionRef, Snapshot, StackRef, State,
@@ -387,6 +388,9 @@ enum BalloonAction {
     LeaveSafeMode,
 }
 
+/// How long after a failed write the saver tries again.
+const SAVE_RETRY: Duration = Duration::from_secs(30);
+
 /// Writes config.json on its own thread, so the main thread never does file I/O. With the settings
 /// in a synced folder it writes the shared part there too. Each save carries the generation of
 /// the folder's file it was made from (see `folder::generation`).
@@ -399,20 +403,21 @@ impl Saver {
     fn start(hwnd: isize) -> Option<Saver> {
         let (queue, saves) = channel::<(Config, u64)>();
         let spawned = std::thread::Builder::new().name("seam-save".into()).spawn(move || {
-            while let Ok((mut latest, mut generation)) = saves.recv() {
-                while let Ok(newer) = saves.try_recv() {
-                    (latest, generation) = newer;
-                }
+            save_loop::run(&saves, SAVE_RETRY, |latest, generation| {
                 // The daily backup, the save and the settings folder, unless saves are held for a file
                 // Seam couldn't keep a copy of. The Seam window is told once they go on again.
-                // A backup that failed, or that works again, is told the same way.
+                // A backup that failed, or that works again, is told the same way, and so is a write
+                // that starts failing or works again.
                 let held = Config::saves_held();
+                let problem = Config::save_problem();
                 let backups = seam::config::backup::health();
-                let went_on = latest.save_turn(|saved| sync::saved(hwnd, saved, generation)) && held;
-                if went_on || seam::config::backup::health() != backups {
+                let turn = latest.save_turn(|saved| sync::saved(hwnd, saved, generation));
+                let went_on = turn != Turn::Held && held;
+                if went_on || Config::save_problem() != problem || seam::config::backup::health() != backups {
                     backups_changed(hwnd);
                 }
-            }
+                turn
+            });
         });
         Some(Saver { queue, thread: spawned.ok()? })
     }

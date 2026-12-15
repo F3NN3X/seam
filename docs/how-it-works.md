@@ -12,7 +12,7 @@ b = s * a + o
 
 `s` is the physical scale (pixels on B per pixel on A), and `o` is the offset. Two line pairs lined up by eye solve both, so you never measure anything. Because the map is relative to each screen, it survives rearranging screens in Windows. Screens are identified by their device path, so layouts survive reboots and come back when you reconnect the same screens (home desk, office desk, and so on).
 
-The hook runs on its own high-priority thread, so UI work can never delay mouse input. It only acts when the pointer leaves a screen across a calibrated border, and only if a physical screen is on the other side. Everywhere else it leaves Windows' behaviour untouched. It also stays out of the way when:
+The hook runs on its own high-priority thread, so UI work can never delay mouse input. It acts when the pointer leaves a screen across a calibrated border with a physical screen on the other side, and it stops the pointer at an edge that isn't on your desk. With edge resistance on, it also holds the pointer for a moment at borders you haven't lined up, and with pointer wrap on, it brings the pointer in at the opposite edge of the desk. Everywhere else it leaves Windows' behaviour untouched. It also stays out of the way when:
 
 - An app or game confines the pointer (`ClipCursor`).
 - Input is injected (remote desktop, automation tools).

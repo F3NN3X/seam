@@ -57,6 +57,8 @@ jobs:
           plugin='^integrations/streamdeck/'
           rust=false; streamdeck=false; changed=false
           if echo "$files" | grep -Ev "$docs" | grep -Evq "$plugin"; then rust=true; fi
+          # A Rust test reads the examples in this one.
+          if echo "$files" | grep -Fxq "docs/api.md"; then rust=true; fi
           if echo "$files" | grep -Ev "$docs" | grep -Eq "$plugin|^\.github/workflows/ci\.yml$"; then streamdeck=true; fi
           # The plugin itself changed, not only its docs or this workflow.
           if echo "$files" | grep -Ev "$docs" | grep -Eq "$plugin"; then changed=true; fi

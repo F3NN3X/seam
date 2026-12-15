@@ -1489,6 +1489,35 @@ fn a_read_that_fails_at_first_is_tried_again() {
 }
 
 #[test]
+fn a_load_whose_read_fails_at_first_gets_the_real_settings() {
+    let p = scratch("read-later", br#"{"version": 2, "enabled": false}"#);
+    let mut calls = 0;
+    let loaded = Config::load_with(&p, || {
+        calls += 1;
+        if calls < 3 { Err(std::io::ErrorKind::PermissionDenied.into()) } else { std::fs::read(&p) }
+    });
+    assert!(!loaded.config.enabled && !loaded.hold_saves && !store::is_held(&p));
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn a_file_whose_profile_folder_is_out_of_reach_isnt_a_first_launch() {
+    let root = scratch("offline", b"").parent().unwrap().to_path_buf();
+    let p = root.join("Roaming").join("Seam").join("config.json");
+    assert!(Config::load_noted(&p).hold_saves);
+    assert_eq!(Config::default().save_turn_at(&p, || {}, |_| {}), store::Turn::Held);
+    // The folder is back with the file in it: what runs still wasn't loaded from it.
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(&p, b"{}").unwrap();
+    assert_eq!(Config::default().save_turn_at(&p, || {}, |_| {}), store::Turn::Held);
+    assert_eq!(std::fs::read(&p).unwrap(), b"{}");
+    // Back without a file, there is nothing to lose.
+    std::fs::remove_file(&p).unwrap();
+    assert_eq!(Config::default().save_turn_at(&p, || {}, |_| {}), store::Turn::Saved);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn a_write_that_fails_is_told_and_not_pushed_then_works_again() {
     let p = scratch("write-fails", b"");
     Config { lineup_measure: true, ..Config::default() }.save_to(&p).unwrap();

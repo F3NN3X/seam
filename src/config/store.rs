@@ -51,6 +51,12 @@ pub(super) fn tries<T>(mut once: impl FnMut() -> std::io::Result<T>) -> std::io:
     result
 }
 
+/// Whether `e` says there is no file at `p`, as on a first launch. With the folder Seam's own is in gone
+/// too, such as a roaming profile on a share that is offline, the file may only be out of reach.
+fn is_absent(p: &Path, e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::NotFound && p.ancestors().nth(2).is_none_or(Path::is_dir)
+}
+
 /// What a write came to: a failure is logged when it starts, and one line when it works again.
 fn note_write(p: &Path, result: &std::io::Result<()>) {
     let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
@@ -118,7 +124,7 @@ fn may_save(p: &Path) -> bool {
         // A file that reads fine by now stays held: what runs was never loaded from it, so a save
         // would reset the user's settings. A restart loads it. Only a file that is gone is free to write.
         Hold::Unread => {
-            if !matches!(std::fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+            if !matches!(std::fs::metadata(p), Err(e) if is_absent(p, &e)) {
                 return false;
             }
             log::info!("config.json is gone, so saving goes on");
@@ -217,10 +223,15 @@ impl Config {
     }
 
     pub(super) fn load_noted(p: &Path) -> Loaded {
+        Self::load_with(p, || std::fs::read(p))
+    }
+
+    /// `load_noted`, with the read passed in so a test can make it fail at first.
+    pub(super) fn load_with(p: &Path, read: impl FnMut() -> std::io::Result<Vec<u8>>) -> Loaded {
         held().retain(|(path, _)| path != p);
-        let bytes = match tries(|| std::fs::read(p)) {
+        let bytes = match tries(read) {
             Ok(bytes) => bytes,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::clean(Config::default()),
+            Err(e) if is_absent(p, &e) => return Loaded::clean(Config::default()),
             Err(e) => {
                 // Defaults saved over a file that is only locked for now would lose the real settings.
                 hold(p, Hold::Unread);

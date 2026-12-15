@@ -893,6 +893,53 @@ pub fn parse_request(line: &str, peer: Peer) -> Result<(Value, Command), Rejecte
 mod tests {
     use super::*;
 
+    const DOCS: &str = include_str!("../../docs/api.md");
+
+    /// The example in a row of the docs' method tables, with the method the row is for.
+    fn example(row: &str) -> Option<(&str, &str)> {
+        let method = row.strip_prefix("| `")?.split('`').next()?;
+        let at = row.rfind("`{\"method\"")?;
+        Some((method, row[at + 1..].trim_end().strip_suffix("` |")?))
+    }
+
+    #[test]
+    fn every_method_example_in_the_docs_is_a_request_seam_takes() {
+        // `update.ready` is only for Seam's own exe, and the rest of them for the panel at most.
+        let seam = Peer { panel: true, own_image: true, api_enabled: true, ..Peer::default() };
+        let mut seen = 0;
+        for (method, text) in DOCS.lines().filter_map(example) {
+            seen += 1;
+            // One object is too long to show, so only the rest of its line is checked.
+            let shortened = text.contains("{...}");
+            let mut request: Value = serde_json::from_str(&text.replace("{...}", "{}"))
+                .unwrap_or_else(|e| panic!("{method}: {e} in {text}"));
+            assert_eq!(request["method"], method, "{text}");
+            // The docs leave these out to keep each line short.
+            request["jsonrpc"] = json!("2.0");
+            request["id"] = json!(1);
+            if !shortened && let Err((_, e)) = parse_request(&request.to_string(), seam) {
+                panic!("{method}: {} in {text}", e.message);
+            }
+        }
+        assert!(seen > 100, "only {seen} examples were found, so the tables have changed shape");
+    }
+
+    #[test]
+    fn every_json_block_in_the_docs_parses() {
+        let blocks: Vec<String> = DOCS
+            .replace('\r', "")
+            .split("```json\n")
+            .skip(1)
+            .filter_map(|rest| rest.split("```").next().map(str::to_string))
+            .collect();
+        assert!(!blocks.is_empty());
+        for block in blocks {
+            if let Err(e) = serde_json::from_str::<Value>(&block) {
+                panic!("{e} in {block}");
+            }
+        }
+    }
+
     #[test]
     fn config_patch_ignores_config_folder() {
         let panel = Peer { panel: true, api_enabled: true, ..Peer::default() };

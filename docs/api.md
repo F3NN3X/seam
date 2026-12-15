@@ -107,7 +107,7 @@ In the examples, `->` is what you send, with the `jsonrpc` and `id` fields left 
 | Method | Params | Result | Who | Errors | Example |
 |---|---|---|---|---|---|
 | `state.get` | none | [State](#the-state-object) | Any | | `{"method":"state.get"}` |
-| `config.get` | none | The saved `config.json`, as JSON | Any | | `{"method":"config.get"}` |
+| `config.get` | none | The settings Seam is using now, in the shape of `config.json`. Only the panel gets the settings folder, and what **Open with** and the items of a workspace open | Any | | `{"method":"config.get"}` |
 | `config.patch` | `patch`: object, a JSON merge patch | `{ok: true}` | Panel | 3, 4 | `{"method":"config.patch","params":{"patch":{"enabled":false}}}` |
 | `config.set_folder` | `path`: a folder or `null`, `take?`: `"folder"` or `"here"` | `{ok: true, state}` | Panel | 3 | `{"method":"config.set_folder","params":{"path":"D:\\OneDrive\\Seam"}}` |
 | `config.folder` | none | `{path, state, conflict_files, last_sync, kept, problem}` | Panel or Seam | | `{"method":"config.folder"}` |
@@ -129,7 +129,7 @@ In the examples, `->` is what you send, with the `jsonrpc` and `id` fields left 
 | `night.toggle` | none | `{set_up, on, strength, schedule}` | Any | `2`, `3` | `{"method":"night.toggle"}` |
 | `displays.off` | none | `{ok}` | Any | none | `{"method":"displays.off"}` |
 | `display.state` | none | `{screens: [{id, key, number, name, primary, active, mode: {width, height, hz}, resolutions: [{width, height, rates}], recommended, rotation, scale: {current, recommended, offered}, hdr, edid}], pending: {seconds_left}, can_undo}` | Panel or Seam | 2, 4 | `{"method":"display.state"}` |
-| `display.set` | `id`: a screen id from `display.state`, and exactly one of `mode`: `{width, height, hz}`, `rotation`: 0, 90, 180 or 270, `scale`: a percentage, `hdr`: bool, `active`: bool, `primary`: `true` | `{ok: true}` | Panel or Seam | `-32602`, 2, 3, 4 | `{"method":"display.set","params":{"id":"\\?\DISPLAY#A","rotation":90}}` |
+| `display.set` | `id`: a screen id from `display.state`, and exactly one of `mode`: `{width, height, hz}`, `rotation`: 0, 90, 180 or 270, `scale`: a percentage, `hdr`: bool, `active`: bool, `primary`: `true` | `{ok: true}` | Panel or Seam | `-32602`, 2, 3, 4 | `{"method":"display.set","params":{"id":"\\\\?\\DISPLAY#A","rotation":90}}` |
 | `display.keep` | none | `{ok: true}` | Panel or Seam | 2, 3, 4 | `{"method":"display.keep"}` |
 | `display.revert` | none | `{ok: true}` | Panel or Seam | 2, 3, 4 | `{"method":"display.revert"}` |
 | `display.undo` | none | `{ok: true}` | Panel or Seam | 2, 3, 4 | `{"method":"display.undo"}` |

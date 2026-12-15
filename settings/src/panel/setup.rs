@@ -9,6 +9,7 @@ use gpui_kit::component::dialog::{Dialog, DialogAction, DialogClose, DialogFoote
 use gpui_kit::component::stepper::{Stepper, StepperItem};
 use gpui_kit::component::{Disableable, WindowExt};
 use seam::apps;
+use seam::state::{SaveProblem, State};
 use seam::zones::{self, Template, ZoneLayout};
 use serde_json::Value;
 use std::cell::RefCell;
@@ -35,7 +36,7 @@ pub(super) struct Setup {
 impl Panel {
     /// Offer first-run setup, once, when the first config says it hasn't been done.
     pub(super) fn open_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.config.setup_done || self.setup.is_some() {
+        if !wanted(self.config.setup_done, self.state.as_ref()) || self.setup.is_some() {
             return;
         }
         let setup = Rc::new(Setup {
@@ -49,6 +50,12 @@ impl Panel {
         self.setup = Some(setup.clone());
         window.open_dialog(cx, move |dialog, window, cx| draw(dialog, &setup, &view, window, cx));
     }
+}
+
+/// Whether setup hasn't been done. A settings file that couldn't be read looks the same, but what setup
+/// changed wouldn't be saved, and its dialog would cover the notice that says so.
+fn wanted(setup_done: bool, state: Option<&State>) -> bool {
+    !setup_done && state.is_none_or(|s| s.save_problem != Some(SaveProblem::Unread))
 }
 
 fn plural(count: usize, one: &str, many: &str) -> String {
@@ -359,5 +366,19 @@ impl Panel {
             setup.pending.set(0);
             cx.refresh_windows();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SaveProblem, State, wanted};
+
+    #[test]
+    fn setup_isnt_offered_over_settings_that_couldnt_be_read() {
+        let with = |save_problem| State { save_problem, ..State::default() };
+        assert!(wanted(false, Some(&with(None))));
+        assert!(wanted(false, Some(&with(Some(SaveProblem::Failed)))));
+        assert!(!wanted(false, Some(&with(Some(SaveProblem::Unread)))));
+        assert!(!wanted(true, Some(&with(None))));
     }
 }

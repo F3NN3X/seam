@@ -342,6 +342,7 @@ fn delete_layout(panel: &mut Panel, entry: library::Entry, window: &mut Window, 
             .description("Screens using it keep their zones")
             .ok_text("Delete layout")
             .cancel_text("Cancel")
+            .show_cancel(true)
             .on_ok(move |_, window, cx| {
                 let entry = entry.clone();
                 let _ = view.update(cx, |panel, cx| remove_layout(panel, entry, window, cx));

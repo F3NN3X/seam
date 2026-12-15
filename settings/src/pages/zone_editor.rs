@@ -199,6 +199,7 @@ pub fn guard(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>, th
             .description("The edits to this layout haven't been saved")
             .ok_text("Discard")
             .cancel_text("Keep editing")
+            .show_cancel(true)
             .on_ok(move |_, window, cx| {
                 let then = then.clone();
                 let _ = view.update(cx, |panel, cx| {

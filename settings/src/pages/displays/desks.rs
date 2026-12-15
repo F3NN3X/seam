@@ -88,6 +88,7 @@ fn forget_old(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
             .description("Seam stops recognising them, and their borders and zones go with them")
             .ok_text("Forget desks")
             .cancel_text("Cancel")
+            .show_cancel(true)
             .on_ok(move |_, window, cx| {
                 let old = old.clone();
                 let _ = view.update(cx, |panel, cx| {

@@ -95,18 +95,24 @@ fn confirm_import(panel: &Panel, next: Config, window: &mut Window, cx: &mut Con
     };
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (view, next) = (view.clone(), next.clone());
-        alert.title("Replace your settings?").description(about).ok_text("Import").on_ok(move |_, window, cx| {
-            let next = next.clone();
-            // The tray backs up the settings first. Without that copy, nothing is imported.
-            let _ = view.update(cx, |panel, cx| {
-                let reason = json!({ "reason": "import" });
-                panel.call("backup.create", reason, window, cx, move |panel, result, window, cx| match result {
-                    Ok(_) => apply_import(panel, &next, window, cx),
-                    Err(e) => window.push_notification(refusal("Nothing imported", &error_text(&e)), cx),
+        alert
+            .title("Replace your settings?")
+            .description(about)
+            .ok_text("Import")
+            .cancel_text("Cancel")
+            .show_cancel(true)
+            .on_ok(move |_, window, cx| {
+                let next = next.clone();
+                // The tray backs up the settings first. Without that copy, nothing is imported.
+                let _ = view.update(cx, |panel, cx| {
+                    let reason = json!({ "reason": "import" });
+                    panel.call("backup.create", reason, window, cx, move |panel, result, window, cx| match result {
+                        Ok(_) => apply_import(panel, &next, window, cx),
+                        Err(e) => window.push_notification(refusal("Nothing imported", &error_text(&e)), cx),
+                    });
                 });
-            });
-            true
-        })
+                true
+            })
     });
 }
 

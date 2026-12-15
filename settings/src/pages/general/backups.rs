@@ -88,11 +88,17 @@ fn confirm_restore(panel: &Panel, backup: &Backup, window: &mut Window, cx: &mut
     window.open_alert_dialog(cx, move |alert, _, _| {
         let (view, id) = (view.clone(), id.clone());
         let description = div().flex().flex_col().gap(px(tokens::SPACE_8)).child(about).children(newer);
-        alert.title("Restore this backup?").description(description).ok_text("Restore").on_ok(move |_, window, cx| {
-            let id = id.clone();
-            let _ = view.update(cx, |panel, cx| restore(panel, id, window, cx));
-            true
-        })
+        alert
+            .title("Restore this backup?")
+            .description(description)
+            .ok_text("Restore")
+            .cancel_text("Cancel")
+            .show_cancel(true)
+            .on_ok(move |_, window, cx| {
+                let id = id.clone();
+                let _ = view.update(cx, |panel, cx| restore(panel, id, window, cx));
+                true
+            })
     });
 }
 

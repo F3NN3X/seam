@@ -4,6 +4,8 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-15
+
 ### Added
 
 - **A request to the API can say when it expires.** With `expires`, a time in milliseconds since 1970, Seam drops a request it hasn't started by then and says nothing was changed. It is described in the API docs under Lifecycle

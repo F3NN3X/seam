@@ -13,8 +13,8 @@ use crate::log;
 use crate::tray::WM_APP_API;
 use seam::api::{
     API_VERSION, BUSY, Command, DISABLED, MAX_LINE, MAX_QUEUED_EVENTS, MCP_CLIENT, MCP_OFF, Peer, REFUSED, Reply,
-    RpcError, config_for_others, config_for_panel, desks_list, error_line, event_line, parse_request, pipe_name,
-    result_line, topic_of, workspace_get, workspaces_list, zones_layouts,
+    RpcError, config_for_others, config_for_panel, desks_list, error_line, event_line, expires, parse_request,
+    pipe_name, result_line, topic_of, workspace_get, workspaces_list, zones_layouts,
 };
 use seam::config::{ApiSettings, backup};
 use seam::process;
@@ -25,7 +25,7 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, RwLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::*;
 use windows::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
@@ -50,6 +50,8 @@ const WRITE_TIMEOUT_MS: u32 = 2000;
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 /// What a client hears when its command never left the queue.
 const NEVER_RAN: &str = "Seam was busy for 60 seconds, so nothing was changed";
+/// The same, when the client said how long its request was good for.
+const EXPIRED: &str = "Seam was busy, so nothing was changed";
 /// A client with no `events.subscribe` that sends no request line for this long is dropped.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -363,7 +365,8 @@ impl Session {
         Ok(json!({ "ok": true }))
     }
 
-    fn answer(&mut self, shared: &Shared, command: Command) -> Reply {
+    /// `start_within` is how long the client still wants the command started, if it said.
+    fn answer(&mut self, shared: &Shared, command: Command, start_within: Option<Duration>) -> Reply {
         match command {
             Command::Hello { client, token, .. } => self.hello(shared, client, token),
             Command::EventsSubscribe(topics) => self.subscribe(shared, topics),
@@ -393,7 +396,7 @@ impl Session {
                 tell_backups(shared, &before);
                 kept.map_err(|_| refused("Your current settings couldn't be backed up, so nothing was restored"))?;
                 let restored = serde_json::to_value(&restored).map_err(|e| refused(e.to_string()))?;
-                run_on_main_thread(shared, Command::ConfigRestored(restored), self.panel, &self.name, self.mcp)
+                self.run_on_main_thread(shared, Command::ConfigRestored(restored), start_within)
             }
             Command::StateGet => {
                 serde_json::to_value(&read_snapshot(shared).state).map_err(|e| RpcError::new(BUSY, e.to_string()))
@@ -414,13 +417,25 @@ impl Session {
                 }
                 zones_layouts(&read_snapshot(shared), number, (pt.x, pt.y))
             }
-            command => run_on_main_thread(shared, command, self.panel, &self.name, self.mcp),
+            command => self.run_on_main_thread(shared, command, start_within),
         }
     }
 
+    fn run_on_main_thread(&self, shared: &Shared, command: Command, start_within: Option<Duration>) -> Reply {
+        let (reply, answer) = channel();
+        let id = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
+        let (panel, client, assistant) = (self.panel, self.name.clone(), self.mcp);
+        guard(&shared.queue).push_back(Queued { id, command, reply, panel, client, assistant });
+        wake_main_thread(shared);
+        wait_for_answer(&shared.queue, id, &answer, COMMAND_TIMEOUT, start_within)
+    }
+
     fn handle_line(&mut self, shared: &Shared, line: &str) -> bool {
+        let start_within = expires(line).map(time_left);
         let text = match parse_request(line, self.peer(shared)) {
-            Ok((id, command)) => match self.answer(shared, command) {
+            // It waited behind this client's earlier requests for too long.
+            Ok((id, _)) if start_within == Some(Duration::ZERO) => error_line(&id, &RpcError::new(BUSY, EXPIRED)),
+            Ok((id, command)) => match self.answer(shared, command, start_within) {
                 Ok(result) => result_line(&id, &result),
                 Err(e) => error_line(&id, &e),
             },
@@ -447,30 +462,50 @@ fn refused(message: impl Into<String>) -> RpcError {
     RpcError::new(REFUSED, message)
 }
 
-fn run_on_main_thread(shared: &Shared, command: Command, panel: bool, client: &str, assistant: bool) -> Reply {
-    let (reply, answer) = channel();
-    let id = NEXT_COMMAND.fetch_add(1, Ordering::Relaxed);
-    guard(&shared.queue).push_back(Queued { id, command, reply, panel, client: client.to_string(), assistant });
-    wake_main_thread(shared);
-    wait_for_answer(&shared.queue, id, &answer, COMMAND_TIMEOUT)
+/// How long until `at`, in milliseconds since 1970. Zero once it has passed.
+fn time_left(at: u64) -> Duration {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    Duration::from_millis(at).saturating_sub(now)
 }
 
 /// The answer to command `id`. When none comes in time the command is taken back out of the queue, so
 /// one the client was told had failed never runs later. One the main thread has already taken may still
-/// finish, and the error says which it was.
-fn wait_for_answer(queue: &Mutex<VecDeque<Queued>>, id: u64, answer: &Receiver<Reply>, timeout: Duration) -> Reply {
-    if let Ok(reply) = answer.recv_timeout(timeout) {
+/// finish, and the error says which it was. With `start_within` it is taken back that early, while one
+/// that has started by then still has until `timeout`.
+fn wait_for_answer(
+    queue: &Mutex<VecDeque<Queued>>,
+    id: u64,
+    answer: &Receiver<Reply>,
+    timeout: Duration,
+    start_within: Option<Duration>,
+) -> Reply {
+    let mut left = timeout;
+    if let Some(limit) = start_within.filter(|limit| *limit < timeout) {
+        if let Ok(reply) = answer.recv_timeout(limit) {
+            return reply;
+        }
+        if take_back(queue, id) {
+            return Err(RpcError::new(BUSY, EXPIRED));
+        }
+        left = timeout.saturating_sub(limit);
+    }
+    if let Ok(reply) = answer.recv_timeout(left) {
         return reply;
     }
-    let mut waiting = guard(queue);
-    let place = waiting.iter().position(|queued| queued.id == id);
-    let taken_back = place.and_then(|i| waiting.remove(i));
-    drop(waiting);
-    if taken_back.is_some() {
+    if take_back(queue, id) {
         return Err(RpcError::new(BUSY, NEVER_RAN));
     }
     // The answer may have come just as the time ran out.
     answer.try_recv().unwrap_or_else(|_| Err(RpcError::new(BUSY, "Seam didn't answer in time")))
+}
+
+/// Take command `id` back out of the queue. False when the main thread already has it.
+fn take_back(queue: &Mutex<VecDeque<Queued>>, id: u64) -> bool {
+    let mut waiting = guard(queue);
+    let place = waiting.iter().position(|queued| queued.id == id);
+    let taken_back = place.and_then(|i| waiting.remove(i));
+    drop(waiting);
+    taken_back.is_some()
 }
 
 /// A backup changed how backups are doing, which the state carries: the main thread publishes it again.
@@ -693,7 +728,7 @@ mod tests {
     fn a_command_its_client_gave_up_on_is_never_run() {
         let ((first, _first), (second, answer), (third, _third)) = (queued(1), queued(2), queued(3));
         let queue = Mutex::new(VecDeque::from([first, second, third]));
-        let error = wait_for_answer(&queue, 2, &answer, Duration::from_millis(1)).unwrap_err();
+        let error = wait_for_answer(&queue, 2, &answer, Duration::from_millis(1), None).unwrap_err();
         assert_eq!((error.code, error.message.as_str()), (BUSY, NEVER_RAN));
         // The others still wait their turn.
         assert_eq!(guard(&queue).iter().map(|q| q.id).collect::<Vec<_>>(), [1, 3]);
@@ -703,12 +738,12 @@ mod tests {
     fn a_command_already_taken_isnt_said_to_have_done_nothing() {
         let ((taken, answer), (other, _other)) = (queued(1), queued(2));
         let queue = Mutex::new(VecDeque::from([other]));
-        let error = wait_for_answer(&queue, 1, &answer, Duration::from_millis(1)).unwrap_err();
+        let error = wait_for_answer(&queue, 1, &answer, Duration::from_millis(1), None).unwrap_err();
         assert_eq!((error.code, error.message.as_str()), (BUSY, "Seam didn't answer in time"));
         assert_eq!(guard(&queue).len(), 1);
         // An answer in time is passed on as it is.
         taken.reply.send(Ok(json!({ "ok": true }))).unwrap();
-        assert!(wait_for_answer(&queue, 1, &answer, Duration::from_secs(5)).is_ok());
+        assert!(wait_for_answer(&queue, 1, &answer, Duration::from_secs(5), None).is_ok());
     }
 
     #[test]
@@ -719,9 +754,38 @@ mod tests {
         for command in take_from(&queue) {
             ran.push(command.id);
             // While the first one runs, the second one's client gives up.
-            assert!(wait_for_answer(&queue, 2, &answer, Duration::from_millis(1)).is_err());
+            assert!(wait_for_answer(&queue, 2, &answer, Duration::from_millis(1), None).is_err());
         }
         assert_eq!(ran, [1]);
+    }
+
+    #[test]
+    fn a_command_that_hasnt_started_when_it_expires_is_never_run() {
+        let (waiting, answer) = queued(1);
+        let queue = Mutex::new(VecDeque::from([waiting]));
+        let soon = Some(Duration::from_millis(1));
+        let error = wait_for_answer(&queue, 1, &answer, Duration::from_secs(60), soon).unwrap_err();
+        assert_eq!((error.code, error.message.as_str()), (BUSY, EXPIRED));
+        assert!(guard(&queue).is_empty());
+    }
+
+    #[test]
+    fn a_command_that_started_before_it_expires_is_waited_for() {
+        let (taken, answer) = queued(1);
+        let queue = Mutex::new(VecDeque::new());
+        let slow = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            taken.reply.send(Ok(json!({ "ok": true }))).unwrap();
+        });
+        let soon = Some(Duration::from_millis(1));
+        assert!(wait_for_answer(&queue, 1, &answer, Duration::from_secs(60), soon).is_ok());
+        slow.join().unwrap();
+    }
+
+    #[test]
+    fn a_time_that_has_passed_leaves_nothing() {
+        assert_eq!(time_left(0), Duration::ZERO);
+        assert!(time_left(u64::MAX) > Duration::from_secs(60));
     }
 
     #[test]

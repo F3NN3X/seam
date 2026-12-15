@@ -859,6 +859,16 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
     permitted.then_some(()).ok_or_else(|| RpcError::new(FORBIDDEN, "Only Seam can do that"))
 }
 
+/// When a request stops being worth starting, in milliseconds since 1970, for a client that sets it.
+/// `parse_request` refuses an `expires` this can't read.
+pub fn expires(line: &str) -> Option<u64> {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        expires: Option<u64>,
+    }
+    serde_json::from_str::<Request>(line).ok()?.expires
+}
+
 /// Turn one request line into the command it asks for.
 pub fn parse_request(line: &str, peer: Peer) -> Result<(Value, Command), Rejected> {
     let request: Value =
@@ -871,6 +881,9 @@ pub fn parse_request(line: &str, peer: Peer) -> Result<(Value, Command), Rejecte
     let Some(method) = request.get("method").and_then(Value::as_str) else {
         return Err(reject(INVALID_REQUEST, "method is missing"));
     };
+    if request.get("expires").is_some_and(|at| !at.is_null() && !at.is_u64()) {
+        return Err(reject(INVALID_REQUEST, "expires must be a time in milliseconds since 1970"));
+    }
     let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
     let parsed = command(method, &params).and_then(|c| allowed(&c, peer).map(|()| c));
     // An assistant's switch never closes windows, whatever it asked for.
@@ -900,6 +913,17 @@ mod tests {
         let method = row.strip_prefix("| `")?.split('`').next()?;
         let at = row.rfind("`{\"method\"")?;
         Some((method, row[at + 1..].trim_end().strip_suffix("` |")?))
+    }
+
+    #[test]
+    fn a_request_can_say_when_it_expires() {
+        let anyone = Peer { api_enabled: true, ..Peer::default() };
+        let line = r#"{"jsonrpc":"2.0","id":1,"method":"state.get","expires":1797350400000}"#;
+        assert_eq!(expires(line), Some(1_797_350_400_000));
+        assert!(parse_request(line, anyone).is_ok());
+        assert_eq!(expires(r#"{"jsonrpc":"2.0","id":1,"method":"state.get"}"#), None);
+        // One inside `params` is the method's own business.
+        assert_eq!(expires(r#"{"jsonrpc":"2.0","id":1,"method":"state.get","params":{"expires":5}}"#), None);
     }
 
     #[test]
@@ -1467,6 +1491,7 @@ mod tests {
             ("[]".to_string(), anyone, INVALID_REQUEST),
             (r#"{"id":1,"method":"state.get"}"#.to_string(), anyone, INVALID_REQUEST),
             (r#"{"jsonrpc":"2.0","id":1}"#.to_string(), anyone, INVALID_REQUEST),
+            (r#"{"jsonrpc":"2.0","id":1,"method":"state.get","expires":"soon"}"#.to_string(), anyone, INVALID_REQUEST),
             (request("window.close", "{}"), anyone, METHOD_NOT_FOUND),
             (request("remap.set", r#"{"on":"yes"}"#), anyone, INVALID_PARAMS),
             (request("pointer.wrap", r#"{"on":"yes"}"#), anyone, INVALID_PARAMS),

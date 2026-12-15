@@ -6,7 +6,7 @@ The Stream Deck plugin, the local API and assistants
 
 ## Stream Deck
 
-A Stream Deck plugin in `integrations/streamdeck` (version 0.10.0) puts Seam on keys. It talks to the running Seam over the local API, so **Let other apps control Seam** has to stay on in General.
+A Stream Deck plugin in `integrations/streamdeck` (version 0.10.1) puts Seam on keys. It talks to the running Seam over the local API, so **Let other apps control Seam** has to stay on in General.
 
 | Action | What it does |
 |---|---|

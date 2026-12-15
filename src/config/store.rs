@@ -1,25 +1,97 @@
 //! Where the file lives, and reading, importing and saving it.
 
 use super::*;
+use crate::state::SaveProblem;
 use std::sync::{Mutex, MutexGuard};
 
-/// Files a load couldn't keep any copy of although they didn't load whole, with their bytes: a save
-/// would lose what this Seam can't read, so none happens until a copy is kept. By path, as a test's
-/// file is never the real one.
-static HELD: Mutex<Vec<(PathBuf, Vec<u8>)>> = Mutex::new(Vec::new());
+/// Why saves to a file are held.
+#[derive(Clone)]
+enum Hold {
+    /// It didn't load whole and no copy of it could be kept: its bytes, to try again.
+    Bytes(Vec<u8>),
+    /// It couldn't be read at all, so what runs was never loaded from it.
+    Unread,
+}
 
-fn held() -> MutexGuard<'static, Vec<(PathBuf, Vec<u8>)>> {
+/// Files whose saves are held: a save would lose what this Seam can't read, so none happens until
+/// it is dealt with. By path, as a test's file is never the real one.
+static HELD: Mutex<Vec<(PathBuf, Hold)>> = Mutex::new(Vec::new());
+
+/// Files the last write to failed, by path for the same reason.
+static FAILED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+fn held() -> MutexGuard<'static, Vec<(PathBuf, Hold)>> {
     HELD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn hold(p: &Path, bytes: &[u8]) {
+fn hold(p: &Path, why: Hold) {
     let mut held = held();
     held.retain(|(path, _)| path != p);
-    held.push((p.to_path_buf(), bytes.to_vec()));
+    held.push((p.to_path_buf(), why));
+}
+
+/// Tries in all for a read or a write that fails, and how long between them.
+const TRIES: u32 = 5;
+const TRY_GAP: std::time::Duration =
+    if cfg!(test) { std::time::Duration::from_millis(1) } else { std::time::Duration::from_millis(200) };
+
+/// `once`, again after a gap while it fails, as a file another program has open does for a moment.
+/// A file that isn't there is an answer, not a failure.
+pub(super) fn tries<T>(mut once: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut result = once();
+    for _ in 1..TRIES {
+        match &result {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                std::thread::sleep(TRY_GAP);
+                result = once();
+            }
+            _ => break,
+        }
+    }
+    result
+}
+
+/// What a write came to: a failure is logged when it starts, and one line when it works again.
+fn note_write(p: &Path, result: &std::io::Result<()>) {
+    let mut failed = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    let was = failed.iter().any(|path| path == p);
+    match result {
+        Err(e) if !was => {
+            log::info!("config.json couldn't be written, so changes aren't saved until it can: {e}");
+            failed.push(p.to_path_buf());
+        }
+        Ok(()) if was => {
+            log::info!("config.json is written again");
+            failed.retain(|path| path != p);
+        }
+        _ => {}
+    }
+}
+
+pub(super) fn write_failed(p: &Path) -> bool {
+    FAILED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|path| path == p)
+}
+
+/// What a turn of the save thread came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// Saves are held, so nothing was written.
+    Held,
+    Saved,
+    /// The write failed, and nothing was pushed to the settings folder.
+    Failed,
 }
 
 pub(super) fn is_held(p: &Path) -> bool {
     held().iter().any(|(path, _)| path == p)
+}
+
+pub(super) fn problem(p: &Path) -> Option<SaveProblem> {
+    if held().iter().any(|(path, why)| path == p && matches!(why, Hold::Unread)) {
+        Some(SaveProblem::Unread)
+    } else {
+        write_failed(p).then_some(SaveProblem::Failed)
+    }
 }
 
 /// The most copies kept beside `config.json` when the backups folder can't be written.
@@ -38,8 +110,21 @@ fn keep_copy(p: &Path, bytes: &[u8]) -> Result<String, String> {
 
 /// Whether saves to `p` may go on: none is held, or a copy kept now lets them.
 fn may_save(p: &Path) -> bool {
-    let Some(bytes) = held().iter().find(|(path, _)| path == p).map(|(_, bytes)| bytes.clone()) else {
+    let Some(why) = held().iter().find(|(path, _)| path == p).map(|(_, why)| why.clone()) else {
         return true;
+    };
+    let bytes = match why {
+        Hold::Bytes(bytes) => bytes,
+        // A file that reads fine by now stays held: what runs was never loaded from it, so a save
+        // would reset the user's settings. A restart loads it. Only a file that is gone is free to write.
+        Hold::Unread => {
+            if !matches!(std::fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                return false;
+            }
+            log::info!("config.json is gone, so saving goes on");
+            held().retain(|(path, _)| path != p);
+            return true;
+        }
     };
     match keep_copy(p, &bytes) {
         Ok(kept) => {
@@ -56,7 +141,7 @@ pub(super) struct Loaded {
     pub config: Config,
     /// What to log about it.
     pub notes: Vec<String>,
-    /// No copy of a file that didn't load whole could be kept, so nothing may be saved.
+    /// No copy of a file that didn't load whole could be kept, or the file couldn't be read, so nothing may be saved.
     pub hold_saves: bool,
 }
 
@@ -114,9 +199,16 @@ impl Config {
         (loaded.config, loaded.notes)
     }
 
-    /// Saves are held because no copy of a file that didn't load whole could be kept yet.
+    /// Saves are held because no copy of a file that didn't load whole could be kept yet, or the file
+    /// couldn't be read at start-up.
     pub fn saves_held() -> bool {
         is_held(&Self::path())
+    }
+
+    /// Why changes aren't being saved, apart from the copy of the file: it couldn't be read at start-up
+    /// (which wins), or the last write failed.
+    pub fn save_problem() -> Option<SaveProblem> {
+        problem(&Self::path())
     }
 
     #[cfg(test)]
@@ -126,7 +218,16 @@ impl Config {
 
     pub(super) fn load_noted(p: &Path) -> Loaded {
         held().retain(|(path, _)| path != p);
-        let Ok(bytes) = std::fs::read(p) else { return Loaded::clean(Config::default()) };
+        let bytes = match tries(|| std::fs::read(p)) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Loaded::clean(Config::default()),
+            Err(e) => {
+                // Defaults saved over a file that is only locked for now would lose the real settings.
+                hold(p, Hold::Unread);
+                let note = format!("config.json couldn't be read ({e}), so nothing is saved until Seam is restarted");
+                return Loaded { notes: vec![note], hold_saves: true, ..Loaded::clean(Config::default()) };
+            }
+        };
         let backups = p.with_file_name(backup::DIR);
         let parsed = match lenient::parse(&bytes) {
             Ok(parsed) => parsed,
@@ -148,7 +249,7 @@ impl Config {
                         .notes
                         .push(format!("no copy of config.json kept ({e}), so nothing is saved until one can be"));
                     loaded.hold_saves = true;
-                    hold(p, &bytes);
+                    hold(p, Hold::Bytes(bytes.clone()));
                 }
             }
         }
@@ -184,7 +285,7 @@ impl Config {
         if backed_up.is_err() && moved.is_err() {
             loaded.notes.push("no copy of config.json kept, so nothing is saved until one can be".to_string());
             loaded.hold_saves = true;
-            hold(p, bytes);
+            hold(p, Hold::Bytes(bytes.to_vec()));
         }
         let folder = serde_json::from_slice::<serde_json::Value>(bytes)
             .ok()
@@ -285,36 +386,43 @@ impl Config {
     }
 
     /// Write `config.json`, unless saves are held (see `load`).
-    pub fn save(&self) {
-        self.save_to(&Self::path());
+    pub fn save(&self) -> std::io::Result<()> {
+        self.save_to(&Self::path())
     }
 
     /// The save thread's turn: the daily backup, the save, then `pushed`, which writes the settings
     /// folder. None of it while saves are held, and each turn first tries again to keep a copy of the file
-    /// that held them. False when the turn was held.
-    pub fn save_turn(&self, pushed: impl FnOnce(&Config)) -> bool {
+    /// that held them. A save that failed isn't pushed, so the folder never gets what this PC doesn't have.
+    pub fn save_turn(&self, pushed: impl FnOnce(&Config)) -> Turn {
         self.save_turn_at(&Self::path(), backup::daily, pushed)
     }
 
-    pub(super) fn save_turn_at(&self, p: &Path, daily: impl FnOnce(), pushed: impl FnOnce(&Config)) -> bool {
+    pub(super) fn save_turn_at(&self, p: &Path, daily: impl FnOnce(), pushed: impl FnOnce(&Config)) -> Turn {
         if !may_save(p) {
-            return false;
+            return Turn::Held;
         }
         daily();
-        self.save_to(p);
+        if self.save_to(p).is_err() {
+            return Turn::Failed;
+        }
         pushed(self);
-        true
+        Turn::Saved
     }
 
-    pub(super) fn save_to(&self, p: &Path) {
+    pub(super) fn save_to(&self, p: &Path) -> std::io::Result<()> {
         if is_held(p) {
-            return;
+            return Err(std::io::Error::other("saves are held"));
         }
+        let result = self.write_to(p);
+        note_write(p, &result);
+        result
+    }
+
+    fn write_to(&self, p: &Path) -> std::io::Result<()> {
         if let Some(dir) = p.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            std::fs::create_dir_all(dir)?;
         }
-        if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = write_atomic(p, &s);
-        }
+        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        tries(|| write_atomic(p, &text))
     }
 }

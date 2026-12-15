@@ -298,7 +298,7 @@ fn a_newer_version_loads_and_is_backed_up() {
     assert_eq!(backed_up(&p, "unreadable"), file);
     assert!(p.exists());
     // Once this Seam has saved it, the file loses nothing more, so it isn't kept again.
-    loaded.config.save_to(&p);
+    loaded.config.save_to(&p).unwrap();
     let again = Config::load_noted(&p);
     assert!(again.notes.iter().any(|n| n.contains("newer Seam")), "{:?}", again.notes);
     assert_eq!(backups_of(&p, "unreadable").len(), 1);
@@ -328,7 +328,7 @@ fn a_setting_this_version_doesnt_know_is_kept_in_a_backup() {
     assert_eq!(backed_up(&p, "unreadable"), file);
     // A file this version wrote itself has nothing to keep.
     std::fs::remove_dir_all(p.with_file_name(backup::DIR)).unwrap();
-    Config::default().save_to(&p);
+    Config::default().save_to(&p).unwrap();
     assert!(Config::load_noted(&p).notes.is_empty());
     assert!(backups_of(&p, "unreadable").is_empty());
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
@@ -383,11 +383,11 @@ fn held_file(name: &str) -> (PathBuf, Vec<u8>) {
 #[test]
 fn a_held_save_writes_nothing_and_doesnt_push() {
     let (p, bytes) = held_file("held-save");
-    Config::default().save_to(&p);
+    assert!(Config::default().save_to(&p).is_err());
     assert_eq!(std::fs::read(&p).unwrap(), bytes);
     let (daily, pushed) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
-    let saved = Config::default().save_turn_at(&p, || daily.set(true), |_| pushed.set(true));
-    assert!(!saved && !daily.get() && !pushed.get());
+    let turn = Config::default().save_turn_at(&p, || daily.set(true), |_| pushed.set(true));
+    assert!(turn == store::Turn::Held && !daily.get() && !pushed.get());
     assert_eq!(std::fs::read(&p).unwrap(), bytes);
     assert!(store::is_held(&p));
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
@@ -400,7 +400,8 @@ fn a_held_save_goes_on_once_a_copy_can_be_kept() {
     std::fs::remove_file(p.with_file_name(backup::DIR)).unwrap();
     let (daily, pushed) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
     let next = Config { lineup_measure: true, ..Config::default() };
-    assert!(next.save_turn_at(&p, || daily.set(true), |saved| pushed.set(saved.lineup_measure)));
+    let turn = next.save_turn_at(&p, || daily.set(true), |saved| pushed.set(saved.lineup_measure));
+    assert_eq!(turn, store::Turn::Saved);
     assert!(daily.get() && pushed.get() && !store::is_held(&p));
     // The file as it was is in the backup, and the save went through.
     let kept: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -583,7 +584,7 @@ fn save_then_load_on_disk() {
     let p = scratch("save", b"");
     let mut c = Config { enabled: false, ..Config::default() };
     c.seen.push("sig".into());
-    c.save_to(&p);
+    c.save_to(&p).unwrap();
     let back = Config::load_from(&p);
     assert!(!back.enabled && back.seen == ["sig"]);
     assert!(!p.with_extension("json.tmp").exists());
@@ -595,7 +596,7 @@ fn changing_one_field_keeps_saved_layouts() {
     let p = scratch("edit", br#"{"layouts": {"desk": []}, "seen": ["desk"]}"#);
     let mut c = Config::load_from(&p);
     c.enabled = false;
-    c.save_to(&p);
+    c.save_to(&p).unwrap();
     let back = Config::load_from(&p);
     assert!(!back.enabled && back.desks.contains_key("desk") && back.seen == ["desk"]);
     let _ = std::fs::remove_dir_all(p.parent().unwrap());
@@ -631,7 +632,7 @@ fn a_v1_file_becomes_v2_without_losing_anything() {
     assert_eq!(desk.borders[1], border("A", "D", Side::Right, 0.7807, 212.0));
 
     // The first save writes v2 only, and the original stays in the backup.
-    c.save_to(&p);
+    c.save_to(&p).unwrap();
     assert_eq!(std::fs::read_to_string(&backup).unwrap(), V1);
     let saved = std::fs::read_to_string(&p).unwrap();
     assert!(!saved.contains("layouts"), "{saved}");
@@ -661,7 +662,7 @@ fn a_v1_file_becomes_v2_without_losing_anything() {
 fn a_corrupt_file_is_not_destroyed_by_the_next_save() {
     let original = br#"{"layouts": {"my-desk": [ damaged"#;
     let p = scratch("keep", original);
-    Config::load_from(&p).save_to(&p);
+    Config::load_from(&p).save_to(&p).unwrap();
     let dir = p.parent().unwrap();
     let kept = std::fs::read_dir(dir).unwrap().any(|e| std::fs::read(e.unwrap().path()).is_ok_and(|b| b == original));
     let _ = std::fs::remove_dir_all(dir);
@@ -1398,4 +1399,110 @@ fn an_older_file_has_no_cycle_keys_and_the_default_cycle_settings() {
     let some: Config = serde_json::from_str(r#"{"windows": {"cycle_minimized": false}}"#).unwrap();
     assert!(!some.windows.cycle_minimized);
     assert!(!some.windows.cycle_other_workspaces);
+}
+
+/// The file opened so that nothing else can read it or replace it, until the handle is dropped.
+fn locked(p: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    std::fs::OpenOptions::new().read(true).share_mode(0).open(p).unwrap()
+}
+
+#[test]
+fn a_file_that_cant_be_read_is_never_saved_over() {
+    let bytes = br#"{"version": 2, "enabled": false}"#;
+    let p = scratch("unread", bytes);
+    let lock = locked(&p);
+    let loaded = Config::load_noted(&p);
+    assert!(loaded.hold_saves && store::is_held(&p) && loaded.config.enabled);
+    assert_eq!(store::problem(&p), Some(crate::state::SaveProblem::Unread));
+    assert!(loaded.notes.iter().any(|n| n.contains("couldn't be read")), "{:?}", loaded.notes);
+    drop(lock);
+    let (daily, pushed) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    let turn = Config::default().save_turn_at(&p, || daily.set(true), |_| pushed.set(true));
+    assert!(turn == store::Turn::Held && !daily.get() && !pushed.get());
+    assert!(Config::default().save_to(&p).is_err());
+    assert_eq!(std::fs::read(&p).unwrap(), bytes);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn a_file_that_was_never_read_stays_held_until_it_is_gone() {
+    let p = scratch("unread-later", br#"{"version": 2, "enabled": false}"#);
+    let lock = locked(&p);
+    assert!(Config::load_noted(&p).hold_saves);
+    drop(lock);
+    // It reads fine by now, but what runs wasn't loaded from it, so a save would reset the settings.
+    assert!(std::fs::read(&p).is_ok());
+    assert_eq!(Config::default().save_turn_at(&p, || {}, |_| {}), store::Turn::Held);
+    assert!(store::is_held(&p));
+    std::fs::remove_file(&p).unwrap();
+    assert_eq!(Config::default().save_turn_at(&p, || {}, |_| {}), store::Turn::Saved);
+    assert!(!store::is_held(&p) && p.exists());
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn a_directory_in_the_files_place_holds_saves_too() {
+    let p = scratch("unread-dir", b"");
+    std::fs::remove_file(&p).unwrap();
+    std::fs::create_dir(&p).unwrap();
+    assert!(Config::load_noted(&p).hold_saves);
+    assert_eq!(Config::default().save_turn_at(&p, || {}, |_| {}), store::Turn::Held);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn a_missing_file_is_a_clean_first_launch() {
+    let p = scratch("first-launch", b"");
+    std::fs::remove_file(&p).unwrap();
+    let loaded = Config::load_noted(&p);
+    assert!(!loaded.hold_saves && loaded.notes.is_empty() && !store::is_held(&p));
+    assert_eq!(Config::default().save_turn_at(&p, || {}, |_| {}), store::Turn::Saved);
+    assert!(p.exists());
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
+}
+
+#[test]
+fn a_read_that_fails_at_first_is_tried_again() {
+    use std::io::{Error, ErrorKind};
+    let calls = std::cell::Cell::new(0);
+    let read = store::tries(|| {
+        calls.set(calls.get() + 1);
+        if calls.get() < 3 { Err(Error::from(ErrorKind::PermissionDenied)) } else { Ok(calls.get()) }
+    });
+    assert_eq!(read.unwrap(), 3);
+    // Five tries in all, then the error.
+    calls.set(0);
+    let failed: std::io::Result<()> = store::tries(|| {
+        calls.set(calls.get() + 1);
+        Err(Error::from(ErrorKind::PermissionDenied))
+    });
+    assert!(failed.is_err() && calls.get() == 5);
+    // A file that turns up missing is an answer: no more tries.
+    calls.set(0);
+    let gone: std::io::Result<()> = store::tries(|| {
+        calls.set(calls.get() + 1);
+        Err(Error::from(if calls.get() < 2 { ErrorKind::PermissionDenied } else { ErrorKind::NotFound }))
+    });
+    assert_eq!(gone.unwrap_err().kind(), ErrorKind::NotFound);
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn a_write_that_fails_is_told_and_not_pushed_then_works_again() {
+    let p = scratch("write-fails", b"");
+    Config { lineup_measure: true, ..Config::default() }.save_to(&p).unwrap();
+    let before = std::fs::read(&p).unwrap();
+    let lock = locked(&p);
+    let pushed = std::cell::Cell::new(false);
+    let next = Config { lineup_measure: false, ..Config::default() };
+    assert_eq!(next.save_turn_at(&p, || {}, |_| pushed.set(true)), store::Turn::Failed);
+    assert!(!pushed.get() && store::write_failed(&p) && !store::is_held(&p));
+    assert_eq!(store::problem(&p), Some(crate::state::SaveProblem::Failed));
+    drop(lock);
+    assert_eq!(std::fs::read(&p).unwrap(), before);
+    assert_eq!(next.save_turn_at(&p, || {}, |_| pushed.set(true)), store::Turn::Saved);
+    assert!(pushed.get() && !store::write_failed(&p));
+    assert!(!Config::load_from(&p).lineup_measure);
+    let _ = std::fs::remove_dir_all(p.parent().unwrap());
 }

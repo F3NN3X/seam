@@ -7,6 +7,7 @@ use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder as _;
 use seam::config::backup::{Backup, Reason};
+use seam::state::SaveProblem;
 use semver::Version;
 
 /// The backups shown until Show all.
@@ -173,13 +174,22 @@ fn menu(i: usize, backup: &Backup, title: &str, cx: &mut Context<Panel>) -> AnyE
 
 /// Once a visit, while the tray holds saves: nothing changed here is kept.
 pub(super) fn warn_if_held(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
-    if panel.saves_warned || !panel.state.as_ref().is_some_and(|s| s.saves_held) {
+    let Some(state) = panel.state.as_ref().filter(|s| s.saves_held || s.save_problem.is_some()) else { return };
+    if panel.saves_warned {
         return;
     }
+    let why = match state.save_problem {
+        None => "Changes aren't being saved because Seam couldn't keep a copy of your old settings",
+        Some(SaveProblem::Unread) => {
+            "Changes aren't being saved because Seam couldn't read your settings file. Restart Seam to try again"
+        }
+        Some(SaveProblem::Failed) => {
+            "Changes aren't being saved because Seam couldn't write your settings file. It tries again every 30 seconds"
+        }
+    };
     panel.saves_warned = true;
     // After this frame: a notice can't be added while the window draws.
-    window.defer(cx, |window, cx| {
-        let why = "Changes aren't being saved because Seam couldn't keep a copy of your old settings";
+    window.defer(cx, move |window, cx| {
         window.push_notification(refusal("Settings not saved", why), cx);
     });
 }

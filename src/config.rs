@@ -23,6 +23,7 @@ mod sync_tests;
 mod tests;
 
 use migrate::keep_v1_copy;
+pub use store::Turn;
 pub(crate) use store::write_atomic;
 
 const CURRENT_VERSION: u32 = 2;

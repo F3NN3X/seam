@@ -30,6 +30,16 @@ pub fn work_of(mon: &Mon) -> Rect {
         .unwrap_or_else(|| Rect { x: mon.rect.left, y: mon.rect.top, w: mon.rect.width(), h: mon.rect.height() })
 }
 
+/// The panel's window over the screen.
+#[derive(Default)]
+pub enum ScreenWindow {
+    #[default]
+    Closed,
+    /// Asked for, and not there yet. What is wanted by then is looked at once it is.
+    Opening,
+    Open(Shown),
+}
+
 /// The window the panel has open, and what it was opened for.
 pub struct Shown {
     handle: WindowHandle<ScreenEditor>,
@@ -51,8 +61,8 @@ fn wanted(panel: &Panel) -> Option<(Rect, bool)> {
 /// its mode, or close it. Called from every draw, and a no-op once it matches.
 pub fn sync(panel: &mut Panel, cx: &mut Context<Panel>) {
     let matches = match (&panel.screen_window, wanted(panel)) {
-        (None, None) => true,
-        (Some(shown), Some((area, mirror))) => shown.area == area && shown.mirror == mirror,
+        (ScreenWindow::Opening, _) | (ScreenWindow::Closed, None) => true,
+        (ScreenWindow::Open(shown), Some((area, mirror))) => shown.area == area && shown.mirror == mirror,
         _ => false,
     };
     if !matches {
@@ -64,28 +74,30 @@ pub fn sync(panel: &mut Panel, cx: &mut Context<Panel>) {
 }
 
 fn apply(entity: Entity<Panel>, cx: &mut App) {
-    let (old, want) = entity.update(cx, |panel, _| (panel.screen_window.take(), wanted(panel)));
-    let shown = match (old, want) {
-        (None, None) => None,
-        (Some(old), None) => {
+    let (old, want) = entity.update(cx, |panel, _| (std::mem::take(&mut panel.screen_window), wanted(panel)));
+    let window = match (old, want) {
+        (ScreenWindow::Opening, _) => ScreenWindow::Opening,
+        (ScreenWindow::Closed, None) => ScreenWindow::Closed,
+        (ScreenWindow::Open(old), None) => {
             close(&old, cx);
-            None
+            ScreenWindow::Closed
         }
-        (None, Some((area, mirror))) => open(&entity, area, mirror, cx),
-        (Some(old), Some((area, mirror))) if old.mirror == mirror => {
-            let moved = old.handle.update(cx, |view, _, _| view.area = area).is_ok();
-            moved.then(|| {
+        (ScreenWindow::Closed, Some((area, mirror))) => open(&entity, area, mirror, cx),
+        (ScreenWindow::Open(old), Some((area, mirror))) if old.mirror == mirror => {
+            if old.handle.update(cx, |view, _, _| view.area = area).is_ok() {
                 place_later(area, mirror, cx);
-                Shown { area, ..old }
-            })
+                ScreenWindow::Open(Shown { area, ..old })
+            } else {
+                ScreenWindow::Closed
+            }
         }
-        (Some(old), Some((area, mirror))) => {
+        (ScreenWindow::Open(old), Some((area, mirror))) => {
             close(&old, cx);
             open(&entity, area, mirror, cx)
         }
     };
     entity.update(cx, |panel, cx| {
-        panel.screen_window = shown;
+        panel.screen_window = window;
         cx.notify();
     });
 }
@@ -95,13 +107,13 @@ fn close(shown: &Shown, cx: &mut App) {
 }
 
 /// Close the window with no say from the editor, for when the panel goes.
-pub fn close_all(shown: Option<&Shown>, cx: &mut App) {
-    if let Some(shown) = shown {
+pub fn close_all(window: &ScreenWindow, cx: &mut App) {
+    if let ScreenWindow::Open(shown) = window {
         close(shown, cx);
     }
 }
 
-fn open(panel: &Entity<Panel>, area: Rect, mirror: bool, cx: &mut App) -> Option<Shown> {
+fn open(panel: &Entity<Panel>, area: Rect, mirror: bool, cx: &mut App) -> ScreenWindow {
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions { title: Some(TITLE.into()), appears_transparent: true, ..Default::default() }),
         // Only a starting point. Win32 puts it on the screen, in physical pixels.
@@ -112,15 +124,36 @@ fn open(panel: &Entity<Panel>, area: Rect, mirror: bool, cx: &mut App) -> Option
         focus: false,
         ..Default::default()
     };
-    let handle = cx
-        .open_window(options, |window, cx| {
-            // Closing it any other way would leave the panel believing it's open.
-            window.on_window_should_close(cx, |_, _| false);
-            cx.new(|cx| ScreenEditor::new(panel.clone(), area, mirror, window, cx))
-        })
-        .ok()?;
-    place_later(area, mirror, cx);
-    Some(Shown { handle, area, mirror })
+    let owner = panel.downgrade();
+    let panel = panel.clone();
+    let opening = cx.open_window(options, move |window, cx| {
+        // Closing it any other way would leave the panel believing it's open.
+        window.on_window_should_close(cx, |_, _| false);
+        cx.new(|cx| ScreenEditor::new(&panel, area, mirror, window, cx))
+    });
+    cx.spawn(async move |cx| {
+        let shown = opening.await.ok().map(|handle| Shown { handle, area, mirror });
+        cx.update(|cx| opened(&owner, shown, cx));
+    })
+    .detach();
+    ScreenWindow::Opening
+}
+
+/// The window is there, or couldn't be had. The panel's next draw puts right anything it wants
+/// differently by now.
+fn opened(panel: &WeakEntity<Panel>, shown: Option<Shown>, cx: &mut App) {
+    let window = shown.map_or(ScreenWindow::Closed, ScreenWindow::Open);
+    let Some(panel) = panel.upgrade() else {
+        close_all(&window, cx);
+        return;
+    };
+    if let ScreenWindow::Open(shown) = &window {
+        place_later(shown.area, shown.mirror, cx);
+    }
+    panel.update(cx, |panel, cx| {
+        panel.screen_window = window;
+        cx.notify();
+    });
 }
 
 /// gpui only hears about the new size if it isn't mid-update when Win32 sends
@@ -138,7 +171,9 @@ pub fn restack() {
 }
 
 struct ScreenEditor {
-    panel: Entity<Panel>,
+    /// Weak, because the panel owns this window: a strong handle would keep the panel, and so this
+    /// window, around after the Seam window closes.
+    panel: WeakEntity<Panel>,
     /// The work area in physical pixels, in the desktop's coordinates.
     area: Rect,
     mirror: bool,
@@ -148,13 +183,13 @@ struct ScreenEditor {
 }
 
 impl ScreenEditor {
-    fn new(panel: Entity<Panel>, area: Rect, mirror: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(panel: &Entity<Panel>, area: Rect, mirror: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         if !mirror {
             focus.focus(window, cx);
         }
         let subscriptions = vec![
-            cx.observe(&panel, |_, _, cx| cx.notify()),
+            cx.observe(panel, |_, _, cx| cx.notify()),
             // A click here brings it forward, so the panel is lifted back over it.
             cx.observe_window_activation(window, |this, window, _| {
                 if window.is_window_active() && !this.mirror {
@@ -162,7 +197,7 @@ impl ScreenEditor {
                 }
             }),
         ];
-        ScreenEditor { panel, area, mirror, focus, retries: 0, _subscriptions: subscriptions }
+        ScreenEditor { panel: panel.downgrade(), area, mirror, focus, retries: 0, _subscriptions: subscriptions }
     }
 }
 
@@ -179,7 +214,8 @@ impl Render for ScreenEditor {
             self.retries += 1;
             place_later(self.area, self.mirror, cx);
         }
-        let panel = self.panel.read(cx);
+        let Some(panel) = self.panel.upgrade() else { return div().into_any_element() };
+        let panel = panel.read(cx);
         let Some(editor) = panel.editor.as_ref() else { return div().into_any_element() };
         let gap = panel.config.zones.gap.min(32);
         let (tree, selected) = (editor.tree.clone(), editor.selected);
@@ -203,23 +239,24 @@ impl Render for ScreenEditor {
             .key_context(CONTEXT)
             .track_focus(&focus)
             .on_action(move |_: &DiscardEdit, _, cx| {
-                esc.update(cx, discard);
+                let _ = esc.update(cx, discard);
             })
             .on_action(move |_: &UndoEdit, _, cx| {
-                back.update(cx, undo);
+                let _ = back.update(cx, undo);
             })
             .on_mouse_down(MouseButton::Left, {
                 let focus = focus.clone();
                 move |_, window, cx| focus.focus(window, cx)
             })
             .on_drag_move(move |e: &DragMoveEvent<DragDivider>, _, cx| {
-                drag.update(cx, |panel, cx| drag_to(panel, e.event.position, e.bounds.origin, (ratio, area), cx));
+                let _ =
+                    drag.update(cx, |panel, cx| drag_to(panel, e.event.position, e.bounds.origin, (ratio, area), cx));
             })
             .on_mouse_up(MouseButton::Left, move |_, _, cx| {
-                up.update(cx, end_drag);
+                let _ = up.update(cx, end_drag);
             })
             .on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
-                out.update(cx, end_drag);
+                let _ = out.update(cx, end_drag);
             })
             .into_any_element()
     }
@@ -279,7 +316,7 @@ impl ScreenEditor {
                     .when(!chosen, |d| d.bg(p.surface_raised.opacity(0.3)).border_color(p.hairline_strong))
                     .when(!mirror, |d| {
                         d.cursor_pointer().on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                            panel.update(cx, |panel, cx| select(panel, i, cx));
+                            let _ = panel.update(cx, |panel, cx| select(panel, i, cx));
                         })
                     })
                     .child(label),
@@ -325,7 +362,7 @@ impl ScreenEditor {
                 handle = if vertical { handle.cursor_col_resize() } else { handle.cursor_row_resize() }
                     .hover(|d| d.bg(p.accent.opacity(0.25)))
                     .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        panel.update(cx, |panel, _| begin_drag(panel, path.clone()));
+                        let _ = panel.update(cx, |panel, _| begin_drag(panel, path.clone()));
                     })
                     .on_drag(DragDivider, |drag, _, _, cx| {
                         cx.stop_propagation();

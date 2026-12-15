@@ -4,6 +4,15 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Changed
+
+- **The Seam window and the quick panel open faster.** On the PC they were timed on, the window shows in about two thirds of the time it took, and the quick panel in half. Both now run on gpui-kit 1.0.
+
+### Fixed
+
+- **Questions can be answered with no.** The questions asked before discarding layout changes, deleting a layout, forgetting desks, restoring a backup and importing settings showed only the button that goes ahead. Each now has **Cancel** beside it, or **Keep editing** for a layout.
+- **Closing Seam while you edit a layout closes all of it.** It left an unseen window over the screen and kept running, so the Seam window couldn't be opened again.
+
 ## [0.16.0] - 2026-12-14
 
 ### Added

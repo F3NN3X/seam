@@ -1,7 +1,8 @@
 //! The "Seam" theme: the design tokens, for our own elements and for the kit's.
 
-use gpui_kit::component::{ActiveTheme, Theme, ThemeRegistry};
+use gpui_kit::component::{ActiveTheme, Theme, ThemeRegistry, ThemeSet};
 use gpui_kit::*;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 mod contrast;
@@ -31,7 +32,28 @@ const THEMES: &str = r##"{"name":"Seam","themes":[
    "button.secondary.hover.background":"#3A3A3A","button.secondary.active.background":"#3A3A3A",
    "scrollbar.background":"#00000000","selection.background":"#FFB02066","caret":"#F3F3F3"}}]}"##;
 
-pub fn install(cx: &mut App) {
+/// Start the kit, with Seam's theme in place before it does.
+///
+/// The kit's `init` checks that the mono font of the theme it finds is installed, unless the theme names
+/// one of its own. The check looks for a font nobody has, and gpui answers a missing font by having Windows
+/// read every installed font again, which held each window back by some 300 ms.
+pub fn init_kit(cx: &mut App) {
+    if let Ok(set) = serde_json::from_str::<ThemeSet>(THEMES) {
+        let mut theme = Theme::default();
+        for config in set.themes {
+            if config.mode.is_dark() {
+                theme.dark_theme = Rc::new(config);
+            } else {
+                theme.light_theme = Rc::new(config);
+            }
+        }
+        cx.set_global(theme);
+    }
+    gpui_kit::init(cx);
+    install(cx);
+}
+
+fn install(cx: &mut App) {
     let _ = ThemeRegistry::global_mut(cx).load_themes_from_str(THEMES);
     let (light, dark) = {
         let themes = ThemeRegistry::global(cx).themes();

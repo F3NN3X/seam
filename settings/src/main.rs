@@ -4,6 +4,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod chrome;
+mod glyphs;
 mod help;
 mod icons;
 mod names;
@@ -110,15 +111,14 @@ fn quick_panel(token: String) {
         let token = token.clone();
         std::thread::spawn(move || quick::load(&token))
     };
-    application().with_assets(assets::AllAssets).run(move |cx| {
+    application().with_assets(glyphs::Glyphs).run(move |cx| {
         // Only once gpui has made the process aware of each screen's scale does Windows say it right.
         let screen = quickpanel::screen_at(at, edge);
         let (Some(loaded), Some(screen)) = (loading.join().ok().flatten(), screen) else {
             cx.quit();
             return;
         };
-        init(cx);
-        theme::install(cx);
+        theme::init_kit(cx);
         quick::bind_keys(cx);
         let look = chrome::init_clear(cx);
         quick::open(loaded, token, screen, look, cx);
@@ -155,10 +155,9 @@ fn main() {
     }
     // On only with `--log` or SEAM_LOG=1.
     seam::log::apply(false);
-    application().with_assets(assets::AllAssets).run(move |cx| {
+    application().with_assets(glyphs::Glyphs).run(move |cx| {
         seam::log::info!("panel: app running at {} ms", since_start_ms());
-        init(cx);
-        theme::install(cx);
+        theme::init_kit(cx);
         Panel::bind_keys(cx);
         let (w, h) = WINDOW_SIZE;
         let target = Target::under_pointer();
@@ -191,22 +190,22 @@ fn main() {
         let page = page.as_deref().and_then(Page::from_arg);
         let close = arg_after("--close");
         let select = arg_after("--select");
-        open_window(options, cx, move |window, cx| {
+        let opening = open_window(options, cx, move |window, cx| {
             cx.new(|cx| {
                 let mut panel = Panel::new(page, token, window, cx);
                 panel.close_ask = close;
                 panel.workspace = select;
                 panel
             })
-        })
-        .expect("failed to open the Seam window");
-        if let Some(t) = target {
+        });
+        cx.spawn(async move |_| {
+            opening.await.expect("failed to open the Seam window");
             // gpui only hears about the new size if it isn't mid-update when Win32
-            // sends it, so this runs as a task of its own.
-            cx.spawn(async move |_| {
+            // sends it, which it isn't here, between updates.
+            if let Some(t) = target {
                 panelwin::open_centred(tray::PANEL_TITLE, t.work, t.dpi, WINDOW_SIZE);
-            })
-            .detach();
-        }
+            }
+        })
+        .detach();
     });
 }

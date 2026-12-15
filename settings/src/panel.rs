@@ -182,7 +182,7 @@ pub struct Panel {
     /// The zone editor's unsaved copy of a layout, while it's open.
     pub editor: Option<pages::zone_editor::Editor>,
     /// The editor's window on the real screen, while it's open.
-    pub screen_window: Option<pages::screen_editor::Shown>,
+    pub screen_window: pages::screen_editor::ScreenWindow,
     /// The workspace the Workspaces page shows, by id. `None` shows the first.
     pub workspace: Option<String>,
     /// What the last switch of the shown workspace did, by workspace id. The tray keeps it.
@@ -375,7 +375,7 @@ impl Panel {
         focus.focus(window, cx);
         let nav_focus = Page::nav_order().into_iter().map(|p| (p, cx.focus_handle())).collect();
         // The editor's window is the panel's, so it goes with it.
-        let release = cx.on_release(|panel, cx| pages::screen_editor::close_all(panel.screen_window.as_ref(), cx));
+        let release = cx.on_release(|panel, cx| pages::screen_editor::close_all(&panel.screen_window, cx));
         let (editing, editing_subscriptions) = pages::workspace_editor::Editing::new(window, cx);
         subscriptions.push(release);
         subscriptions.extend(editing_subscriptions);
@@ -411,7 +411,7 @@ impl Panel {
             rule_open: None,
             all_layouts: false,
             editor: None,
-            screen_window: None,
+            screen_window: pages::screen_editor::ScreenWindow::default(),
             workspace: None,
             icons: Default::default(),
             naming: false,
@@ -595,7 +595,7 @@ fn window_subscriptions(window: &mut Window, cx: &mut Context<Panel>) -> Vec<Sub
                 chrome::recheck(window, cx);
                 this.ease_on = seam::ease::is_on();
                 this.hide_typing = seam::pointer_hide::read() == Some(true);
-                if this.screen_window.is_some() {
+                if matches!(this.screen_window, pages::screen_editor::ScreenWindow::Open(_)) {
                     pages::screen_editor::restack();
                 }
                 cx.notify();

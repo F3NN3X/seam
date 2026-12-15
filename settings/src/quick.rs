@@ -120,15 +120,15 @@ pub fn open(loaded: Loaded, token: String, screen: Screen, look: WindowBackgroun
         is_minimizable: false,
         ..Default::default()
     };
-    let opened =
+    let opening =
         open_window(options, cx, move |window, cx| cx.new(|cx| Quick::new(loaded, token, screen, shown, window, cx)));
-    if opened.is_err() {
-        cx.quit();
-        return;
-    }
-    // gpui only hears about the new size if it isn't mid-update when Win32 sends it, so this runs as a
-    // task of its own.
-    cx.spawn(async move |_| {
+    cx.spawn(async move |cx| {
+        if opening.await.is_err() {
+            cx.update(|cx| cx.quit());
+            return;
+        }
+        // gpui only hears about the new size if it isn't mid-update when Win32 sends it, which it isn't
+        // here, between updates.
         quickpanel::place_window(rect);
     })
     .detach();

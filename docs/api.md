@@ -82,7 +82,7 @@ Error `4` is therefore not a bug in your call. It means the method isn't open to
 4. **Idle timeout.** Seam closes a connection that sends no request for 30 seconds, unless it has subscribed to events with `events.subscribe` (at least one topic). So a client that calls now and then should connect again on demand: Seam's own client reconnects when it has been quiet for 25 seconds. A client that subscribes can sit idle for as long as it likes. The Stream Deck plugin does this, and reconnects with a delay that grows from 1 s to 30 s when the connection drops.
 5. A subscribed client that stops reading and falls more than 256 events behind is disconnected. A write that blocks for 2 seconds also ends the connection.
 
-A command that has to run on Seam's main thread waits up to 60 seconds for an answer, then fails with error `2`.
+A command that has to run on Seam's main thread waits up to 60 seconds for an answer, then fails with error `2`. The message says which of two things happened. "Seam was busy for 60 seconds, so nothing was changed" means the command never started and won't run later, so it is safe to send again. "Seam didn't answer in time" means it had started and may still finish, so read the state before you send it again.
 
 ## Methods
 
@@ -498,7 +498,7 @@ Subscribe with `events.subscribe` and a list of topics. An event belongs to the 
 | `-32601` | Method not found | No such method |
 | `-32602` | Invalid params | A param is missing or the wrong type. `message` says which |
 | `1` | not found | No such workspace, desk, screen, row or saved session |
-| `2` | busy | Line Up or a capture is already running, a newer window command replaced this one, Seam couldn't start asking the screens, or Seam didn't answer within 60 seconds |
+| `2` | busy | Line Up or a capture is already running, a newer window command replaced this one, Seam couldn't start asking the screens, or Seam didn't answer within 60 seconds, with a message that says [whether the command ran](#lifecycle) |
 | `3` | refused | Seam understood and said no. `message` is a human reason, such as "No window in that direction" |
 | `4` | forbidden | The method is only open to the Seam window or a Seam exe. See [Security model](#security-model) |
 | `5` | disabled | **Let other apps control Seam** is off, or for `seam-mcp.exe`, **Let assistants use Seam (MCP)** is |

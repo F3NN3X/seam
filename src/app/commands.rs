@@ -182,7 +182,7 @@ fn ask_color(work: color::Work, reply: Sender<Reply>) {
 
 /// Run one command and answer it, unless a worker will answer it later.
 pub(super) fn run_command(app: &mut App, queued: Queued) {
-    let Queued { command, reply, panel, client, assistant } = queued;
+    let Queued { command, reply, panel, client, assistant, .. } = queued;
     let result = match command {
         Command::WorkspaceCreate { name } => create_workspace(app, &client, assistant, &name),
         Command::WorkspaceEdit { id, edit } => edit_workspace(app, &client, &id, &edit),

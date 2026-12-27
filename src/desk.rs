@@ -119,12 +119,35 @@ pub struct Placed {
     pub y: f64,
     pub w: f64,
     pub h: f64,
-    /// False when the screen reports no size, so 96 dpi is a guess.
+    /// False when the screen reports no size, so its size here comes from Line Up or is a guess.
     pub sized: bool,
 }
 
-fn dpi(m: &Mon) -> f64 {
-    if m.raw_dpi > 0.0 { m.raw_dpi } else { 96.0 }
+/// How far apart a screen's density across and down can be and still be believed. Pixels are
+/// square, or nearly so on a stretched mode; a panel that reports another panel's size isn't.
+const MAX_DENSITY_RATIO: f64 = 1.5;
+
+/// The raw density of a screen from what Windows works out across and down, or 0 when it
+/// reports no size or one its picture can't have, such as 60 by 34 cm for 2560 by 720.
+pub fn believable_dpi(across: u32, down: u32) -> f64 {
+    let (x, y) = (f64::from(across), f64::from(down));
+    if x <= 0.0 || y <= 0.0 || x.max(y) / x.min(y) >= MAX_DENSITY_RATIO { 0.0 } else { (x + y) / 2.0 }
+}
+
+/// The density of every screen. One that reports no size takes it from a border lined up with a
+/// screen that has one, since the lines set the scale; without such a border 96 dpi is a guess.
+fn densities(mons: &[Mon], links: &[Link]) -> Vec<f64> {
+    let mut out: Vec<Option<f64>> = mons.iter().map(|m| (m.raw_dpi > 0.0).then_some(m.raw_dpi)).collect();
+    for _ in 0..mons.len() {
+        for l in links.iter().filter(|l| !l.not_on_desk && l.map.s > 0.0) {
+            match (out[l.a], out[l.b]) {
+                (Some(a), None) => out[l.b] = Some(a * l.map.s),
+                (None, Some(b)) => out[l.a] = Some(b / l.map.s),
+                _ => {}
+            }
+        }
+    }
+    out.into_iter().map(|d| d.unwrap_or(96.0)).collect()
 }
 
 fn to_mm(px: f64, dpi: f64) -> f64 {
@@ -134,16 +157,16 @@ fn to_mm(px: f64, dpi: f64) -> f64 {
 /// Where `next` starts along the edge it shares with the placed screen, in mm
 /// from the placed screen's origin. A lined-up border knows this physically;
 /// otherwise the Windows pixel offset is the best there is.
-fn along_offset(mons: &[Mon], links: &[Link], placed: usize, next: usize, side: Side) -> f64 {
+fn along_offset(mons: &[Mon], links: &[Link], placed_dpi: f64, placed: usize, next: usize, side: Side) -> f64 {
     let map = |a, b| links.iter().find(|l| !l.not_on_desk && (l.a, l.b) == (a, b)).map(|l| l.map);
     if let Some(m) = map(placed, next) {
-        return to_mm(-m.o / m.s, dpi(&mons[placed]));
+        return to_mm(-m.o / m.s, placed_dpi);
     }
     if let Some(m) = map(next, placed) {
-        return to_mm(m.o, dpi(&mons[placed]));
+        return to_mm(m.o, placed_dpi);
     }
     let px = mons[next].rect.along_origin(side) - mons[placed].rect.along_origin(side);
-    to_mm(px as f64, dpi(&mons[placed]))
+    to_mm(px as f64, placed_dpi)
 }
 
 /// The screens as they stand on the desk, for the Displays map. Walks outward
@@ -157,9 +180,10 @@ pub fn physical_layout(mons: &[Mon], links: &[Link]) -> Vec<Placed> {
 /// walk reached it. A screen that touches nothing isn't reached; it sits in the row to the right
 /// as the Displays map has it (brief L, D804).
 pub fn walk(mons: &[Mon], links: &[Link], gap: f64) -> (Vec<Placed>, Vec<bool>) {
+    let dpi = densities(mons, links);
     let size = |i: usize| {
         let m = &mons[i];
-        (to_mm(m.rect.width() as f64, dpi(m)), to_mm(m.rect.height() as f64, dpi(m)))
+        (to_mm(m.rect.width() as f64, dpi[i]), to_mm(m.rect.height() as f64, dpi[i]))
     };
     let at = |i: usize, x: f64, y: f64| {
         let (w, h) = size(i);
@@ -191,7 +215,7 @@ pub fn walk(mons: &[Mon], links: &[Link], gap: f64) -> (Vec<Placed>, Vec<bool>) 
             let Some(side) = touching(&mons[i].rect, &mons[j].rect).filter(|_| !off_desk).or_else(|| glued(j)) else {
                 continue;
             };
-            let along = along_offset(mons, links, i, j, side);
+            let along = along_offset(mons, links, dpi[i], i, j, side);
             let (w, h) = size(j);
             placed.push(match side {
                 Side::Right => at(j, from.x + from.w + gap, from.y + along),
@@ -322,7 +346,8 @@ pub fn apart_neighbours(mons: &[Mon], links: &[Link]) -> Vec<Apart> {
             if let Some((a, b, side)) = found.into_iter().flatten().next() {
                 let (pa, pb) = if a == i { (pi, pj) } else { (pj, pi) };
                 let (start_a, start_b) = if side.along_is_y() { (pa.y, pb.y) } else { (pa.x, pb.x) };
-                let (da, db) = (dpi(&mons[a]), dpi(&mons[b]));
+                // Only screens that report a size get here.
+                let (da, db) = (mons[a].raw_dpi, mons[b].raw_dpi);
                 let guess = EdgeMap { s: db / da, o: (start_a - start_b) / 25.4 * db };
                 out.push(Apart { a, b, side, guess });
             }
@@ -465,6 +490,34 @@ mod tests {
     /// A screen with no reported size, so only the pixel layout can place it.
     fn mon(id: &str, rect: Rect) -> Mon {
         Mon { id: id.into(), gdi: String::new(), name: id.into(), named: true, rect, raw_dpi: 0.0, primary: false }
+    }
+
+    #[test]
+    fn a_size_the_picture_cant_have_isnt_believed() {
+        // A 2560 x 720 panel whose EDID says 597 x 336 mm.
+        assert_eq!(believable_dpi(109, 54), 0.0);
+        assert_eq!(believable_dpi(0, 0), 0.0);
+        assert_eq!(believable_dpi(93, 93), 93.0);
+        // Rounding, and 4:3 stretched over a 16:9 screen.
+        assert_eq!(believable_dpi(138, 139), 138.5);
+        assert!(believable_dpi(72, 96) > 0.0);
+    }
+
+    #[test]
+    fn a_screen_without_a_size_takes_it_from_a_lined_up_border() {
+        let big = Mon { raw_dpi: 100.0, primary: true, ..mon("big", Rect::new(0, 0, 4000, 2000)) };
+        let mons = [big, mon("panel", Rect::new(0, 2000, 2000, 500))];
+        let map = |s, o| crate::geom::EdgeMap { s, o };
+        let link = Link { a: 0, b: 1, side: Side::Bottom, map: map(2.0, 0.0), glued: false, not_on_desk: false };
+        // Twice the density of the screen above it: 2000 px at 200 dpi.
+        let placed = physical_layout(&mons, &[link]);
+        assert!((placed[1].w - 254.0).abs() < 1e-6 && !placed[1].sized);
+        // A border that isn't on the desk was never lined up, so it says nothing.
+        let off = Link { not_on_desk: true, ..link };
+        assert!((densities(&mons, &[off])[1] - 96.0).abs() < 1e-9);
+        // Either way round.
+        let back = Link { a: 1, b: 0, side: Side::Top, map: map(0.5, 0.0), ..link };
+        assert!((densities(&mons, &[back])[1] - 200.0).abs() < 1e-9);
     }
 
     #[test]

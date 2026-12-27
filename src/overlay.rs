@@ -320,7 +320,7 @@ fn redraw_all(c: &Calib) {
 
 /// Millimetres per pixel of each screen of the step, `None` if either reports no size.
 fn sizes(mons: &[Mon], step: &Step) -> Option<(f64, f64)> {
-    let mm = |m: &Mon| (m.raw_dpi > 0.0).then(|| 25.4 / m.raw_dpi);
+    let mm = |m: &Mon| (m.raw_dpi > 0.0).then_some(25.4 / m.raw_dpi);
     Some((mm(&mons[step.a])?, mm(&mons[step.b])?))
 }
 

@@ -38,14 +38,22 @@ pub struct SavedBorder {
     /// Side of `a` that `b` sits on.
     pub side: Side,
     pub map: EdgeMap,
-    /// The screens touch on the desk but Windows has a gap between them, so the
-    /// border holds while `b` stays beyond that side of `a`.
+    /// The pointer rests at this border until it is pushed past it. The screens may
+    /// have a gap between them in Windows, so the border holds while `b` stays
+    /// beyond that side of `a`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub glued: bool,
     /// The screens touch in Windows but not on the desk, so the pointer stops
     /// at this border instead of crossing it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_on_desk: bool,
+}
+
+impl SavedBorder {
+    /// It is the border of these two screens, whichever comes first.
+    pub fn is_between(&self, a: &str, b: &str) -> bool {
+        (self.a == a && self.b == b) || (self.a == b && self.b == a)
+    }
 }
 
 /// What a left-click on the tray icon does.

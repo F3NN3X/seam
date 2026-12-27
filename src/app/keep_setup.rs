@@ -27,6 +27,13 @@ pub(super) struct Keeps {
     undo: Option<(String, Instant)>,
 }
 
+impl Keeps {
+    /// The pairs of screens Line Up starts as glued on desk `sig`, as they were on the desk its setup is from.
+    pub(super) fn glue(&self, sig: &str) -> &[(String, String)] {
+        self.kept.get(sig).map_or(&[], |k| &k.glue)
+    }
+}
+
 /// The desk whose setup is offered on the connected one.
 pub(super) fn kin(app: &App) -> Option<Kin> {
     if app.keeps.fresh.contains(&app.sig) {

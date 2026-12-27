@@ -420,8 +420,14 @@ fn step_message(c: &Calib, step: &Step, role_b: bool) -> String {
             toggle = if glue.is_some() {
                 "\nG unglues them".to_string()
             } else {
+                let g = if step.touch_glued {
+                    "They are glued, so the pointer rests at this edge until you push past it. G unglues them"
+                } else {
+                    "Press G to glue them, and the pointer rests at this edge until you push past it"
+                };
                 format!(
-                    "\nScreen {b} doesn't touch screen {a} on your desk? \
+                    "\n{g}\n\
+                     Screen {b} doesn't touch screen {a} on your desk? \
                      Press N, and Seam stops the pointer crossing here"
                 )
             },

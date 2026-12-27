@@ -47,8 +47,9 @@ struct Step {
     /// For screens with a gap between them in Windows, whether to glue them.
     /// `None` for screens that touch.
     glue: Option<bool>,
-    /// The saved border for this pair is glued.
-    was_glued: bool,
+    /// The border is glued though the screens touch in Windows: the pointer rests
+    /// at the edge until it's pushed past it. `glue` decides for a gap.
+    touch_glued: bool,
     /// For screens that touch in Windows, that they don't on the desk, so the
     /// pointer stops here.
     not_on_desk: bool,
@@ -64,10 +65,9 @@ impl Step {
         self.glue != Some(false)
     }
 
-    /// Whether the border is saved as glued. A glued pair that Windows has since
-    /// closed up stays glued.
+    /// Whether the border is saved as glued.
     fn glued(&self) -> bool {
-        self.glue.unwrap_or(self.was_glued)
+        self.glue.unwrap_or(self.touch_glued)
     }
 
     /// Whether the lines can move: not for an unglued gap or a border that
@@ -137,14 +137,8 @@ fn saved_map(mons: &[Mon], a: usize, b: usize, side: Side, saved: &[SavedBorder]
     })
 }
 
-fn saved_glued(mons: &[Mon], a: usize, b: usize, saved: &[SavedBorder]) -> bool {
-    let (ia, ib) = (&mons[a].id, &mons[b].id);
-    saved.iter().any(|s| s.glued && ((&s.a, &s.b) == (ia, ib) || (&s.a, &s.b) == (ib, ia)))
-}
-
 fn saved_not_on_desk(mons: &[Mon], a: usize, b: usize, saved: &[SavedBorder]) -> bool {
-    let (ia, ib) = (&mons[a].id, &mons[b].id);
-    saved.iter().any(|s| s.not_on_desk && ((&s.a, &s.b) == (ia, ib) || (&s.a, &s.b) == (ib, ia)))
+    saved.iter().any(|s| s.not_on_desk && s.is_between(&mons[a].id, &mons[b].id))
 }
 
 /// `a` and `b` swapped if needed so B is right of / below A.
@@ -159,7 +153,15 @@ fn oriented(a: usize, b: usize, side: Side) -> (usize, usize, Side) {
 /// then every pair that could be glued across a gap in Windows. Those start
 /// glued when the screens' sizes put them side by side or they were glued
 /// before, and off when only the pixel layout has them facing.
-fn build_steps(mons: &[Mon], saved: &[SavedBorder]) -> Vec<Step> {
+/// `glue` has pairs to start as glued where nothing is saved for them.
+fn build_steps(mons: &[Mon], saved: &[SavedBorder], glue: &[(String, String)]) -> Vec<Step> {
+    let glued_before = |a: usize, b: usize| {
+        let (ia, ib) = (&mons[a].id, &mons[b].id);
+        match saved.iter().find(|s| s.is_between(ia, ib)) {
+            Some(s) => s.glued,
+            None => glue.iter().any(|(x, y)| (x, y) == (ia, ib) || (x, y) == (ib, ia)),
+        }
+    };
     let mut pairs = Vec::new();
     for i in 0..mons.len() {
         for j in (i + 1)..mons.len() {
@@ -171,7 +173,7 @@ fn build_steps(mons: &[Mon], saved: &[SavedBorder]) -> Vec<Step> {
     }
     let links = resolve(mons, Some(saved));
     for c in glue_candidates(mons, &links) {
-        let on = c.apart || saved_glued(mons, c.a, c.b, saved);
+        let on = c.apart || glued_before(c.a, c.b);
         pairs.push((c.a, c.b, c.side, c.guess, Some(on)));
     }
     // A glued border holds past what detection finds, so Line Up must offer it too.
@@ -188,10 +190,10 @@ fn build_steps(mons: &[Mon], saved: &[SavedBorder]) -> Vec<Step> {
             let m = saved_map(mons, a, b, side, saved).unwrap_or(guess);
             let (la, lb) = (mons[a].rect.along_len(side), mons[b].rect.along_len(side));
             let a_pts = anchor_points(&m, la, lb);
-            let was_glued = saved_glued(mons, a, b, saved);
+            let touch_glued = glued_before(a, b);
             let not_on_desk = glue.is_none() && saved_not_on_desk(mons, a, b, saved);
             let b_pts = (m.apply(a_pts.0), m.apply(a_pts.1));
-            Step { a, b, side, a_pts, b_pts, guess, glue, was_glued, not_on_desk }
+            Step { a, b, side, a_pts, b_pts, guess, glue, touch_glued, not_on_desk }
         })
         .collect()
 }
@@ -210,12 +212,12 @@ fn push_live(c: &Calib) {
     hook::set_borders(c.mons.iter().map(|m| m.rect).collect(), links);
 }
 
-/// Start the overlay. Returns false if there's nothing to line up.
-pub fn start(owner: HWND, mons: Vec<Mon>, saved: &[SavedBorder], measure: bool) -> bool {
+/// Start the overlay, with the pairs of `glue` glued unless a saved border says otherwise. Returns false if there's nothing to line up.
+pub fn start(owner: HWND, mons: Vec<Mon>, saved: &[SavedBorder], glue: &[(String, String)], measure: bool) -> bool {
     if is_active() {
         return true;
     }
-    let steps = build_steps(&mons, saved);
+    let steps = build_steps(&mons, saved, glue);
     if steps.is_empty() {
         return false;
     }
@@ -370,5 +372,42 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: 
             return res;
         }
         DefWindowProcW(hwnd, msg, wparam, lparam)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geom::Rect;
+
+    fn mons() -> Vec<Mon> {
+        let mon = |id: &str, x: i32| Mon {
+            id: id.into(),
+            gdi: String::new(),
+            name: id.into(),
+            named: true,
+            rect: Rect::new(x, 0, 1000, 1000),
+            raw_dpi: 0.0,
+            primary: false,
+        };
+        vec![mon("a", 0), mon("b", 1000)]
+    }
+
+    fn glued(saved: &[SavedBorder], glue: &[(String, String)]) -> bool {
+        let steps = build_steps(&mons(), saved, glue);
+        assert_eq!((steps.len(), steps[0].glue), (1, None));
+        steps[0].glued()
+    }
+
+    #[test]
+    fn screens_that_touch_start_glued_when_they_were_and_a_saved_border_decides() {
+        let before = [("b".to_string(), "a".to_string())];
+        let map = EdgeMap { s: 1.0, o: 0.0 };
+        let border =
+            |glued| SavedBorder { a: "a".into(), b: "b".into(), side: Side::Right, map, glued, not_on_desk: false };
+        assert!(!glued(&[], &[]));
+        assert!(glued(&[], &before));
+        assert!(glued(&[border(true)], &[]));
+        assert!(!glued(&[border(false)], &before));
     }
 }

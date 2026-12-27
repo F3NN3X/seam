@@ -176,6 +176,9 @@ pub const TOPICS: &[Topic] = &[
                 "**Match Windows to this layout** keeps glued screens apart, and refuses a move that would break a glue",
             ]),
             Text(
+                "Screens that touch in Windows can be glued too, to make the pointer rest at one edge and not at the others. Choose **Glue** in a lined-up border's **...** menu on Displays, or press G in Line Up.",
+            ),
+            Text(
                 "**Not on my desk** is for two screens that touch in Windows but not on your desk. Press N in Line Up, or choose **Not on my desk** in the border's **...** menu on Displays. The pointer stops at that edge both ways, or crosses to a glued screen past it. **On my desk** takes it back.",
             ),
             Text("Displays describes these borders as glued or \"Not on your desk\"."),

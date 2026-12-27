@@ -4,6 +4,11 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Fixed
+
+- **The Seam window follows your screens when you move them.** With the window open, a screen moved, turned or set to another resolution in Windows stayed where it was on the Displays map, and only closing and opening the window put it right
+- **A panel that reports a size it can't have is no longer drawn at that size.** Some small panels report the size of an ordinary screen. Seam now treats such a screen as one that reports no size, and once you line it up takes its size from the lines you set, on the map and in a wallpaper that spans the screens
+
 ## [0.17.0] - 2026-12-15
 
 ### Added

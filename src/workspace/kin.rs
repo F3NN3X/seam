@@ -3,13 +3,14 @@
 //! nothing of its setup is changed here, so it is as it was if the screen comes back.
 
 use super::copy::ScreenMap;
-use super::follow::Following;
+use super::follow::{Following, followers, may_link};
 use super::*;
 use crate::config::{Config, Desk, DeskScreen, SavedBorder, SignInMode, WallpaperSet};
 use crate::geom::{Rect, facing, touching};
 use std::cmp::Reverse;
 
-/// How the connected screens differ from a known desk's, the one preferred first.
+/// How the connected screens differ from a known desk's, the one preferred first among desks with as
+/// many screens in common.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Change {
@@ -112,9 +113,9 @@ pub fn find(cfg: &Config, here: &str) -> Option<Kin> {
             return None;
         }
         let common = desk.screens.iter().filter(|s| has(&d.screens, &s.id)).count();
-        Some(((change, !same_connector, Reverse(common), Reverse(d.last_seen), sig), &d.name))
+        Some(((Reverse(common), change, !same_connector, Reverse(d.last_seen), sig), &d.name))
     });
-    let ((change, .., sig), name) = found.min()?;
+    let ((_, change, .., sig), name) = found.min()?;
     let name = if name.is_empty() { "Unnamed desk".into() } else { name.clone() };
     Some(Kin { sig: sig.clone(), name, change })
 }
@@ -164,8 +165,9 @@ pub struct Kept {
 }
 
 /// The bare desk `here` takes over the setup of `from`. A replaced screen is taken as for good, so
-/// everything is copied; else the desk follows the other's workspaces where it may. The windows, what
-/// is in use and the last session are left alone.
+/// everything is copied; else the desk follows the other's workspaces where it may. Workspaces that
+/// are shared with another desk already stay shared, whatever changed. The windows, what is in use
+/// and the last session are left alone.
 pub fn keep(
     cfg: &mut Config,
     following: &mut Following,
@@ -182,11 +184,14 @@ pub fn keep(
     let old: Vec<String> = list(&source.workspaces).into_iter().map(|w| w.id).collect();
     let mut ids = Vec::new();
     if !old.is_empty() {
-        let followed = (change != Change::Replaced).then(|| following.follow(cfg, here, from, &mut new_id).ok());
+        let share =
+            source.workspaces_from.is_none() && (change != Change::Replaced || !followers(cfg, from).is_empty());
+        let followed = share.then(|| following.follow(cfg, here, from, &mut new_id).ok());
         ids = match followed.flatten() {
             Some(ids) => ids,
             None => copy_between(cfg, from, here, &mut new_id).map_err(|_| KeepError::NotTheMatch)?,
         };
+        share_as(cfg, here, &source);
     }
     // Both list the workspaces this build can read, in the source's order.
     let new_of: BTreeMap<String, String> = old.into_iter().zip(ids.iter().cloned()).collect();
@@ -197,10 +202,36 @@ pub fn keep(
     if !source.name.is_empty() && unnamed(desk, facts.default_name) {
         desk.name = unique_name(&source.name, &taken);
     }
+    // A desk that shares another's workspaces has what is new there at once.
+    following.reloaded();
+    following.pull(cfg, here, new_id);
+    let desk = cfg.desks.get_mut(here).ok_or(KeepError::NotBare)?;
     let now = list(&desk.workspaces);
     keep_valid(desk, &now);
     crate::wallpaper::keep_valid(desk, &now);
+    let ids = now.into_iter().map(|w| w.id).collect();
     Ok(Kept { here: here.to_string(), change, ids, before, after: desk.clone() })
+}
+
+/// The copies `here` has just got follow the desk that `source`, where they come from, follows. They
+/// are paired as the ones there are, so each keeps the place it has.
+fn share_as(cfg: &mut Config, here: &str, source: &Desk) {
+    let Some(from) = source.workspaces_from.as_deref().filter(|from| may_link(cfg, here, from).is_ok()) else { return };
+    let Some(desk) = cfg.desks.get_mut(here) else { return };
+    // Both are in the same order, without the ones this build can't read.
+    for (new, old) in desk.workspaces.iter_mut().zip(source.workspaces.iter().filter(|w| parse(w).is_some())) {
+        pair_as(new, old, "source");
+        let rows = new.get_mut("windows").and_then(Value::as_array_mut).into_iter().flatten();
+        let old_rows = old.get("windows").and_then(Value::as_array).into_iter().flatten();
+        rows.zip(old_rows).for_each(|(new, old)| pair_as(new, old, "row_id"));
+    }
+    desk.workspaces_from = Some(from.to_string());
+}
+
+fn pair_as(new: &mut Value, old: &Value, key: &str) {
+    if let (Some(fields), Some(id)) = (new.as_object_mut(), old.get(key)) {
+        fields.insert(key.into(), id.clone());
+    }
 }
 
 /// The desk still has a name Seam gave it.

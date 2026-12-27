@@ -82,7 +82,7 @@ pub fn followers(cfg: &Config, sig: &str) -> Vec<String> {
 }
 
 /// Whether `here` may follow `from`: another desk that is there, and one level only.
-fn may_link(cfg: &Config, here: &str, from: &str) -> Result<(), FollowError> {
+pub(super) fn may_link(cfg: &Config, here: &str, from: &str) -> Result<(), FollowError> {
     let source = cfg.desks.get(from).filter(|_| here != from).ok_or(FollowError::NoSource)?;
     if source.workspaces_from.is_some() {
         return Err(FollowError::SourceFollows);

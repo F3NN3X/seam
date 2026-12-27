@@ -163,11 +163,13 @@ fn the_best_match_is_preferred() {
     // More screens in common, then seen last.
     assert_eq!(add("added-2", &[MAIN, LEFT], 100), "added-2");
     assert_eq!(add("added-3", &[MAIN, RTK], 200), "added-3");
-    assert_eq!(add("removed", &[LEFT, MAIN, RTK, RIGHT], 1), "removed");
+    // With as many in common, a replaced screen comes before an added one.
     assert_eq!(add("replaced", &[LEFT, MAIN, XBOX], 50), "replaced");
     assert_eq!(add("replaced-later", &[LEFT, MAIN, RIGHT], 60), "replaced-later");
     // The same connector makes it certain, whenever the desk was seen.
     assert_eq!(add("same-connector", &[LEFT, MAIN, IPS], 2), "same-connector");
+    // The desk that has every screen here is the one that lost one, not an old one with another panel.
+    assert_eq!(add("removed", &[LEFT, MAIN, RTK, RIGHT], 1), "removed");
 }
 
 #[test]
@@ -311,16 +313,74 @@ fn with_a_screen_added_the_desk_follows_and_the_new_screen_has_nothing() {
 #[test]
 fn a_desk_that_may_not_be_followed_is_copied() {
     let mut old = full(&[LEFT, MAIN, IPS], [MAIN, LEFT]);
+    // It follows a desk that is gone, so there is none to share with.
     old.workspaces_from = Some("home".into());
     old.workspaces[0]["source"] = json!("s");
     let mut cfg = config(old, &[LEFT, MAIN]);
-    cfg.desks.insert("home".into(), full(&[XBOX], [XBOX, XBOX]));
-    let before = (text(&cfg, "old"), text(&cfg, "home"));
+    let before = text(&cfg, "old");
     let kept = take(&mut cfg, &mut Following::default()).unwrap();
     let desk = &cfg.desks["here"];
     assert_eq!((kept.change, &desk.workspaces_from, desk.workspaces.len()), (Change::Removed, &None, 2));
     assert!(desk.workspaces[0].get("source").is_none());
-    assert_eq!((text(&cfg, "old"), text(&cfg, "home")), before);
+    assert_eq!(text(&cfg, "old"), before);
+}
+
+/// "old" follows "home", and both have moved a window since.
+fn sharing(here: &[&str]) -> (Config, Following) {
+    let mut cfg = config(new_desk(&[LEFT, MAIN, RIGHT, IPS]), here);
+    cfg.desks.insert("home".into(), full(&[XBOX, MAIN], [XBOX, MAIN]));
+    let mut memory = Following::default();
+    memory.follow(&mut cfg, "old", "home", ids()).unwrap();
+    let old = cfg.desks.get_mut("old").unwrap();
+    old.name = "Default".into();
+    old.workspaces[0]["windows"][0]["monitor"] = json!(IPS);
+    old.workspaces[0]["windows"][0]["target"] = json!({ "zone": 7, "span_to": null });
+    memory.arrived();
+    (cfg, memory)
+}
+
+#[test]
+fn a_desk_that_follows_another_goes_on_sharing_after_a_swap() {
+    for (here, change) in [(vec![LEFT, MAIN, RIGHT, RTK], Change::Replaced), (vec![LEFT, MAIN, RIGHT], Change::Removed)]
+    {
+        let (mut cfg, mut memory) = sharing(&here);
+        let (old, bare) = (text(&cfg, "old"), text(&cfg, "here"));
+        let count = cfg.desks["home"].workspaces.len();
+        let kept = take(&mut cfg, &mut memory).unwrap();
+        assert_eq!((kept.change, kept.ids.len()), (change, count));
+        let desk = &cfg.desks["here"];
+        assert_eq!(desk.workspaces_from.as_deref(), Some("home"));
+        // The place is the old desk's, on the new screen, and not home's.
+        let place = &desk.workspaces[0]["windows"][0];
+        if change == Change::Replaced {
+            assert_eq!((&place["monitor"], &place["target"]["zone"]), (&json!(RTK), &json!(7)));
+        }
+        assert_eq!(text(&cfg, "old"), old);
+        // An app taken off here goes at home too.
+        let mut edited = cfg.clone();
+        edited.desks.get_mut("here").unwrap().workspaces.pop();
+        memory.push(&mut edited, "here", ids());
+        assert_eq!(edited.desks["home"].workspaces.len(), count - 1);
+        undo(&mut cfg, &mut memory, &kept).unwrap();
+        assert_eq!((text(&cfg, "old"), text(&cfg, "here")), (old, bare));
+    }
+}
+
+#[test]
+fn a_desk_others_follow_goes_on_sharing_after_a_swap() {
+    let mut cfg = swapped();
+    cfg.desks.insert("tv".into(), new_desk(&[XBOX]));
+    let mut memory = Following::default();
+    memory.follow(&mut cfg, "tv", "old", ids()).unwrap();
+    memory.arrived();
+    let before = (text(&cfg, "old"), text(&cfg, "tv"));
+    let kept = take(&mut cfg, &mut memory).unwrap();
+    assert_eq!((kept.change, cfg.desks["here"].workspaces_from.as_deref()), (Change::Replaced, Some("old")));
+    assert_eq!((text(&cfg, "old"), text(&cfg, "tv")), before);
+    // The new desk's zones and the rest are all there, as after any swap.
+    assert!(cfg.desks["here"].zones.contains_key(RTK));
+    undo(&mut cfg, &mut memory, &kept).unwrap();
+    assert_eq!((text(&cfg, "old"), text(&cfg, "tv")), before);
 }
 
 #[test]

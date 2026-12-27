@@ -673,9 +673,9 @@ The first two lines out are the replies to `hello` and `events.subscribe`. After
 
 `seam-mcp.exe` lets an AI assistant that speaks the [Model Context Protocol](https://modelcontextprotocol.io) use Seam. It sits next to `seam.exe` (the installer and the zip both put it there), speaks newline-delimited JSON-RPC 2.0 over stdio, and turns each tool call into a call on this API. It is a separate program, so Seam itself stays as it was: no new port, and no network.
 
-**Turning it on.** **Let assistants use Seam (MCP)** on the General page is off by default, and so is the switch under it, **Let assistants change workspaces**. Both take effect at once, with no restart, and **Let other apps control Seam** has to be on too. General shows whether an assistant is connected, and the path to `seam-mcp.exe` with a **Copy** button. While the first switch is off, Seam refuses `seam-mcp.exe` at `hello`, and every tool answers with an error result saying "Assistant access is off in Seam, General".
+**Turning it on.** **Let assistants use Seam (MCP)** on the General page is off by default, and so is the switch under it, **Let assistants change workspaces**. Both take effect at once, with no restart, and **Let other apps control Seam** has to be on too. General shows whether an assistant is connected, and the path to `seam-mcp.exe` with a **Copy setup for…** button. While the first switch is off, Seam refuses `seam-mcp.exe` at `hello`, and every tool answers with an error result saying "Assistant access is off in Seam, General".
 
-**Adding it to an assistant.** Give the assistant a stdio server that runs the path from General, with no arguments. For Claude Desktop that is an entry under `mcpServers` in its config file:
+**Adding it to an assistant.** Give the assistant a stdio server that runs the path from General, with no arguments. **Copy setup for…** has the command or JSON for it (see [Assistants](integrations.md#assistants-mcp)). For Claude Desktop that is an entry under `mcpServers` in its config file:
 
 ```json
 { "mcpServers": { "seam": { "command": "C:\\Users\\you\\AppData\\Local\\Programs\\Seam\\seam-mcp.exe" } } }

@@ -42,4 +42,32 @@ Other programs on the PC can read Seam's status, switch workspaces, line up scre
 
 ## Assistants (MCP)
 
-An AI assistant that speaks MCP, such as Claude, can use Seam through `seam-mcp.exe`, which sits next to `seam.exe`. It can read status and your workspaces, switch workspaces without closing any window, Snap back and Switch back. **Let assistants use Seam (MCP)** on General is off until you turn it on, and takes effect at once. **Let assistants change workspaces** under it, also off, lets it also Quick save, rename, create and edit and remove rows and turn **Show every window** on or off, each with an Undo notice. Without it, an assistant can also stop a switch that is starting apps and put the pointer on a screen, which never changes the window in front. It can't close windows, change your settings or choose which programs a workspace starts. General has the path to paste into the assistant's MCP settings. See [MCP](api.md#mcp).
+An AI assistant that speaks MCP, such as Claude, can use Seam through `seam-mcp.exe`, which sits next to `seam.exe`. It can read status and your workspaces, switch workspaces without closing any window, Snap back and Switch back. **Let assistants use Seam (MCP)** on General is off until you turn it on, and takes effect at once. **Let assistants change workspaces** under it, also off, lets it also Quick save, rename, create and edit and remove rows and turn **Show every window** on or off, each with an Undo notice. Without it, an assistant can also stop a switch that is starting apps and put the pointer on a screen, which never changes the window in front. It can't close windows, change your settings or choose which programs a workspace starts. See [MCP](api.md#mcp).
+
+To set one up, pick it under **Copy setup for…** on General and paste. `<path>` below is the full path of `seam-mcp.exe`, which General shows and fills in for you. Seam never runs these commands or edits another app's settings. The Store version has no `seam-mcp.exe`.
+
+**Claude Code**, in PowerShell or Command Prompt:
+
+```
+claude mcp add --scope user seam -- "<path>"
+```
+
+**Codex**, in PowerShell or Command Prompt:
+
+```
+codex mcp add seam -- "<path>"
+```
+
+**Claude Desktop, Cursor and others**, in the assistant's MCP settings. Each backslash in the path is doubled, and if the settings already have `mcpServers`, add only the `seam` entry to it:
+
+```json
+{
+  "mcpServers": {
+    "seam": {
+      "command": "<path>"
+    }
+  }
+}
+```
+
+**Path only** copies just the path.

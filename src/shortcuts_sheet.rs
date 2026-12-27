@@ -60,7 +60,7 @@ pub fn groups(set: &[Entry]) -> Vec<Group> {
                     let keys: Vec<String> = (e.combo.as_deref()?.split('+'))
                         .map(str::trim)
                         .filter(|k| !k.is_empty())
-                        .map(String::from)
+                        .map(|k| crate::hotkey::key_name(k).to_string())
                         .collect();
                     let new = !seen.contains(&e.action.as_str());
                     seen.push(&e.action);
@@ -135,6 +135,12 @@ mod tests {
         );
         let titles: Vec<&str> = got[1].rows.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles, ["Move window left", "Spotlight"]);
+    }
+
+    #[test]
+    fn a_mouse_button_is_named_as_people_read_it() {
+        let got = groups(&[set(Section::Displays, 3, "jump", "Jump to a screen", Some("Ctrl+Alt+Mouse4"))]);
+        assert_eq!(got[0].rows[0].keys, ["Ctrl", "Alt", "Mouse 4"]);
     }
 
     #[test]

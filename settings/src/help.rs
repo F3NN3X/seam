@@ -905,6 +905,9 @@ pub const TOPICS: &[Topic] = &[
             Text(
                 "Each workspace can have its own shortcut too. Press **Change** on a row, then the keys. Esc keeps the old ones and Backspace clears them. Ctrl+Shift+Alt plus a number is a good choice, since Ctrl+Alt alone types characters on many keyboards.",
             ),
+            Text(
+                "The middle mouse button and the two side buttons, **Mouse 4** (back) and **Mouse 5** (forward), work like a key in any shortcut, with Ctrl, Alt or Win held. Press the button while the row records. On their own they do what they always did. The app under the pointer doesn't get the click, and they don't work while an app running as administrator is in front, unless Seam runs as administrator too.",
+            ),
             Text("If another app already holds a shortcut, its keys turn red and Seam keeps running without it."),
         ],
         settings: &[

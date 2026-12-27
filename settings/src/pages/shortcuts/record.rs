@@ -26,7 +26,21 @@ fn combo_of(k: &Keystroke) -> Option<String> {
         "pagedown" => "PageDown".to_string(),
         key => key.to_ascii_uppercase(),
     };
-    let m = &k.modifiers;
+    with_modifiers(&k.modifiers, key)
+}
+
+/// The config's name of a mouse button a shortcut can have. Left and right have none.
+fn button_name(button: MouseButton) -> Option<&'static str> {
+    match button {
+        MouseButton::Middle => Some("MiddleMouse"),
+        MouseButton::Navigate(NavigationDirection::Back) => Some("Mouse4"),
+        MouseButton::Navigate(NavigationDirection::Forward) => Some("Mouse5"),
+        MouseButton::Left | MouseButton::Right => None,
+    }
+}
+
+/// The key with the modifiers held, or `None` when Seam can't register that.
+fn with_modifiers(m: &Modifiers, key: String) -> Option<String> {
     let parts = [(m.control, "Ctrl"), (m.shift, "Shift"), (m.alt, "Alt"), (m.platform, "Win")];
     let held = parts.iter().filter(|(on, _)| *on).map(|(_, name)| name.to_string());
     let combo = held.chain([key]).collect::<Vec<_>>().join("+");
@@ -71,6 +85,35 @@ fn finish(panel: &mut Panel, action: &str, value: Value, window: &mut Window, cx
     save(panel, action, value, window, cx);
 }
 
+/// Save the keys or the mouse button just pressed, and say what else holds them.
+fn record(panel: &mut Panel, action: &str, combo: String, window: &mut Window, cx: &mut Context<Panel>) {
+    let message = clash::conflict(&combo, action, &catalog::items(panel));
+    finish(panel, action, json!(combo), window, cx);
+    panel.clash = message.map(|message| Clash { action: action.to_string(), message });
+}
+
+/// While recording, takes a press of the middle or a side button anywhere in the window, ahead of what is
+/// under the pointer and of the back button's own use. Without Ctrl, Alt or Win held it does nothing. gpui
+/// doesn't hear a side button over the title bar.
+/// Goes first in the window, so its listener is asked before any other.
+pub fn catch_mouse(panel: &Panel, cx: &mut Context<Panel>) -> Option<impl IntoElement + use<>> {
+    let action = panel.recording.clone()?;
+    let view = cx.entity().downgrade();
+    let listen = move |event: &MouseDownEvent, phase: DispatchPhase, window: &mut Window, cx: &mut App| {
+        let Some(button) = button_name(event.button).filter(|_| phase == DispatchPhase::Capture) else { return };
+        cx.stop_propagation();
+        let Some(combo) = with_modifiers(&event.modifiers, button.to_string()) else { return };
+        let _ = view.update(cx, |panel, cx| {
+            // A second press before the next frame finds the recording over.
+            if panel.recording.as_deref() == Some(action.as_str()) {
+                record(panel, &action, combo, window, cx);
+                cx.notify();
+            }
+        });
+    };
+    Some(canvas(|_, _, _| {}, move |_, _, window, _| window.on_mouse_event(listen)).absolute().size_0())
+}
+
 /// Listens ahead of every key binding, so Tab and Ctrl+C can be recorded too.
 pub fn start_recording(panel: &mut Panel, action: String, cx: &mut Context<Panel>) {
     let view = cx.entity().downgrade();
@@ -89,9 +132,7 @@ pub fn start_recording(panel: &mut Panel, action: String, cx: &mut Context<Panel
                 "backspace" => finish(panel, &action, Value::Null, window, cx),
                 _ => {
                     if let Some(combo) = combo_of(&key) {
-                        let message = clash::conflict(&combo, &action, &catalog::items(panel));
-                        finish(panel, &action, json!(combo), window, cx);
-                        panel.clash = message.map(|message| Clash { action: action.clone(), message });
+                        record(panel, &action, combo, window, cx);
                     }
                 }
             }
@@ -135,4 +176,40 @@ pub fn use_suggested(panel: &mut Panel, window: &mut Window, cx: &mut Context<Pa
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    // Not all of `super`: gpui has a `test` of its own.
+    use super::{button_name, with_modifiers};
+    use gpui_kit::{Modifiers, MouseButton, NavigationDirection};
+    use seam::hotkey;
+
+    fn held(control: bool, alt: bool, shift: bool, platform: bool) -> Modifiers {
+        Modifiers { control, alt, shift, platform, ..Modifiers::default() }
+    }
+
+    #[test]
+    fn a_recorded_mouse_button_is_one_seam_reads_back() {
+        let buttons = [
+            (MouseButton::Middle, "MiddleMouse", 0x04),
+            (MouseButton::Navigate(NavigationDirection::Back), "Mouse4", 0x05),
+            (MouseButton::Navigate(NavigationDirection::Forward), "Mouse5", 0x06),
+        ];
+        for (button, name, vk) in buttons {
+            assert_eq!(button_name(button), Some(name));
+            let combo = with_modifiers(&held(true, true, true, true), name.to_string()).unwrap();
+            assert_eq!(combo, format!("Ctrl+Shift+Alt+Win+{name}"));
+            let read = hotkey::parse(&combo).unwrap();
+            assert!(read.is_mouse() && read.vk == vk, "{combo}");
+        }
+    }
+
+    #[test]
+    fn left_right_and_a_button_with_no_modifier_record_nothing() {
+        assert_eq!(button_name(MouseButton::Left), None);
+        assert_eq!(button_name(MouseButton::Right), None);
+        assert_eq!(with_modifiers(&held(false, false, false, false), "Mouse4".into()), None);
+        assert_eq!(with_modifiers(&held(false, false, true, false), "Mouse4".into()), None);
+    }
 }

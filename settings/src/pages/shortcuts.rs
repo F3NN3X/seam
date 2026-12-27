@@ -8,6 +8,7 @@ use catalog::{Group, Item, Section};
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::Input;
 use gpui_kit::*;
+use seam::hotkey::{self, Combo};
 use serde_json::json;
 
 mod catalog;
@@ -19,7 +20,7 @@ pub fn title_of(panel: &Panel, action: &str) -> Option<String> {
 mod clash;
 mod record;
 
-pub use record::{Clash, stop_recording};
+pub use record::{Clash, catch_mouse, stop_recording};
 
 /// A line under a row's title, for the shortcuts whose name doesn't say enough.
 fn caption(action: &str) -> Option<&'static str> {
@@ -84,7 +85,7 @@ pub fn shortcut_row(
     let p = palette(cx);
     let note = |text: SharedString, color: Hsla| text_style(div(), tokens::LABEL).text_color(color).child(text);
     if panel.recording.as_deref() == Some(action.as_str()) {
-        let keys = text_style(div(), tokens::LABEL).text_color(p.text_secondary).child("Press keys");
+        let keys = text_style(div(), tokens::LABEL).text_color(p.text_secondary).child("Press keys or a mouse button");
         let cancel = ui::secondary(("cancel", slot), "Cancel", cx).on_click(cx.listener(|panel, _, _, cx| {
             stop_recording(panel);
             cx.notify();
@@ -94,7 +95,11 @@ pub fn shortcut_row(
     }
     let conflict = panel.state.as_ref().is_some_and(|s| s.hotkey_errors.iter().any(|e| e.action == action));
     let clash = panel.clash.as_ref().filter(|c| c.action == action);
-    let about = if conflict {
+    let about = if conflict && combo.is_some_and(|c| hotkey::parse(c).is_some_and(Combo::is_mouse)) {
+        // No other app can hold a mouse button, so another shortcut of Seam's does.
+        let held = combo.and_then(|c| clash::conflict(c, &action, &catalog::items(panel)));
+        Some(note(held.unwrap_or_else(|| "Another shortcut already uses this".into()).into(), p.negative))
+    } else if conflict {
         Some(note("Another app already uses this shortcut. Choose a different one".into(), p.negative))
     } else if let Some(clash) = clash {
         Some(note(clash.message.clone().into(), p.negative))
@@ -267,7 +272,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
     let set = items.iter().filter(|i| i.combo.is_some()).count();
     let header = ui::page_title(
         "Shortcuts",
-        "These work anywhere in Windows, even with this window closed",
+        "These work anywhere in Windows, even with this window closed. The middle and side mouse buttons work too, with Ctrl, Alt or Win held",
         Some("Shortcuts"),
         p,
         cx,

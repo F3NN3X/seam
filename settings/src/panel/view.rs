@@ -521,6 +521,7 @@ impl Render for Panel {
             .bg(p.page_ground())
             .text_color(p.text_primary)
             .font_family(cx.theme().font_family.clone())
+            .children(pages::shortcuts::catch_mouse(self, cx))
             .child(self.title_bar(cx))
             .child(
                 div().flex().flex_1().min_h_0().child(self.sidebar(window, cx)).child(

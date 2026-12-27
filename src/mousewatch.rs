@@ -1,12 +1,14 @@
 //! Where the pointer goes on the desk: resting it in an outer corner opens the
 //! overview, Win+wheel over a Scrolling screen scrolls its strip, a shake or a click
-//! can show the locator or a ripple, and the wheel over the tray icon changes brightness. A low-level mouse
+//! can show the locator or a ripple, the wheel over the tray icon changes brightness, and a middle or side
+//! button with keys held can be a shortcut. A low-level mouse
 //! hook on a thread of its own (the D204 pattern), in only while something wants it.
-//! The callback reads atomics, the buttons and the Win keys, keeps the rest's and the
+//! The callback reads atomics, the buttons and the modifier keys, keeps the rest's and the
 //! wheel's state and posts, and the thread times the rest. It swallows only a wheel
-//! turned with Win held over a Scrolling screen, and one turned over the tray icon. A use that needs the pointer later adds
+//! turned with Win held over a Scrolling screen, one turned over the tray icon, and a shortcut's press with
+//! its release, for which a hook that is stopped in between waits. A use that needs the pointer later adds
 //! its own want to `configure`, and the hook is in while any is. `src/hook.rs` is left
-//! alone. While it is in, the thread wakes for a rest's timer, for a Win+wheel's key tap,
+//! alone. While it is in, the thread wakes for a rest's timer, for a Win+wheel's key tap, for a shortcut's press,
 //! and once a minute to look whether Windows took the hook out, and for nothing else.
 
 use crate::hook::SEAM_INPUT_TAG;
@@ -27,9 +29,12 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 mod rules;
+mod shortcuts;
 
 pub use rules::Spot;
 use rules::{Corner, Rest, Step};
+pub use shortcuts::Shortcuts;
+use shortcuts::Verdict;
 
 /// The pointer rested in the corner: open the overview.
 pub const WM_APP_CORNER: u32 = WM_APP + 40;
@@ -49,6 +54,8 @@ const MSG_WAKE: u32 = WM_APP + 2;
 const MSG_CHECK: u32 = WM_APP + 3;
 /// The hook's thread taps a key no app uses, so letting go of Win after a Win+wheel opens no Start.
 const MSG_TAP: u32 = WM_APP + 4;
+/// The hook's thread runs the mouse shortcut in wparam.
+const MSG_SHORTCUT: u32 = WM_APP + 5;
 /// One notch of a wheel. A touchpad's smaller steps add up to one.
 const NOTCH: i32 = 120;
 /// How often the hook's thread looks whether Win came up after a tap, so the next press gets its own.
@@ -75,6 +82,8 @@ static RIPPLE: AtomicBool = AtomicBool::new(false);
 /// The tray icon, left, top, right and bottom, while the wheel over it is wanted.
 static ICON: [AtomicI32; 4] = [const { AtomicI32::new(0) }; 4];
 static ICON_ON: AtomicBool = AtomicBool::new(false);
+/// A hook swallowed a shortcut's press and its release hasn't come.
+static OWING: AtomicBool = AtomicBool::new(false);
 /// Something wants the hook.
 static ON: AtomicBool = AtomicBool::new(false);
 /// Counts starts and stops: a hook whose generation is gone goes.
@@ -98,6 +107,10 @@ thread_local! {
     static SHAKING: RefCell<Shake> = const { RefCell::new(Shake::new()) };
     /// The buttons held, by `held_bit`, so a drag is known without asking Windows on every move.
     static HELD: Cell<u8> = const { Cell::new(0) };
+    /// The buttons whose press was a shortcut, so their release is swallowed too.
+    static OWED: Cell<u8> = const { Cell::new(0) };
+    /// The generation of this thread's hook. Once it is gone, the hook only waits for the releases it owes.
+    static GENERATION: Cell<u64> = const { Cell::new(0) };
 }
 
 /// What the locator and the ripple watch for.
@@ -154,6 +167,14 @@ pub fn set_wheel(wheel: &[Rect]) {
     want(wanted());
 }
 
+/// The mouse shortcuts to look for, as the tray registers the keys. Puts the hook in or takes it out
+/// when that changes what is wanted.
+pub fn set_shortcuts(owner: isize, table: &Shortcuts) {
+    OWNER.store(owner, Ordering::SeqCst);
+    shortcuts::store(table);
+    want(wanted());
+}
+
 /// The tray icon's rectangle while the wheel over it changes brightness, `None` while it doesn't. Puts the
 /// hook in or takes it out when that changes what is wanted. Cheap when nothing changed.
 fn set_icon(icon: Option<Spot>) {
@@ -167,13 +188,15 @@ fn set_icon(icon: Option<Spot>) {
     want(wanted());
 }
 
-/// Something needs the hook: the corner, a Scrolling screen, the tray icon, the shake or the ripple.
+/// Something needs the hook: the corner, a Scrolling screen, the tray icon, the shake, the ripple or a
+/// mouse shortcut.
 fn wanted() -> bool {
     COUNT.load(Ordering::SeqCst) > 0
         || WHEEL_COUNT.load(Ordering::SeqCst) > 0
         || ICON_ON.load(Ordering::SeqCst)
         || SHAKE.load(Ordering::SeqCst) != 0
         || RIPPLE.load(Ordering::SeqCst)
+        || shortcuts::any()
 }
 
 /// Where the shell has the tray icon, or `None` while it can't say (the taskbar is gone or the icon not
@@ -314,7 +337,8 @@ fn want(on: bool) {
     }
 }
 
-/// Nothing wants the hook any more, or Seam is quitting.
+/// Nothing wants the hook any more, or Seam is quitting. A hook that owes a shortcut's release stays
+/// until it comes, and does nothing else.
 pub fn stop() {
     ON.store(false, Ordering::SeqCst);
     COUNT.store(0, Ordering::SeqCst);
@@ -322,6 +346,7 @@ pub fn stop() {
     SHAKE.store(0, Ordering::SeqCst);
     RIPPLE.store(false, Ordering::SeqCst);
     ICON_ON.store(false, Ordering::SeqCst);
+    shortcuts::store(&Shortcuts::default());
     WANTED.fetch_add(1, Ordering::SeqCst);
     let open = OPEN.swap(0, Ordering::SeqCst);
     if open != 0 {
@@ -338,6 +363,11 @@ pub fn button_down() -> bool {
         .any(|vk| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0)
 }
 
+/// A mouse shortcut's button is still down. Windows doesn't say so, as the press was swallowed.
+pub fn shortcut_held() -> bool {
+    OWING.load(Ordering::SeqCst)
+}
+
 /// The hook couldn't go in, or was lost: the next change of settings tries again.
 fn failed(generation: u64) {
     if WANTED.load(Ordering::SeqCst) == generation {
@@ -352,6 +382,7 @@ fn run(generation: u64) {
         // Creates this thread's queue, so a stop from now on reaches it.
         let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
         OPEN.store(id, Ordering::SeqCst);
+        GENERATION.set(generation);
         let install = || SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), None, 0);
         if WANTED.load(Ordering::SeqCst) == generation {
             match install() {
@@ -363,9 +394,16 @@ fn run(generation: u64) {
                     // The timer that watches for Win coming up after a tap, or 0.
                     let mut win_up = 0;
                     let mut seen = (CALLS.get(), cursor());
-                    while WANTED.load(Ordering::SeqCst) == generation && GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    while (wanted_still() || OWED.get() != 0) && GetMessageW(&mut msg, None, 0, 0).as_bool() {
                         let timer = msg.message == WM_TIMER && msg.hwnd.is_invalid();
-                        if msg.message == MSG_TAP {
+                        if msg.message == MSG_SHORTCUT {
+                            // Letting go of Win or Alt after it opens no Start and no menu bar. It is also
+                            // Seam's own input, which lets the shortcut's action take the focus as a
+                            // registered key's may, so it comes first.
+                            crate::altdrag::tap();
+                            let owner = HWND(OWNER.load(Ordering::SeqCst) as *mut _);
+                            let _ = PostMessageW(Some(owner), WM_HOTKEY, msg.wParam, LPARAM(0));
+                        } else if msg.message == MSG_TAP {
                             crate::altdrag::tap();
                             win_up = SetTimer(None, win_up, WIN_UP_MS, None);
                         } else if timer && win_up != 0 && msg.wParam.0 == win_up {
@@ -388,7 +426,8 @@ fn run(generation: u64) {
                             REST.set(rest);
                             match step {
                                 Step::Wait(ms) => wait = SetTimer(None, 0, ms, None),
-                                Step::Open => tell(),
+                                Step::Open if wanted_still() => tell(),
+                                Step::Open => {}
                                 Step::Nothing => {}
                             }
                         } else if msg.message == MSG_CHECK || (timer && msg.wParam.0 == check) {
@@ -413,6 +452,9 @@ fn run(generation: u64) {
                         }
                     }
                     let _ = UnhookWindowsHookEx(hook);
+                    if OWED.get() != 0 {
+                        OWING.store(false, Ordering::SeqCst);
+                    }
                     log::info!("pointer watch: hook uninstalled");
                 }
                 Err(e) => {
@@ -423,6 +465,11 @@ fn run(generation: u64) {
         }
         let _ = OPEN.compare_exchange(id, 0, Ordering::SeqCst, Ordering::SeqCst);
     }
+}
+
+/// This thread's hook is the one that is wanted.
+fn wanted_still() -> bool {
+    WANTED.load(Ordering::Relaxed) == GENERATION.get()
 }
 
 fn cursor() -> POINT {
@@ -567,17 +614,67 @@ fn icon_wheel(msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
     true
 }
 
+/// The modifiers held now, as `RegisterHotKey`'s flags.
+fn mods_held() -> u32 {
+    let down = |vk: VIRTUAL_KEY| unsafe { GetAsyncKeyState(i32::from(vk.0)) } < 0;
+    let flag = |on: bool, flag: HOT_KEY_MODIFIERS| if on { flag.0 } else { 0 };
+    flag(down(VK_CONTROL), MOD_CONTROL)
+        | flag(down(VK_MENU), MOD_ALT)
+        | flag(down(VK_SHIFT), MOD_SHIFT)
+        | flag(win_held(), MOD_WIN)
+}
+
+/// A middle or side button: a shortcut's press has the thread run it, and is swallowed with its release.
+/// A window drag with a key held wins over one. Whether it is swallowed.
+fn shortcut(msg: u32, info: &MSLLHOOKSTRUCT, live: bool) -> bool {
+    let vk = match (msg, (info.mouseData >> 16) as u16) {
+        (WM_MBUTTONDOWN | WM_MBUTTONUP, _) => shortcuts::MIDDLE,
+        (WM_XBUTTONDOWN | WM_XBUTTONUP, XBUTTON1) => shortcuts::BACK,
+        (WM_XBUTTONDOWN | WM_XBUTTONUP, XBUTTON2) => shortcuts::FORWARD,
+        _ => return false,
+    };
+    let down = matches!(msg, WM_MBUTTONDOWN | WM_XBUTTONDOWN);
+    let event = shortcuts::Event { vk, down, own: info.dwExtraInfo == SEAM_INPUT_TAG };
+    let before = OWED.get();
+    let (owed, verdict) = shortcuts::decide(before, event, || {
+        if live && shortcuts::any() && !crate::altdrag::dragging() { shortcuts::live(vk, mods_held()) } else { 0 }
+    });
+    if owed != before {
+        OWED.set(owed);
+        OWING.store(owed != 0, Ordering::SeqCst);
+    }
+    unsafe {
+        if let Verdict::Run(id) = verdict {
+            let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_SHORTCUT, WPARAM(id as usize), LPARAM(0));
+        }
+        if !live && before != 0 && owed == 0 {
+            // The last release a stopped hook waited for: its thread looks again and goes.
+            let _ = PostThreadMessageW(GetCurrentThreadId(), MSG_WAKE, WPARAM(0), LPARAM(0));
+        }
+    }
+    verdict != Verdict::Pass
+}
+
 /// Follow the pointer in and out of the corner, and have the thread time a rest. Only a
-/// Win+wheel over a Scrolling screen and a wheel over the tray icon are swallowed; everything
-/// else passes through.
+/// Win+wheel over a Scrolling screen, a wheel over the tray icon and a shortcut's button are
+/// swallowed; everything else passes through.
 unsafe extern "system" fn mouse_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     unsafe {
         CALLS.set(CALLS.get() + 1);
         if code >= 0 {
             let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
             let msg = wparam.0 as u32;
+            let live = wanted_still();
             // Every event is tracked, swallowed or not.
-            track(msg, info);
+            if live {
+                track(msg, info);
+            }
+            if shortcut(msg, info, live) {
+                return LRESULT(1);
+            }
+            if !live {
+                return CallNextHookEx(None, code, wparam, lparam);
+            }
             if wheel(msg, info) || icon_wheel(msg, info) {
                 return LRESULT(1);
             }

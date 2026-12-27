@@ -10,9 +10,10 @@ unsafe fn add_text(menu: HMENU, flags: MENU_ITEM_FLAGS, id: usize, label: &str) 
     }
 }
 
-/// A shortcut as plain text for the right edge: "Ctrl+Shift+Alt+L" reads "Ctrl Shift Alt L".
+/// A shortcut as plain text for the right edge: "Ctrl+Shift+Alt+L" reads "Ctrl Shift Alt L",
+/// and "Ctrl+Alt+Mouse4" reads "Ctrl Alt Mouse 4".
 fn hint(combo: &Option<String>) -> Option<String> {
-    combo.as_ref().map(|c| c.replace('+', " "))
+    combo.as_ref().map(|c| hotkey::shown(c).replace('+', " "))
 }
 
 /// A label with its hint at the right edge, when it has one.

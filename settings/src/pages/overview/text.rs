@@ -159,7 +159,7 @@ pub fn describe(need: &Need, state: &State, title_of: &dyn Fn(&str) -> Option<St
             };
             let about = first.map_or(String::new(), |e| {
                 let name = title_of(&e.action).unwrap_or_else(|| e.action.clone());
-                shortcuts_line(&name, &e.combo, state.hotkey_errors.len() - 1)
+                shortcuts_line(&name, &seam::hotkey::shown(&e.combo), state.hotkey_errors.len() - 1)
             });
             NeedText { title, about, ..row("", "", Some("Not working"), None, Page::Shortcuts) }
         }
@@ -468,6 +468,8 @@ mod tests {
         let one = describe(&Need::Shortcuts, &state, &named);
         assert_eq!(one.title, "1 shortcut didn't register");
         assert_eq!(one.about, "Snap back to this workspace, Ctrl+B");
+        let mouse = State { hotkey_errors: vec![error("snap_back", "Ctrl+Mouse4")], ..State::default() };
+        assert_eq!(describe(&Need::Shortcuts, &mouse, &named).about, "Snap back to this workspace, Ctrl+Mouse 4");
         state.hotkey_errors.push(error("pause", "Ctrl+P"));
         state.hotkey_errors.push(error("line_up", "Ctrl+L"));
         let three = describe(&Need::Shortcuts, &state, &named);

@@ -137,6 +137,12 @@ Set keys for **Rotate windows** and **Reset sizes** on Shortcuts (neither has a 
 - [ ] **Pause shortcut.** Press Ctrl+Shift+Alt+P. Crossings stop remapping and the tooltip says paused. Press it again and they work.
 - [ ] **Shortcut taken.** Have another app hold Ctrl+Shift+Alt+L, then start Seam. Seam runs, and `state.get` lists it in `hotkey_errors`.
 - [ ] **Window shortcuts.** Shift+Win+Alt+arrows and Ctrl+Shift+Alt+arrows are registered by default, and next zone, previous zone, the swaps and the three pin keys aren't. If another app holds one, `state.get` lists it in `hotkey_errors` (for example `move_up`).
+- [ ] **Mouse button recorded.** On Shortcuts, press **Change** on a row, hold Ctrl+Alt and press the back button over the sidebar, over a button and over the page. Each time the row shows Ctrl, Alt and Mouse 4, nothing under the pointer is pressed and the window doesn't go back. The back button alone, or with Shift, does nothing while the row records. Repeat with forward and the middle button.
+- [ ] **Mouse button pressed.** With a page open in a browser, hold Ctrl+Alt and press the back button: the shortcut runs and the browser doesn't go back, also when Ctrl and Alt are let go before the button. Back alone, and Ctrl+Alt+Shift with it, do what they did before.
+- [ ] **Win and Alt with a mouse button.** Set a shortcut to Win and a side button and one to Alt and the middle button. Press each and let go: Start doesn't open and Notepad's menu doesn't take the focus.
+- [ ] **Focus from a mouse button.** Put Show overview, Jump to a screen, Focus window to the left and a workspace on mouse buttons. Each takes the focus as it does from keys.
+- [ ] **Mouse buttons, standing by.** Pause Seam from a mouse button: the same button resumes it and the others go to the app. While a full-screen video plays, only Reset screens and Jump to a screen work.
+- [ ] **Two on one mouse button.** Give two shortcuts the same button: the first in Seam's order works, the other is red with "Also used by" and `state.get` lists it in `hotkey_errors`.
 - [ ] **Ease balloon.** With Ease cursor movement off, click the balloon. The Seam window opens.
 
 ## Local API

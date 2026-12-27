@@ -746,7 +746,7 @@ const ENTRIES: &[Entry] = &[
         Page::Shortcuts,
         "Use suggested keys",
         "Give every shortcut with no keys one that doesn't clash",
-        "hotkey keyboard suggest default fill not set record all",
+        "hotkey keyboard suggest default fill not set record all mouse button side middle back forward",
     ),
     entry(Page::Shortcuts, "Line up screens", "Global shortcut", "hotkey keyboard"),
     entry(Page::Shortcuts, "Pause or resume pointer remap", "Global shortcut", "hotkey keyboard"),

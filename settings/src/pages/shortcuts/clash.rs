@@ -177,6 +177,15 @@ mod tests {
     }
 
     #[test]
+    fn a_mouse_button_clashes_like_a_key() {
+        let items = [item("grow", Some("Ctrl+Alt+Mouse4"), None), item("rotate", Some("Win+Mouse5"), None)];
+        assert_eq!(conflict("Alt+Ctrl+Mouse4", "shrink", &items).as_deref(), Some("Also used by GROW"));
+        assert_eq!(conflict("Win+Shift+Mouse5", "shrink", &items).as_deref(), Some("Also used by ROTATE"));
+        assert!(conflict("Ctrl+Alt+Mouse5", "shrink", &items).is_none());
+        assert!(conflict("Ctrl+Alt+Mouse4", "grow", &items).is_none());
+    }
+
+    #[test]
     fn suggestions_fill_only_the_unset_and_never_repeat_or_clash() {
         let items = [
             item("a", Some("Ctrl+Shift+Alt+A"), None),

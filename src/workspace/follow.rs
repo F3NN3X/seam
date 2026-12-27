@@ -437,12 +437,31 @@ fn release(cfg: &mut Config, here: &str) -> Option<Stopped> {
     Some(Stopped { here: here.to_string(), from, mine, theirs: theirs.unwrap_or_default() })
 }
 
+/// A workspace a patch puts back on `sig`, a follower that isn't connected, after the source lost it
+/// too: it no longer pairs with one there, so the next pull keeps it and the next push gives it back.
+fn came_back_alone(was: &Config, next: &mut Config, sig: &str, from: &str) {
+    let ids = |list: &[Value], key: &str| -> HashSet<String> {
+        list.iter().filter_map(|w| text(w, key)).map(String::from).collect()
+    };
+    let there = next.desks.get(from).map(|d| ids(&d.workspaces, "id")).unwrap_or_default();
+    let had = was.desks.get(sig).map(|d| ids(&d.workspaces, "id")).unwrap_or_default();
+    let Some(desk) = next.desks.get_mut(sig) else { return };
+    for ws in &mut desk.workspaces {
+        let new = text(ws, "id").is_some_and(|id| !had.contains(id));
+        if new && text(ws, "source").is_some_and(|id| !there.contains(id)) {
+            *ws = unpaired(std::slice::from_ref(ws)).remove(0);
+        }
+    }
+}
+
 /// What the tray remembers of following while it runs. Nothing of it is saved.
 #[derive(Debug, Default)]
 pub struct Following {
     /// The desk whose list was pulled. Until then nothing is pushed, so a list that is behind
     /// never replaces a newer one on the source.
     pulled: Option<String>,
+    /// The follower's list and the source's as they were last in step, to see which one changed.
+    in_step: (Vec<Value>, Vec<Value>),
     removed: Removed,
     stopped: Option<Stopped>,
     /// Desks that were forgotten, and the ones that followed them, as they were.
@@ -480,17 +499,35 @@ impl Following {
             return false;
         }
         self.pulled = Some(here.to_string());
+        self.note_in_step(cfg, here, &from);
+        // One the source never had, or lost before an Undo here, goes to it with the next save.
+        if cfg.desks[here].workspaces.iter().any(|w| text(w, "source").is_none() && parse(w).is_some()) {
+            self.in_step.0.clear();
+        }
         before != (cfg.desks[here].workspaces.clone(), cfg.desks[&from].workspaces.clone())
     }
 
-    /// Follower to source, before each save. Nothing until the connected desk was pulled.
+    fn note_in_step(&mut self, cfg: &Config, here: &str, from: &str) {
+        self.in_step = (cfg.desks[here].workspaces.clone(), cfg.desks[from].workspaces.clone());
+    }
+
+    /// Follower to source, before each save. Nothing until the connected desk was pulled. When only the
+    /// source changed since, as by an Undo from while it was connected, the follower takes that over.
     pub fn push(&mut self, cfg: &mut Config, here: &str, mut new_id: impl FnMut(&[String]) -> String) {
         if self.pulled.as_deref() != Some(here) {
             return;
         }
         let Some(from) = cfg.desks.get(here).and_then(|d| d.workspaces_from.clone()) else { return };
-        if cfg.desks.get(&from).is_some_and(|d| d.workspaces_from.is_none()) {
-            push(cfg, here, &from, &mut self.removed, &mut new_id);
+        let Some(source) = cfg.desks.get(&from).filter(|d| d.workspaces_from.is_none()) else { return };
+        let mine_changed = cfg.desks[here].workspaces != self.in_step.0;
+        let theirs_changed = source.workspaces != self.in_step.1;
+        let done = match (mine_changed, theirs_changed) {
+            (false, false) => return,
+            (false, true) => pull(cfg, here, &from, &mut new_id),
+            (true, _) => push(cfg, here, &from, &mut self.removed, &mut new_id),
+        };
+        if done.is_some() {
+            self.note_in_step(cfg, here, &from);
         }
     }
 
@@ -564,6 +601,13 @@ impl Following {
                 continue;
             }
             desk.workspaces_from = before;
+            if let Some(from) = desk.workspaces_from.clone()
+                && self.pulled.as_ref() != Some(sig)
+            {
+                came_back_alone(was, next, sig, &from);
+                continue;
+            }
+            let Some(desk) = next.desks.get_mut(sig) else { continue };
             if desk.workspaces_from.is_none() {
                 // An Undo from while it followed names workspaces it no longer pairs with.
                 desk.workspaces.iter_mut().filter_map(Value::as_object_mut).for_each(|ws| {

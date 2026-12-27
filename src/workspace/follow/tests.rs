@@ -522,3 +522,54 @@ fn a_config_loads_with_and_without_the_fields() {
     assert_eq!(desk(&imported, "away"), unpaired(desk(&imported, "away")));
     assert_eq!(desk(&imported, "home"), unpaired(desk(&imported, "home")));
 }
+
+#[test]
+fn an_undo_on_the_source_while_the_follower_is_connected_comes_through() {
+    let (mut cfg, mut memory) = following(&["x", "y"]);
+    // "play" is deleted at home, and the screens change to the follower.
+    let before = desk(&cfg, "home").to_vec();
+    edit(&mut cfg, "home").pop();
+    reconnect(&mut cfg, &mut memory);
+    assert_eq!(names(desk(&cfg, "away")), ["work"]);
+    // The Undo still showing puts it back at home.
+    *edit(&mut cfg, "home") = before.clone();
+    memory.push(&mut cfg, "away", ids());
+    assert_eq!(desk(&cfg, "home"), before);
+    assert_eq!(names(desk(&cfg, "away")), ["work", "play"]);
+    // And the next save has nothing left to do.
+    let done = cfg.clone();
+    memory.push(&mut cfg, "away", ids());
+    assert_eq!(cfg.desks, done.desks);
+}
+
+#[test]
+fn an_undo_on_the_follower_after_it_was_disconnected_isnt_lost() {
+    let (mut cfg, mut memory) = following(&["x", "y"]);
+    let before = desk(&cfg, "away").to_vec();
+    edit(&mut cfg, "away").pop();
+    memory.push(&mut cfg, "away", ids());
+    assert_eq!(names(desk(&cfg, "home")), ["work"]);
+    // The screens change to home, and then comes the Undo.
+    memory.arrived();
+    memory.pull(&mut cfg, "home", ids());
+    let mut next = cfg.clone();
+    *edit(&mut next, "away") = before;
+    memory.patched(&cfg, &mut next);
+    memory.push(&mut next, "home", ids());
+    reconnect(&mut next, &mut memory);
+    assert_eq!(names(desk(&next, "away")), ["work", "play"]);
+    memory.push(&mut next, "away", ids());
+    assert_eq!(names(desk(&next, "home")), ["work", "play"]);
+}
+
+#[test]
+fn another_change_never_brings_back_what_the_source_deleted() {
+    let (mut cfg, mut memory) = following(&["x", "y"]);
+    memory.arrived();
+    edit(&mut cfg, "home").pop();
+    // Any setting changed while home is connected sends the follower's old list along as it was.
+    let mut next = cfg.clone();
+    memory.patched(&cfg, &mut next);
+    reconnect(&mut next, &mut memory);
+    assert_eq!(names(desk(&next, "away")), ["work"]);
+}

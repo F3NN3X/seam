@@ -27,11 +27,25 @@ pub(super) fn start(panel: &mut Panel, from: String, name: String, window: &mut 
         panel.workspace = ids.first().cloned();
         panel.focus_workspace = panel.workspace.clone();
         panel.reload_config(window, cx);
-        let undo =
-            move |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| undo_start(panel, &ids, window, cx);
+        let sig = desk_sig(panel);
+        let undo = move |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| {
+            if still_on(panel, &sig, window, cx) {
+                undo_start(panel, &ids, window, cx);
+            }
+        };
         let message = "Each desk keeps its own window places".to_string();
         panel.offer_undo_titled(Some(format!("Using the workspaces of {name}")), message, undo, window, cx);
     });
+}
+
+/// Whether the desk an Undo is for is still the connected one. The tray acts on the one that is, so
+/// on another desk nothing is undone, and the user hears why.
+fn still_on(panel: &Panel, sig: &str, window: &mut Window, cx: &mut Context<Panel>) -> bool {
+    let same = desk_sig(panel) == sig;
+    if !same {
+        window.push_notification(refusal("Nothing undone", "Other screens are connected now"), cx);
+    }
+    same
 }
 
 /// Following ends first, so taking the workspaces off this desk doesn't take them off the other.
@@ -53,7 +67,8 @@ fn undo_start(panel: &mut Panel, ids: &[String], window: &mut Window, cx: &mut C
 }
 
 fn stop(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
-    let from = panel.config.desks.get(&desk_sig(panel)).and_then(|d| d.workspaces_from.clone());
+    let sig = desk_sig(panel);
+    let from = panel.config.desks.get(&sig).and_then(|d| d.workspaces_from.clone());
     panel.call("workspace.follow_desk", json!({ "from": null }), window, cx, move |panel, result, window, cx| {
         panel.reload_config(window, cx);
         if let Err(e) = result {
@@ -61,6 +76,9 @@ fn stop(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) {
             return;
         }
         let undo = move |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| {
+            if !still_on(panel, &sig, window, cx) {
+                return;
+            }
             panel.call("workspace.follow_desk", json!({ "from": from }), window, cx, |panel, result, window, cx| {
                 if let Err(e) = result {
                     window.push_notification(refusal("Workspaces not changed", &error_text(&e)), cx);

@@ -4,15 +4,6 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
-### Changed
-
-- **A switch says which app it is waiting for.** The notice for a switch that takes a while named only how many apps were starting. It now says "Waiting for Steam", and in the Seam window it follows along. API clients get it as `workspace.waiting`
-
-### Fixed
-
-- **Workspaces can start Steam.** Steam's window belongs to a helper program with an ID Windows can't start, so a switch waited 15 seconds and gave up. Seam now starts Steam itself, and any other app whose ID Windows doesn't know by its program
-- **An app open on another virtual desktop isn't started twice.** A switch that finds it there leaves it alone and says so
-
 ## [0.17.0] - 2026-12-15
 
 ### Added

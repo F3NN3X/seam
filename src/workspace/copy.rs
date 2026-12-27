@@ -1,5 +1,5 @@
-//! Copying a desk's workspaces to another desk with the same number of screens (D741-D745):
-//! each screen's apps go to the screen in the same place.
+//! Copying a desk's workspaces to another desk (D741-D745): each screen's apps go to the screen in
+//! the same place. The apps of a screen the other desk has no room for stay where they are.
 
 use super::*;
 use crate::config::{Config, DeskScreen};
@@ -11,7 +11,6 @@ pub enum CopyError {
     NoSource,
     /// The connected desk has workspaces already.
     HasWorkspaces,
-    DifferentCounts,
     /// One of the desks was never connected by a Seam that remembers its screens.
     ScreensUnknown,
 }
@@ -21,7 +20,6 @@ impl CopyError {
         match self {
             CopyError::NoSource => "No such desk, or it has no workspaces",
             CopyError::HasWorkspaces => "This desk already has workspaces",
-            CopyError::DifferentCounts => "The desks have different numbers of screens",
             CopyError::ScreensUnknown => "That desk's screens aren't known yet",
         }
     }
@@ -68,9 +66,10 @@ fn reading_order(of: &[usize], centres: &[(f64, f64, f64)]) -> Vec<usize> {
 
 /// Which screen of `to` takes the place of each screen of `from`, by device path, `from`'s id to
 /// `to`'s: the same device path first, then main to main, then the rest left to right and top to
-/// bottom. `None` when the counts differ or there are no screens.
+/// bottom. With fewer screens in `to`, the ones left over aren't in the map. `None` when either has
+/// no screens.
 pub fn map_screens(from: &[DeskScreen], to: &[DeskScreen]) -> Option<BTreeMap<String, String>> {
-    if from.len() != to.len() || from.is_empty() {
+    if from.is_empty() || to.is_empty() {
         return None;
     }
     let physical = from.iter().chain(to).all(|s| s.mm.is_some());
@@ -95,13 +94,43 @@ pub fn map_screens(from: &[DeskScreen], to: &[DeskScreen]) -> Option<BTreeMap<St
     Some(pairs.into_iter().map(|(i, j)| (from[i].id.clone(), to[j].id.clone())).collect())
 }
 
+/// Where the screens of one desk are on another.
+#[derive(Clone, Debug, Default)]
+pub struct ScreenMap {
+    /// From a screen's device path to that of the one in its place.
+    pub to: BTreeMap<String, String>,
+    /// The screens with none in their place.
+    pub left_over: Vec<String>,
+    /// The other desk's main screen, which takes what belonged to those.
+    pub main: String,
+}
+
+impl ScreenMap {
+    fn between(from: &[DeskScreen], to: &[DeskScreen]) -> Option<ScreenMap> {
+        let map = map_screens(from, to)?;
+        let left_over = from.iter().map(|s| &s.id).filter(|id| !map.contains_key(*id)).cloned().collect();
+        let main = to.iter().find(|s| s.primary).or_else(|| to.first())?.id.clone();
+        Some(ScreenMap { to: map, left_over, main })
+    }
+
+    fn lost(&self, screen: &str) -> bool {
+        self.left_over.iter().any(|s| s == screen)
+    }
+
+    /// The screen that takes the place of `screen`, or `None` for one the desk didn't have.
+    fn of(&self, screen: &str) -> Option<&String> {
+        self.to.get(screen).or_else(|| self.lost(screen).then_some(&self.main))
+    }
+}
+
 /// The workspaces of `list` as copies for another desk, raw so keys this build doesn't know
 /// survive: each row's `monitor` and each key of `zones` go through `map` (one that isn't in it
-/// stays as it was), each gets a new id, and a name that clashes gets " 2". Entries this build
-/// can't read are left out.
+/// stays as it was), each gets a new id, and a name that clashes gets " 2". A row of a screen that
+/// is left over keeps its window where it is, and that screen's layout is dropped. Entries this
+/// build can't read are left out.
 pub fn copy_workspaces(
     list: &[Value],
-    map: &BTreeMap<String, String>,
+    map: &ScreenMap,
     taken_names: &[String],
     mut new_id: impl FnMut() -> String,
 ) -> Vec<Value> {
@@ -119,20 +148,24 @@ pub fn copy_workspaces(
         fields.remove("display");
         if let Some(rows) = fields.get_mut("windows").and_then(Value::as_array_mut) {
             for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-                let moved = row.get("monitor").and_then(Value::as_str).and_then(|m| map.get(m)).cloned();
-                if let Some(id) = moved {
-                    row.insert("monitor".into(), Value::String(id));
+                let Some(was) = row.get("monitor").and_then(Value::as_str).map(String::from) else { continue };
+                if map.lost(&was) {
+                    row.insert("target".into(), json!({ "state": "keep" }));
+                }
+                if let Some(id) = map.of(&was) {
+                    row.insert("monitor".into(), Value::String(id.clone()));
                 }
             }
         }
         if let Some(Value::Object(zones)) = fields.get_mut("zones") {
             *zones = std::mem::take(zones)
                 .into_iter()
-                .map(|(screen, layout)| (map.get(&screen).cloned().unwrap_or(screen), layout))
+                .filter(|(screen, _)| !map.lost(screen))
+                .map(|(screen, layout)| (map.to.get(&screen).cloned().unwrap_or(screen), layout))
                 .collect();
         }
         // A workspace for one screen is for the screen in the same place (D790).
-        let scope = fields.get("scope").and_then(Value::as_str).and_then(|s| map.get(s)).cloned();
+        let scope = fields.get("scope").and_then(Value::as_str).and_then(|s| map.of(s)).cloned();
         if let Some(id) = scope {
             fields.insert("scope".into(), Value::String(id));
         }
@@ -142,20 +175,20 @@ pub fn copy_workspaces(
 }
 
 /// The desks whose workspaces could be copied to the connected one (D742), most recently seen
-/// first: the connected desk has none, and the other has some, the same number of screens
-/// and its screens recorded.
+/// first and those with as many screens before the rest: the connected desk has none, and the other
+/// has some and its screens recorded.
 pub fn copy_sources(cfg: &Config, here_sig: &str, here_count: usize) -> Vec<String> {
     if here_count == 0 || cfg.desks.get(here_sig).is_some_and(|d| !list(&d.workspaces).is_empty()) {
         return Vec::new();
     }
-    let mut found: Vec<(&String, u64)> = cfg
+    let mut found: Vec<(&String, bool, u64)> = cfg
         .desks
         .iter()
-        .filter(|(sig, d)| sig.as_str() != here_sig && d.screens.len() == here_count && !list(&d.workspaces).is_empty())
-        .map(|(sig, d)| (sig, d.last_seen))
+        .filter(|(sig, d)| sig.as_str() != here_sig && !d.screens.is_empty() && !list(&d.workspaces).is_empty())
+        .map(|(sig, d)| (sig, d.screens.len() != here_count, d.last_seen))
         .collect();
-    found.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
-    found.into_iter().map(|(sig, _)| sig.clone()).collect()
+    found.sort_by(|a, b| a.1.cmp(&b.1).then(b.2.cmp(&a.2)).then_with(|| a.0.cmp(b.0)));
+    found.into_iter().map(|(sig, ..)| sig.clone()).collect()
 }
 
 /// Copy the workspaces of desk `from` onto the empty desk `to`, with the ids of the copies.
@@ -175,7 +208,7 @@ pub fn copy_between(
     if source.screens.is_empty() || here_screens.is_empty() {
         return Err(CopyError::ScreensUnknown);
     }
-    let map = map_screens(&source.screens, here_screens).ok_or(CopyError::DifferentCounts)?;
+    let map = ScreenMap::between(&source.screens, here_screens).ok_or(CopyError::ScreensUnknown)?;
     let mut ids: Vec<String> = cfg.desks.values().flat_map(|d| list(&d.workspaces)).map(|w| w.id).collect();
     let taken: Vec<String> =
         here.map(|d| list(&d.workspaces).into_iter().map(|w| w.name).collect()).unwrap_or_default();
@@ -312,11 +345,39 @@ mod tests {
     }
 
     #[test]
-    fn different_counts_map_nothing() {
-        let one = [screen("a", [0, 0, 1920, 1080], true)];
-        let two = [screen("a", [0, 0, 1920, 1080], true), screen("b", [1920, 0, 1920, 1080], false)];
-        assert_eq!(map_screens(&one, &two), None);
-        assert_eq!(map_screens(&[], &[]), None);
+    fn different_counts_map_what_there_is_room_for() {
+        let one = [screen("x", [0, 0, 1920, 1080], true)];
+        let two = [screen("a", [0, 0, 1920, 1080], false), screen("b", [1920, 0, 1920, 1080], true)];
+        // Main goes to main, and the other has nowhere to go.
+        assert_eq!(map_screens(&two, &one), Some(map(&[("b", "x")])));
+        assert_eq!(map_screens(&one, &two), Some(map(&[("x", "b")])));
+        assert_eq!(map_screens(&[], &one), None);
+        assert_eq!(map_screens(&one, &[]), None);
+    }
+
+    fn screen_map(pairs: &[(&str, &str)]) -> ScreenMap {
+        ScreenMap { to: map(pairs), left_over: Vec::new(), main: "main".into() }
+    }
+
+    #[test]
+    fn a_screen_left_over_keeps_its_apps_where_they_are() {
+        let list = vec![json!({
+            "id": "ws_1", "name": "Dev", "scope": "b",
+            "windows": [
+                { "exe": "a.exe", "monitor": "a", "target": { "zone": 1, "span_to": null } },
+                { "exe": "b.exe", "monitor": "b", "target": { "zone": 2, "span_to": null } },
+            ],
+            "zones": { "a": { "template": "halves" }, "b": { "template": "thirds" } },
+        })];
+        let map = ScreenMap { left_over: vec!["b".into()], ..screen_map(&[("a", "main")]) };
+        let copy = &copy_workspaces(&list, &map, &[], || "ws_n".into())[0];
+        assert_eq!(copy["windows"][0]["target"]["zone"], 1);
+        assert_eq!(copy["windows"][1]["monitor"], "main");
+        assert_eq!(copy["windows"][1]["target"], json!({ "state": "keep" }));
+        // The layout of the screen that is there stays, and the other's isn't put over it.
+        assert_eq!(copy["zones"], json!({ "main": { "template": "halves" } }));
+        assert_eq!(copy["scope"], "main");
+        assert!(parse(copy).is_some());
     }
 
     fn sample() -> Vec<Value> {
@@ -336,7 +397,7 @@ mod tests {
 
     #[test]
     fn copy_rewrites_monitors_and_zone_keys_and_keeps_unknown_keys() {
-        let copies = copy_workspaces(&sample(), &map(&[("a", "y"), ("b", "x")]), &[], || "ws_n".into());
+        let copies = copy_workspaces(&sample(), &screen_map(&[("a", "y"), ("b", "x")]), &[], || "ws_n".into());
         assert_eq!(copies.len(), 2);
         let dev = &copies[0];
         assert_eq!(dev["windows"][0]["monitor"], "y");
@@ -352,7 +413,7 @@ mod tests {
     #[test]
     fn a_copy_leaves_display_settings_behind() {
         let list = vec![json!({ "id": "ws_1", "name": "Game", "display": { "on": true } })];
-        let copies = copy_workspaces(&list, &map(&[]), &[], || "ws_n".into());
+        let copies = copy_workspaces(&list, &screen_map(&[]), &[], || "ws_n".into());
         assert!(copies[0].get("display").is_none());
     }
 
@@ -363,7 +424,7 @@ mod tests {
             json!({ "id": "ws_2", "name": "Gone", "scope": "gone" }),
             json!({ "id": "ws_3", "name": "All" }),
         ];
-        let copies = copy_workspaces(&list, &map(&[("a", "y"), ("b", "x")]), &[], || "ws_n".into());
+        let copies = copy_workspaces(&list, &screen_map(&[("a", "y"), ("b", "x")]), &[], || "ws_n".into());
         assert_eq!(copies[0]["scope"], "x");
         // A screen the source doesn't list keeps its old id, as a row's does.
         assert_eq!(copies[1]["scope"], "gone");
@@ -373,13 +434,13 @@ mod tests {
     #[test]
     fn copy_gives_new_ids_and_keeps_names() {
         let mut n = 0;
-        let copies = copy_workspaces(&sample(), &BTreeMap::new(), &[], || {
+        let copies = copy_workspaces(&sample(), &ScreenMap::default(), &[], || {
             n += 1;
             format!("ws_new{n}")
         });
         assert_eq!(copies.iter().map(|c| c["id"].as_str().unwrap()).collect::<Vec<_>>(), ["ws_new1", "ws_new2"]);
         assert_eq!(copies.iter().map(|c| c["name"].as_str().unwrap()).collect::<Vec<_>>(), ["Dev", "Chat"]);
-        let clash = copy_workspaces(&sample(), &BTreeMap::new(), &["dev".to_string()], || "ws_n".into());
+        let clash = copy_workspaces(&sample(), &ScreenMap::default(), &["dev".to_string()], || "ws_n".into());
         assert_eq!(clash[0]["name"], "Dev 2");
     }
 
@@ -418,17 +479,19 @@ mod tests {
     }
 
     #[test]
-    fn copy_between_refuses_unknown_screens_and_different_counts() {
+    fn copy_between_needs_known_screens_and_not_as_many() {
         let mut cfg = Config::default();
         cfg.desks.insert("old".into(), desk(two("a", "b"), sample(), 5));
         cfg.desks.insert("one".into(), desk(vec![screen("x", [0, 0, 1920, 1080], true)], Vec::new(), 9));
         cfg.desks.insert("blank".into(), desk(Vec::new(), Vec::new(), 9));
-        assert_eq!(copy_between(&mut cfg, "old", "one", |_| "z".into()), Err(CopyError::DifferentCounts));
         assert_eq!(copy_between(&mut cfg, "old", "blank", |_| "z".into()), Err(CopyError::ScreensUnknown));
+        copy_between(&mut cfg, "old", "one", |taken| format!("ws_c{}", taken.len())).unwrap();
+        // The main screen's app goes to the only screen there is.
+        assert_eq!(cfg.desks["one"].workspaces[0]["windows"][0]["monitor"], "x");
     }
 
     #[test]
-    fn copy_sources_need_an_empty_desk_the_same_count_and_known_screens() {
+    fn copy_sources_need_an_empty_desk_and_known_screens() {
         let mut cfg = Config::default();
         cfg.desks.insert("here".into(), desk(two("x", "y"), Vec::new(), 9));
         cfg.desks.insert("older".into(), desk(two("a", "b"), sample(), 3));
@@ -436,12 +499,13 @@ mod tests {
         cfg.desks.insert("no-screens".into(), desk(Vec::new(), sample(), 8));
         cfg.desks.insert("one-screen".into(), desk(vec![screen("e", [0, 0, 1, 1], true)], sample(), 8));
         cfg.desks.insert("no-workspaces".into(), desk(two("f", "g"), Vec::new(), 8));
-        assert_eq!(copy_sources(&cfg, "here", 2), ["newer", "older"]);
+        // The ones with as many screens come first, though one with another count was seen later.
+        assert_eq!(copy_sources(&cfg, "here", 2), ["newer", "older", "one-screen"]);
         // A desk that has workspaces is offered nothing, and neither is one with no screens.
         assert!(copy_sources(&cfg, "older", 2).is_empty());
         assert!(copy_sources(&cfg, "here", 0).is_empty());
         // The connected desk isn't in the config yet.
-        assert_eq!(copy_sources(&cfg, "brand-new", 2), ["newer", "older"]);
+        assert_eq!(copy_sources(&cfg, "brand-new", 2), ["newer", "older", "one-screen"]);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Workspaces: save which apps are where on a desk, and switch between them.
 
 use crate::icons;
-use crate::pages::{app_picker, shortcuts, workspace_editor};
+use crate::pages::{app_picker, keep_setup, shortcuts, workspace_editor};
 use crate::panel::{Panel, error_text, refusal};
 use crate::theme::tokens::{self, text_style};
 use crate::theme::{Palette, palette};
@@ -33,6 +33,7 @@ mod wallpaper;
 pub use wallpaper::{WallpaperView, event as wallpaper_event, gap_subscription, refresh as refresh_wallpaper};
 
 pub use close::ask as ask_to_close;
+pub use follow::ids_in;
 
 const LIST_WIDTH: f32 = 200.;
 /// Past this the buttons of the note on an empty page wrap, so its text keeps room.
@@ -828,7 +829,18 @@ fn copy_note(panel: &Panel, p: Palette, cx: &mut Context<Panel>) -> Option<AnyEl
     Some(ui::note_captioned(text, Some(caption), Some(buttons.into_any_element()), p).into_any_element())
 }
 
+/// Where the workspaces of the other desks are, so an empty page never looks like a loss. With
+/// `kin`, the desk this one was with other screens, that is the one it names.
+fn still_saved(config: &seam::config::Config, here: &str, kin: Option<&str>) -> Option<String> {
+    let others = config.desks.iter().filter(|(sig, d)| *sig != here && !workspace::list(&d.workspaces).is_empty());
+    let (_, desk) = others.max_by_key(|(sig, d)| (kin == Some(sig.as_str()), d.last_seen))?;
+    let name = if desk.name.is_empty() { "another desk" } else { &desk.name };
+    Some(format!("Your other workspaces are still saved with {name}"))
+}
+
 fn empty_state(panel: &Panel, p: Palette, cx: &mut Context<Panel>) -> Div {
+    let kin = panel.state.as_ref().and_then(|s| s.kin.as_ref()).map(|k| k.sig.as_str());
+    let saved = still_saved(&panel.config, &desk_sig(panel), kin);
     let capture = ui::primary("capture-empty", "Capture current windows")
         .on_click(cx.listener(|panel, _, window, cx| capture(panel, window, cx)));
     div()
@@ -842,6 +854,7 @@ fn empty_state(panel: &Panel, p: Palette, cx: &mut Context<Panel>) -> Div {
         .border_color(p.hairline_strong)
         .rounded(px(tokens::RADIUS_12))
         .child(text_style(div(), tokens::CARD_TITLE).child(format!("No workspaces for {} yet", panel.desk_name())))
+        .children(saved.map(|line| ui::description(line, p)))
         .child(ui::description("Arrange your windows the way you like them, then capture them", p))
         .child(capture)
 }
@@ -857,7 +870,8 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         cx,
     );
     if list.is_empty() {
-        let note = copy_note(panel, p, cx);
+        // The whole setup of the desk this was goes before the workspaces of any desk.
+        let note = keep_setup::note(panel, p, cx).or_else(|| copy_note(panel, p, cx));
         return div()
             .flex()
             .flex_col()
@@ -940,7 +954,8 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
 
 #[cfg(test)]
 mod tests {
-    use super::header_words;
+    use super::{header_words, still_saved};
+    use seam::config::{Config, Desk};
     use seam::state::{Screen, ScreenRect};
     use seam::workspace::{Rule, Target, Workspace};
 
@@ -958,6 +973,27 @@ mod tests {
 
     fn zone_row(monitor: &str) -> Rule {
         Rule { monitor: monitor.into(), target: Target::Zone { zone: 1, span_to: None }, ..Rule::default() }
+    }
+
+    #[test]
+    fn an_empty_desk_says_where_the_other_workspaces_are() {
+        let desk = |name: &str, count: usize, last_seen| Desk {
+            name: name.into(),
+            last_seen,
+            workspaces: (0..count).map(|i| serde_json::json!({ "id": format!("{name}{i}"), "name": "W" })).collect(),
+            ..Desk::default()
+        };
+        let mut config = Config::default();
+        config.desks.insert("here".into(), desk("Here", 0, 9));
+        config.desks.insert("empty".into(), desk("Empty", 0, 8));
+        assert_eq!(still_saved(&config, "here", None), None);
+        config.desks.insert("old".into(), desk("Default", 2, 5));
+        let saved = |name: &str| Some(format!("Your other workspaces are still saved with {name}"));
+        assert_eq!(still_saved(&config, "here", None), saved("Default"));
+        // The last seen of several, or the one the note is about.
+        config.desks.insert("office".into(), desk("Office", 1, 7));
+        assert_eq!(still_saved(&config, "here", None), saved("Office"));
+        assert_eq!(still_saved(&config, "here", Some("old")), saved("Default"));
     }
 
     #[test]

@@ -574,6 +574,12 @@ unsafe fn on_balloon_click(hwnd: HWND) {
             Some(BalloonAction::UndoQuickSave) => {
                 with_app(undo_quick_save);
             }
+            Some(BalloonAction::KeepSetup) => {
+                with_app(keep_setup::offered);
+            }
+            Some(BalloonAction::UndoKeepSetup) => {
+                with_app(keep_setup::undo_offered);
+            }
             Some(BalloonAction::UndoMinimize) => {
                 with_app(undo_minimize);
             }

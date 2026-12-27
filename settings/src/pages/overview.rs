@@ -2,7 +2,7 @@
 //! its own. Each row shows a state, links to the page that owns it, and offers at most one quick action
 //! that page has too.
 
-use crate::pages::{night_and_timing, shortcuts, updates, workspaces};
+use crate::pages::{keep_setup, night_and_timing, shortcuts, updates, workspaces};
 use crate::panel::{Page, Panel, error_text, refusal};
 use crate::theme::tokens::{self, text_style};
 use crate::theme::{Palette, palette};
@@ -198,7 +198,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         night_section(panel, p, window, cx),
         seam_section(panel, &state, p, window, cx),
     ];
-    page.children(sections.into_iter().flatten())
+    page.children(keep_setup::note(panel, p, cx)).children(sections.into_iter().flatten())
 }
 
 /// Needs you: only while a row applies.

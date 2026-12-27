@@ -588,6 +588,14 @@ impl Following {
         self.stopped.is_some()
     }
 
+    /// `here`, connected or not, no longer follows, with no way back: an Undo takes its workspaces away.
+    pub(super) fn end(&mut self, cfg: &mut Config, here: &str) {
+        release(cfg, here);
+        if self.pulled.as_deref() == Some(here) {
+            self.pulled = None;
+        }
+    }
+
     /// A patch made `next` of `was`. It can end following and never start it. The followers of a
     /// desk it forgets keep what they have, and follow again when its Undo brings the desk back.
     pub fn patched(&mut self, was: &Config, next: &mut Config) {

@@ -216,6 +216,7 @@ unsafe fn new_app(hwnd: HWND, cfg: Config) -> App {
             display_job: None,
             screens_seen: false,
             following: workspace::Following::default(),
+            keeps: keep_setup::Keeps::default(),
             switch_reply: None,
         }
     }

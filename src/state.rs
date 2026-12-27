@@ -256,6 +256,10 @@ pub struct State {
     /// Light and dark mode by schedule: what Windows has and the next switch. Left out while the schedule is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<crate::display::theme::ThemeState>,
+    /// The known desk this one is with a screen replaced, removed or added, while this one has no
+    /// setup of its own to lose. Left out otherwise, and after "Start fresh".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kin: Option<crate::workspace::kin::Kin>,
 }
 
 /// Why changes aren't being saved, besides no copy of the file being kept.

@@ -1,6 +1,7 @@
 //! The Zones page itself.
 
 use super::*;
+use crate::pages::keep_setup;
 use crate::theme::Palette;
 use crate::ui::switch;
 use seam::config::ZoneSettings;
@@ -18,6 +19,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         .flex_col()
         .gap(px(ui::SECTION_GAP))
         .child(header)
+        .children(keep_setup::note(panel, p, cx))
         .children(notice.map(|text| ui::note(text, None, p)));
     let Some((mon, saved)) = chosen(panel).map(|(m, l)| (m.clone(), l)) else {
         let note = ui::description("Start Seam to set up zones", p);

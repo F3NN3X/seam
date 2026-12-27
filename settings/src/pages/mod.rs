@@ -5,6 +5,7 @@ pub mod color_profiles;
 pub mod displays;
 pub mod general;
 pub mod help;
+pub mod keep_setup;
 pub mod levels;
 pub mod monitor_controls;
 pub mod night_and_timing;

@@ -9,7 +9,7 @@ fn name_of(panel: &Panel, sig: &str) -> String {
 }
 
 /// The ids of its workspaces the tray answers a follow with.
-pub(super) fn ids_in(answer: &Value) -> Vec<String> {
+pub fn ids_in(answer: &Value) -> Vec<String> {
     answer["ids"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(String::from)).collect()
 }
 

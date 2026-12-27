@@ -4,10 +4,28 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
+### Added
+
+- **Your setup follows when you replace a screen.** Another monitor makes a new desk, which looked like a reset. Seam now says which desk has your setup, and **Use my setup here** brings over workspaces, zones, wallpaper, display presets and the rest. After a removed or added screen, the desk uses the same workspaces as the other. Edges that were glued or not on your desk stay so at the new screen, once it is lined up. The old desk keeps its setup, no window moves, and Undo is there for 8 seconds
+- **A desk can use another desk's workspaces.** On a desk with no workspaces, **Use the workspaces of** keeps the same workspaces and apps on both desks, while each desk keeps its own window places. An app added, turned off or removed on one desk changes on the other when you connect it, and no window moves by itself. **Stop following** leaves the desk the workspaces it has. New `workspace.follow_desk` method (the Seam window only)
+- **Make the pointer rest at one edge.** Glue was only for screens with a gap between them in Windows. A lined-up border between screens that touch now has **Glue** in its **...** menu on Displays, and G does it in Line Up, so an auto-hide taskbar on that edge shows until you push past it, while the other edges stay free
+- **Mouse buttons as shortcuts.** The middle button and the two side buttons can take the place of the key in any shortcut, including those of workspaces, display presets and input switching, with Ctrl, Alt or Win held. Press **Change** on a row, then the button. On their own the buttons do what they always did, and the app under the pointer doesn't get the click
+- **Close the windows outside a workspace.** A workspace's **...** menu has **Close other windows…**, which lists the open windows that aren't part of it and closes the ones you leave ticked. In the API it is `others` on `workspace.windows` and `workspace.close`
+
+### Changed
+
+- **Workspaces can be copied between any two desks.** A desk with no workspaces offered to copy another's only when both had the same number of screens. Now any desk with workspaces is offered, those with as many screens first. Apps from a screen the desk doesn't have stay where they are until you give them a place
+- **A switch says which app it is waiting for.** The notice for a switch that takes a while said only how many apps were starting. It now says "Waiting for Steam", and in the Seam window it follows along. API clients get it as `workspace.waiting`
+- **Setting up an assistant takes one paste.** On General, **Copy** beside `seam-mcp.exe` is now **Copy setup for…**, with the command for Claude Code or Codex, the JSON for Claude Desktop, Cursor and others, or the path alone. A notice says where to paste it. Seam doesn't run the commands or edit another app's settings
+
 ### Fixed
 
 - **The Seam window follows your screens when you move them.** With the window open, a screen moved, turned or set to another resolution in Windows stayed where it was on the Displays map, and only closing and opening the window put it right
 - **A panel that reports a size it can't have is no longer drawn at that size.** Some small panels report the size of an ordinary screen. Seam now treats such a screen as one that reports no size, and once you line it up takes its size from the lines you set, on the map and in a wallpaper that spans the screens
+- **Workspaces can start Steam.** Steam's window belongs to a helper program with an ID Windows can't start, so a switch waited 15 seconds and gave up. Seam now starts Steam itself, and any other app whose ID Windows doesn't know by its program
+- **An app open on another virtual desktop isn't started twice.** A switch that finds it there leaves it alone and says so
 
 ## [0.17.0] - 2026-12-15
 

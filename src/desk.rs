@@ -197,7 +197,7 @@ pub fn walk(mons: &[Mon], links: &[Link], gap: f64) -> (Vec<Placed>, Vec<bool>) 
     while let Some(i) = queue.pop_front() {
         let Some(from) = placed.iter().find(|p| p.index == i).copied() else { continue };
         let glued = |j: usize| {
-            links.iter().filter(|l| l.glued).find_map(|l| {
+            links.iter().filter(|l| l.glued && !l.not_on_desk).find_map(|l| {
                 if (l.a, l.b) == (i, j) {
                     Some(l.side)
                 } else if (l.a, l.b) == (j, i) {
@@ -518,6 +518,16 @@ mod tests {
         // Either way round.
         let back = Link { a: 1, b: 0, side: Side::Top, map: map(0.5, 0.0), ..link };
         assert!((densities(&mons, &[back])[1] - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_glued_border_that_isnt_on_the_desk_places_no_screen() {
+        let main = Mon { primary: true, ..mon("a", Rect::new(0, 0, 1000, 1000)) };
+        let mons = [main, mon("b", Rect::new(0, 1000, 1000, 1000))];
+        let map = EdgeMap { s: 1.0, o: 0.0 };
+        let glue = Link { a: 0, b: 1, side: Side::Bottom, map, glued: true, not_on_desk: false };
+        assert_eq!(walk(&mons, &[glue], 0.0).1, [true, true]);
+        assert_eq!(walk(&mons, &[Link { not_on_desk: true, ..glue }], 0.0).1, [true, false]);
     }
 
     #[test]

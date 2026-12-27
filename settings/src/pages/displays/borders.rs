@@ -196,7 +196,11 @@ fn toggle_not_on_desk(panel: &mut Panel, border: &Border, window: &mut Window, c
         Some(at) if saved[at].not_on_desk && saved[at].map == stand_in => {
             saved.remove(at);
         }
-        Some(at) => saved[at].not_on_desk = !saved[at].not_on_desk,
+        Some(at) => {
+            saved[at].not_on_desk = !saved[at].not_on_desk;
+            // A border that isn't on the desk can't be glued, as in Line Up.
+            saved[at].glued = false;
+        }
         None => saved.push(SavedBorder {
             a: ids.0,
             b: ids.1,

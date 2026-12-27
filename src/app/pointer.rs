@@ -135,6 +135,7 @@ pub(super) fn lineup_done(app: &mut App, accepted: bool) {
             desk.borders = res;
             desk.lined_up_at = Some(unix_now());
         }
+        app.keeps.lined_up(&sig);
         if !app.cfg.seen.contains(&sig) {
             app.cfg.seen.push(sig);
         }

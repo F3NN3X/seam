@@ -66,13 +66,14 @@ fn forget_edited_items(app: &App, patch: &Value) {
 /// Merge a patch into the settings, keep it only if the result is a valid
 /// config, and apply it live.
 pub(super) fn patch_config(app: &mut App, patch: &Value) -> Reply {
-    let next = match app.cfg.patched(patch) {
+    let mut next = match app.cfg.patched(patch) {
         Ok(c) => c,
         Err(e) => return refused(format!("That isn't a valid setting: {e}")),
     };
     if next.version != app.cfg.version {
         return refused("That config is from a different version of Seam");
     }
+    app.following.patched(&app.cfg, &mut next);
     take_config(app, next);
     Ok(json!({ "ok": true }))
 }
@@ -85,6 +86,7 @@ pub(super) fn restore_config(app: &mut App, next: Config) -> Reply {
     let next = seam::config::backup::taken_over(next, &app.cfg);
     // A row whose item the backup changes starts its new item, as after an edit (D733).
     forget_edited_items(app, &serde_json::to_value(&next).unwrap_or_default());
+    app.following.reloaded();
     take_config(app, next);
     api_server::broadcast_to_panels("config.reloaded", &json!({ "source": "backup" }));
     Ok(json!({ "ok": true }))
@@ -100,6 +102,7 @@ fn take_config(app: &mut App, mut next: Config) {
     let theme_changed = app.cfg.theme_schedule.needs_apply(&next.theme_schedule);
     let wallpapers_were = app.cfg.wallpapers_enabled;
     app.cfg = next;
+    pull_followed(app);
     forget_deleted(app);
     sync_restart_apps(app);
     persist(app);
@@ -600,6 +603,7 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
         },
         Command::WorkspaceMove { id, to } => move_workspace(app, &id, to),
         Command::WorkspaceCopyFromDesk { from } => copy_from_desk(app, &from),
+        Command::WorkspaceFollowDesk { from } => follow_desk(app, from.as_deref()),
         Command::WorkspaceUpdate { id, workspace } => update_from_panel(app, &id, workspace),
         Command::WorkspaceSnapBack { alongside, screen } => snap_back(app, on(screen), alongside, Via::api(panel)),
         Command::WorkspaceSwitchBack { alongside, screen } => switch_back(app, on(screen), alongside, Via::api(panel)),

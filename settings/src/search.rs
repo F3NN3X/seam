@@ -614,6 +614,12 @@ const ENTRIES: &[Entry] = &[
         "komorebi glazewm leopardwm tiling coexistence",
     ),
     entry(Page::Workspaces, "Capture current windows", "Save which apps are where on this desk", "workspace save new"),
+    entry(
+        Page::Workspaces,
+        "Use the workspaces of another desk",
+        "Keep the same workspaces and apps on both desks, each with its own window places",
+        "follow desk share sync same workspaces copy from stop following",
+    ),
     entry(Page::Workspaces, "Update from screen", "Save the windows as they are now into a workspace", "capture"),
     entry(Page::Workspaces, "Switch now", "Put the apps of a workspace where they go", "workspace launch"),
     entry(

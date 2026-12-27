@@ -404,6 +404,7 @@ pub fn import(file: Export, here: &BTreeMap<String, ScreenInfo>, names: &[String
     if let Some(id) = workspace.scope.as_deref().and_then(find) {
         workspace.scope = Some(id);
     }
+    workspace.unpair();
     workspace.id = new_id(ids);
     workspace.name = unique_name(&workspace.name, names);
     for rule in &mut workspace.windows {

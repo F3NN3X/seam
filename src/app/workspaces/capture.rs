@@ -463,6 +463,7 @@ pub(super) fn check_rows(
     if keeps_zones {
         sent.zones = old.zones.clone();
     }
+    workspace::keep_pairs(&old, &mut sent);
     // The same for the display settings. What was saved of the screens is the tray's capture: an
     // edit only turns them on or off and changes the checklist.
     sent.display = workspace::display::edited(old.display.as_ref(), sent.display.take(), keeps_display);

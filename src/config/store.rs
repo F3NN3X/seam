@@ -385,7 +385,9 @@ impl Config {
                 // An item that passes its check stays, a startup command never does (D737).
                 crate::workspace::display::without_display(&crate::workspace::clean_imported_items(&typed))
             };
-            desk.workspaces = clean(&desk.workspaces);
+            // An import makes each desk's workspaces its own.
+            desk.workspaces_from = None;
+            desk.workspaces = crate::workspace::unpaired(&clean(&desk.workspaces));
             // They name this PC's screens by serial number, as a workspace's display settings do.
             desk.display_presets.clear();
             // The last session never saves them, so one in a file is dropped too.

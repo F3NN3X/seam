@@ -424,6 +424,7 @@ fn a_config_with_every_part_set_has_no_unknown_keys() {
         lined_up_at: Some(1),
         zones: BTreeMap::from([("m".into(), json!({ "id": "two" }))]),
         workspaces: vec![json!({ "id": "w", "name": "Work", "windows": [] })],
+        workspaces_from: Some("other".into()),
         last_session: Some(json!({ "id": "s", "windows": [] })),
         sign_in: Some(SignIn { mode: SignInMode::Workspace, workspace: Some("w".into()), ask: false }),
         active_workspace: Some("w".into()),

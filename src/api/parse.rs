@@ -81,6 +81,27 @@ fn without_wallpapers(mut patch: Value) -> Value {
     patch
 }
 
+/// Nor can a patch make a desk follow another: only `workspace.follow_desk` does, which checks that
+/// it may. Null, as an import sends for a desk that follows none, ends it.
+fn without_follow(mut patch: Value) -> Value {
+    let desks = patch.get_mut("desks").and_then(Value::as_object_mut);
+    for desk in desks.into_iter().flat_map(|d| d.values_mut()).filter_map(Value::as_object_mut) {
+        if desk.get("workspaces_from").is_some_and(|from| !from.is_null()) {
+            desk.remove("workspaces_from");
+        }
+    }
+    patch
+}
+
+fn workspace_follow_desk(p: &Value) -> Result<Command, RpcError> {
+    let from = match p.get("from") {
+        Some(Value::Null) => None,
+        Some(Value::String(sig)) if !sig.is_empty() => Some(sig.clone()),
+        _ => return Err(RpcError::new(INVALID_PARAMS, "from must be a desk's sig or null")),
+    };
+    Ok(Command::WorkspaceFollowDesk { from })
+}
+
 fn wallpaper_set(p: &Value) -> Result<Command, RpcError> {
     let across = match p.get("across") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => false,
@@ -162,6 +183,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
                 .cloned()
                 .map(without_folder)
                 .map(without_wallpapers)
+                .map(without_follow)
                 .ok_or_else(|| RpcError::new(INVALID_PARAMS, "patch must be an object"))?,
         ),
         "config.set_folder" => config_set_folder(p)?,
@@ -189,6 +211,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
             let from = str_param(p, "from")?.ok_or_else(|| RpcError::new(INVALID_PARAMS, "from is required"))?;
             Command::WorkspaceCopyFromDesk { from }
         }
+        "workspace.follow_desk" => workspace_follow_desk(p)?,
         "workspace.remove_row" => workspace_edit(p, Edit::RemoveRow(row_param(p)?))?,
         "workspace.set_show_all" => workspace_edit(p, Edit::ShowAll(on_param(p)?))?,
         "workspace.get" => Command::WorkspaceGet {
@@ -813,6 +836,7 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::WorkspaceShowRow { .. }
         | Command::WorkspaceMove { .. }
         | Command::WorkspaceCopyFromDesk { .. }
+        | Command::WorkspaceFollowDesk { .. }
         | Command::CursorEasingSet(_)
         | Command::HidePointerTypingSet(_)
         | Command::WallpaperSet { .. }
@@ -978,6 +1002,22 @@ mod tests {
         let line = r#"{"jsonrpc":"2.0","id":1,"method":"config.patch","params":{"patch":{"config_folder":"D:\\Sync","sync":{"pc":"X","at":1},"enabled":false}}}"#;
         let (_, command) = parse_request(line, panel).unwrap();
         assert_eq!(command, Command::ConfigPatch(json!({ "enabled": false })));
+    }
+
+    #[test]
+    fn config_patch_never_makes_a_desk_follow_another() {
+        let panel = Peer { panel: true, ..Peer::default() };
+        let patch = |from: &str| {
+            let desk = format!(r#"{{"name":"Office","workspaces_from":{from}}}"#);
+            let params = format!(r#"{{"patch":{{"desks":{{"a|b":{desk}}}}}}}"#);
+            let line = format!(r#"{{"jsonrpc":"2.0","id":1,"method":"config.patch","params":{params}}}"#);
+            parse_request(&line, panel).unwrap().1
+        };
+        let named = json!({ "desks": { "a|b": { "name": "Office" } } });
+        assert_eq!(patch(r#""c""#), Command::ConfigPatch(named));
+        // An import ends it, as the file has none.
+        let ended = json!({ "desks": { "a|b": { "name": "Office", "workspaces_from": null } } });
+        assert_eq!(patch("null"), Command::ConfigPatch(ended));
     }
 
     #[test]
@@ -1547,6 +1587,11 @@ mod tests {
             (request("workspace.show_row", r#"{"id":"ws_1","row":-1}"#), panel, INVALID_PARAMS),
             (request("workspace.copy_from_desk", "{}"), panel, INVALID_PARAMS),
             (request("workspace.copy_from_desk", r#"{"from":"a|b"}"#), anyone, FORBIDDEN),
+            (request("workspace.follow_desk", "{}"), panel, INVALID_PARAMS),
+            (request("workspace.follow_desk", r#"{"from":""}"#), panel, INVALID_PARAMS),
+            (request("workspace.follow_desk", r#"{"from":3}"#), panel, INVALID_PARAMS),
+            (request("workspace.follow_desk", r#"{"from":"a|b"}"#), anyone, FORBIDDEN),
+            (request("workspace.follow_desk", r#"{"from":null}"#), anyone, FORBIDDEN),
             (request("workspace.add_window", "{}"), anyone, INVALID_PARAMS),
             (request("workspace.add_window", r#"{"id":"ws_1","number":1}"#), anyone, INVALID_PARAMS),
             (request("workspace.add_window", r#"{"number":0}"#), anyone, INVALID_PARAMS),
@@ -1719,6 +1764,7 @@ mod tests {
             ("workspace.move", r#"{"id":"ws_1","to":2}"#),
             ("workspace.show_row", r#"{"id":"ws_1","row":1}"#),
             ("workspace.copy_from_desk", r#"{"from":"a|b"}"#),
+            ("workspace.follow_desk", r#"{"from":"a|b"}"#),
             ("overview.show", "{}"),
             ("shortcuts.show", "{}"),
             ("pointer.jump", "{}"),
@@ -1769,6 +1815,9 @@ mod tests {
         assert!(code(&turn_on, panel).is_ok());
         let copied = code(&request("workspace.copy_from_desk", r#"{"from":"a|b"}"#), panel);
         assert_eq!(copied, Ok(Command::WorkspaceCopyFromDesk { from: "a|b".into() }));
+        let follow = |params: &str| code(&request("workspace.follow_desk", params), panel);
+        assert_eq!(follow(r#"{"from":"a|b"}"#), Ok(Command::WorkspaceFollowDesk { from: Some("a|b".into()) }));
+        assert_eq!(follow(r#"{"from":null}"#), Ok(Command::WorkspaceFollowDesk { from: None }));
         let shown = code(&request("workspace.show_row", r#"{"id":"a","row":3}"#), panel);
         assert_eq!(shown, Ok(Command::WorkspaceShowRow { id: "a".into(), row: 3 }));
         let moved = code(&request("workspace.move", r#"{"id":"a","to":2}"#), panel);

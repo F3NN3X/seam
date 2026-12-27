@@ -69,18 +69,19 @@ pub(super) fn undone(
     source: Option<&MovedFrom>,
 ) -> Option<Vec<Value>> {
     let same = |v: &Value| workspace::parse(v).is_some_and(|w| w.id == id);
-    if !list.iter().any(|v| same(v) && v == after) {
+    // What pairs a row with the desk this one follows came with the save, after `after` was made.
+    if !list.iter().any(|v| same(v) && workspace::same_saved(v, after)) {
         return None;
     }
     if let Some(s) = source
-        && !list.contains(&s.after)
+        && !list.iter().any(|v| workspace::same_saved(v, &s.after))
     {
         return None;
     }
     let back = list
         .iter()
         .filter_map(|v| match (v, source) {
-            (v, Some(s)) if *v == s.after => Some(s.before.clone()),
+            (v, Some(s)) if workspace::same_saved(v, &s.after) => Some(s.before.clone()),
             (v, _) if same(v) => before.cloned(),
             (v, _) => Some(v.clone()),
         })
@@ -178,6 +179,17 @@ mod tests {
         let (list, after, before, source) = moved();
         let back = undone(&list, "b", &after, Some(&before), Some(&source)).unwrap();
         assert_eq!(back, [source.before, before, value("c", &[])]);
+    }
+
+    #[test]
+    fn undo_goes_through_when_the_save_paired_the_workspaces_with_another_desk() {
+        let (mut list, after, before, source) = moved();
+        for ws in &mut list[..2] {
+            ws["source"] = json!("s");
+            ws["windows"][0]["row_id"] = json!("r");
+        }
+        let back = undone(&list, "b", &after, Some(&before), Some(&source)).unwrap();
+        assert_eq!(back[..2], [source.before, before]);
     }
 
     #[test]

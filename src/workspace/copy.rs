@@ -2,7 +2,7 @@
 //! the same place. The apps of a screen the other desk has no room for stay where they are.
 
 use super::*;
-use crate::config::{Config, DeskScreen};
+use crate::config::{Config, Desk, DeskScreen};
 
 /// Why a copy can't be made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +13,8 @@ pub enum CopyError {
     HasWorkspaces,
     /// One of the desks was never connected by a Seam that remembers its screens.
     ScreensUnknown,
+    /// The connected desk uses another desk's workspaces.
+    Following,
 }
 
 impl CopyError {
@@ -21,6 +23,7 @@ impl CopyError {
             CopyError::NoSource => "No such desk, or it has no workspaces",
             CopyError::HasWorkspaces => "This desk already has workspaces",
             CopyError::ScreensUnknown => "That desk's screens aren't known yet",
+            CopyError::Following => "This desk uses the workspaces of another desk",
         }
     }
 }
@@ -106,7 +109,7 @@ pub struct ScreenMap {
 }
 
 impl ScreenMap {
-    fn between(from: &[DeskScreen], to: &[DeskScreen]) -> Option<ScreenMap> {
+    pub(super) fn between(from: &[DeskScreen], to: &[DeskScreen]) -> Option<ScreenMap> {
         let map = map_screens(from, to)?;
         let left_over = from.iter().map(|s| &s.id).filter(|id| !map.contains_key(*id)).cloned().collect();
         let main = to.iter().find(|s| s.primary).or_else(|| to.first())?.id.clone();
@@ -120,6 +123,18 @@ impl ScreenMap {
     /// The screen that takes the place of `screen`, or `None` for one the desk didn't have.
     fn of(&self, screen: &str) -> Option<&String> {
         self.to.get(screen).or_else(|| self.lost(screen).then_some(&self.main))
+    }
+}
+
+/// A saved row on the screen that takes the place of its own. One of a screen that is left over
+/// keeps its window where it is.
+pub(super) fn place_row(row: &mut serde_json::Map<String, Value>, map: &ScreenMap) {
+    let Some(was) = row.get("monitor").and_then(Value::as_str).map(String::from) else { return };
+    if map.lost(&was) {
+        row.insert("target".into(), json!({ "state": "keep" }));
+    }
+    if let Some(id) = map.of(&was) {
+        row.insert("monitor".into(), Value::String(id.clone()));
     }
 }
 
@@ -147,15 +162,7 @@ pub fn copy_workspaces(
         // Display settings name this PC's screens and stay with the desk they were saved on.
         fields.remove("display");
         if let Some(rows) = fields.get_mut("windows").and_then(Value::as_array_mut) {
-            for row in rows.iter_mut().filter_map(Value::as_object_mut) {
-                let Some(was) = row.get("monitor").and_then(Value::as_str).map(String::from) else { continue };
-                if map.lost(&was) {
-                    row.insert("target".into(), json!({ "state": "keep" }));
-                }
-                if let Some(id) = map.of(&was) {
-                    row.insert("monitor".into(), Value::String(id.clone()));
-                }
-            }
+            rows.iter_mut().filter_map(Value::as_object_mut).for_each(|row| place_row(row, map));
         }
         if let Some(Value::Object(zones)) = fields.get_mut("zones") {
             *zones = std::mem::take(zones)
@@ -178,7 +185,8 @@ pub fn copy_workspaces(
 /// first and those with as many screens before the rest: the connected desk has none, and the other
 /// has some and its screens recorded.
 pub fn copy_sources(cfg: &Config, here_sig: &str, here_count: usize) -> Vec<String> {
-    if here_count == 0 || cfg.desks.get(here_sig).is_some_and(|d| !list(&d.workspaces).is_empty()) {
+    let taken = |d: &Desk| d.workspaces_from.is_some() || !list(&d.workspaces).is_empty();
+    if here_count == 0 || cfg.desks.get(here_sig).is_some_and(taken) {
         return Vec::new();
     }
     let mut found: Vec<(&String, bool, u64)> = cfg
@@ -201,6 +209,9 @@ pub fn copy_between(
 ) -> Result<Vec<String>, CopyError> {
     let source = cfg.desks.get(from).filter(|d| !list(&d.workspaces).is_empty()).ok_or(CopyError::NoSource)?;
     let here = cfg.desks.get(to);
+    if here.is_some_and(|d| d.workspaces_from.is_some()) {
+        return Err(CopyError::Following);
+    }
     if here.is_some_and(|d| !list(&d.workspaces).is_empty()) {
         return Err(CopyError::HasWorkspaces);
     }
@@ -212,7 +223,7 @@ pub fn copy_between(
     let mut ids: Vec<String> = cfg.desks.values().flat_map(|d| list(&d.workspaces)).map(|w| w.id).collect();
     let taken: Vec<String> =
         here.map(|d| list(&d.workspaces).into_iter().map(|w| w.name).collect()).unwrap_or_default();
-    let copies = copy_workspaces(&source.workspaces, &map, &taken, || {
+    let copies = copy_workspaces(&unpaired(&source.workspaces), &map, &taken, || {
         let id = new_id(&ids);
         ids.push(id.clone());
         id

@@ -41,12 +41,14 @@ fn export(panel: &Panel, window: &mut Window, cx: &mut Context<Panel>) {
             // Display presets name this PC's screens too.
             if let Some(fields) = desk.as_object_mut() {
                 fields.remove("display_presets");
+                // In the file each desk's workspaces are its own.
+                fields.remove("workspaces_from");
             }
             if let Some(list) = desk.get_mut("workspaces").and_then(Value::as_array_mut) {
                 // Startup commands stay on this PC too (D737).
                 // So do display settings, which name this PC's screens by serial number.
                 let kept = workspace::without_commands(&workspace::without_open_with(&workspace::without_places(list)));
-                *list = workspace::display::without_display(&kept);
+                *list = workspace::unpaired(&workspace::display::without_display(&kept));
             }
         }
         cx.spawn_in(window, async move |_, cx| {

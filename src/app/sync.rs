@@ -602,6 +602,8 @@ fn absorb(app: &mut App, theirs: &Config) {
 /// and the Seam window is told (D758).
 fn apply(app: &mut App, next: Config) {
     app.cfg = next;
+    app.following.reloaded();
+    pull_followed(app);
     forget_deleted(app);
     persist(app);
     apply_hotkeys(app);

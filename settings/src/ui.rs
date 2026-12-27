@@ -590,6 +590,16 @@ pub fn note(text: impl Into<SharedString>, action: Option<Button>, p: Palette) -
 
 /// `note`, with any element for its action, such as a button that opens a menu.
 pub fn note_with(text: impl Into<SharedString>, action: Option<AnyElement>, p: Palette) -> Div {
+    note_captioned(text, None, action, p)
+}
+
+/// `note_with`, with a caption below the text.
+pub fn note_captioned(
+    text: impl Into<SharedString>,
+    caption: Option<&'static str>,
+    action: Option<AnyElement>,
+    p: Palette,
+) -> Div {
     div()
         .flex()
         .items_center()
@@ -603,7 +613,16 @@ pub fn note_with(text: impl Into<SharedString>, action: Option<AnyElement>, p: P
         .rounded(px(tokens::RADIUS_12))
         // `min_w_0` lets the text wrap: a flex item is never narrower than its content otherwise, so a long
         // line, such as one with a file name in it, pushed the action out of the note.
-        .child(text_style(div().flex_1().min_w_0(), tokens::LABEL).text_color(p.text_secondary).child(text.into()))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(tokens::SPACE_2))
+                .flex_1()
+                .min_w_0()
+                .child(text_style(div(), tokens::LABEL).text_color(p.text_secondary).child(text.into()))
+                .children(caption.map(|c| text_style(div(), tokens::CAPTION).text_color(p.text_muted).child(c))),
+        )
         .children(action.map(|action| div().flex_none().child(action)))
 }
 

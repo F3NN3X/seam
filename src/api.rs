@@ -254,6 +254,11 @@ pub enum Command {
     WorkspaceCopyFromDesk {
         from: String,
     },
+    /// `workspace.follow_desk`: this empty desk uses the workspaces of another desk from now on, or
+    /// with none keeps the ones it has as its own.
+    WorkspaceFollowDesk {
+        from: Option<String>,
+    },
     /// `workspace.get`: the rows of one workspace on this desk, read from the snapshot.
     WorkspaceGet {
         id: String,

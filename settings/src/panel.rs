@@ -191,8 +191,6 @@ pub struct Panel {
     pub note_gone: Option<(String, u64)>,
     /// A switch this window asked for, until it ends.
     pub asked: Option<switch::Asked>,
-    /// Counts the switches that began starting apps, so a notice for an ended one never shows.
-    starting_generation: u64,
     /// App icons for the workspace list, loaded as they are first needed.
     pub icons: crate::icons::Icons,
     /// The name field is open on the selected workspace.
@@ -467,7 +465,6 @@ impl Panel {
             last_switch: None,
             note_gone: None,
             asked: None,
-            starting_generation: 0,
             update_file: updates::read(),
             update_ui: UpdateUi::Idle,
             startup: None,

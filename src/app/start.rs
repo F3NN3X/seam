@@ -159,6 +159,7 @@ unsafe fn new_app(hwnd: HWND, cfg: Config) -> App {
             balloon_action: BalloonAction::None,
             starting: None,
             starting_balloon: false,
+            starting_told: None,
             last_switch: std::collections::HashMap::new(),
             switched_id: None,
             ease_warned: false,

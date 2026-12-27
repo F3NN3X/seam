@@ -207,6 +207,9 @@ pub(super) fn run_stages(
         if stage >= stages.len() && starts.waiting.is_empty() {
             break true;
         }
+        let mut names: Vec<String> = starts.waiting.iter().map(|(i, _)| app_name(&ws.windows[*i])).collect();
+        names.dedup();
+        note_waiting(mine, names);
         // Sleep until an app is due, a window shows, the next look, or an app's time runs out.
         let wake = due
             .iter()

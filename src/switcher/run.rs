@@ -96,6 +96,23 @@ static SWITCHED: Mutex<Option<Switched>> = Mutex::new(None);
 
 static STARTING: Mutex<Option<Starting>> = Mutex::new(None);
 
+/// The switch that is starting apps, and the names of those it waits for now.
+static WAITING: Mutex<(u64, Vec<String>)> = Mutex::new((0, Vec::new()));
+
+/// The apps switch `generation` has started that have no window yet.
+pub fn waiting(generation: u64) -> Vec<String> {
+    let now = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    if now.0 == generation { now.1.clone() } else { Vec::new() }
+}
+
+/// Keep what `waiting` answers in step with the rows still waited for.
+pub(super) fn note_waiting(generation: u64, names: Vec<String>) {
+    let mut now = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+    if now.0 <= generation {
+        *now = (generation, names);
+    }
+}
+
 /// The switch whose start phase runs now, 0 for none.
 static STARTING_GEN: AtomicU64 = AtomicU64::new(0);
 
@@ -430,7 +447,13 @@ fn place_then_start(run: &Run, mine: u64, waits: &mut Waits, starts: &mut Starts
     let item_left = |i: usize| item_left_alone(run.put_back, &ws.windows[i]);
     let wanted =
         |i: usize| (ws.launch_missing && action(i) == RowAction::Start && !open(i) && !item_left(i)).then_some(i);
-    let starting: Vec<usize> = (0..ws.windows.len()).filter_map(wanted).collect();
+    let mut starting: Vec<usize> = (0..ws.windows.len()).filter_map(wanted).collect();
+    let elsewhere = open_elsewhere(run, &starting, waits.procs);
+    for &i in &elsewhere {
+        log::info!("{}: open on another virtual desktop, not started again", app_name(&ws.windows[i]));
+        tally.skipped.push(Skip::row(i, &ws.windows[i], OTHER_DESKTOP));
+    }
+    starting.retain(|i| !elsewhere.contains(i));
     for &i in starting.iter().filter(|i| run.bound[**i] == Some(Bound::Gone)) {
         let (app, kind) = (app_name(&ws.windows[i]), usable_place(&ws.windows[i]).map_or("place", place_kind));
         log::info!("{app}: its window was closed, starting on its saved {kind}");
@@ -455,7 +478,11 @@ fn place_then_start(run: &Run, mine: u64, waits: &mut Waits, starts: &mut Starts
     // program still runs, closed to the tray.
     let mut background = Background::default();
     let idle = ws.windows.iter().enumerate().filter(|(i, r)| {
-        workspace::takes_part(r) && run.reaches(r) && waits.found[*i].is_none() && !starting.contains(i)
+        workspace::takes_part(r)
+            && run.reaches(r)
+            && waits.found[*i].is_none()
+            && !starting.contains(i)
+            && !elsewhere.contains(i)
     });
     for (i, rule) in idle {
         if rule.item.is_none() && background.runs(rule, waits.procs) {
@@ -463,6 +490,24 @@ fn place_then_start(run: &Run, mine: u64, waits: &mut Waits, starts: &mut Starts
         }
     }
     Some(())
+}
+
+/// The rows among `starting` whose app has a window on another virtual desktop, one row for each
+/// window. A row that opens something of its own, such as a folder, a page or a project, still
+/// starts, since that window may show something else.
+fn open_elsewhere(run: &Run, starting: &[usize], procs: &mut Procs) -> Vec<usize> {
+    let plain = |i: &&usize| {
+        let r = &run.ws.windows[**i];
+        r.item.is_none() && r.open_with.is_none() && r.place.is_none()
+    };
+    let rows: Vec<usize> = starting.iter().filter(plain).copied().collect();
+    if rows.is_empty() {
+        return rows;
+    }
+    let windows = on_other_desktops(procs);
+    let rules: Vec<Rule> = rows.iter().map(|&i| run.ws.windows[i].clone()).collect();
+    let hits = workspace::assign_bound(&rules, &windows, &vec![None; rules.len()], &HashSet::new());
+    rows.into_iter().zip(hits).filter_map(|(i, hit)| hit.map(|_| i)).collect()
 }
 
 /// Snap back puts windows back and never starts an item that wasn't running (D740).

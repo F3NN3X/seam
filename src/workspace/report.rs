@@ -8,6 +8,8 @@ use super::plan::SCREEN_GONE;
 pub const TOOK_TOO_LONG: &str = "Took too long to open";
 /// What `skipped` says about an app whose program runs with no window.
 pub const RUNS_IN_BACKGROUND: &str = "Running in background";
+/// What `skipped` says about an app that is open on another virtual desktop, so it wasn't started again.
+pub const OTHER_DESKTOP: &str = "Open on another desktop";
 /// What `skipped` says about an app a cancelled switch never started. Not a problem: the user asked.
 pub const CANCELLED: &str = "cancelled";
 
@@ -35,6 +37,7 @@ pub fn words(reason: &str) -> Option<&'static str> {
         FOREIGN_COMMAND => "opened without its startup command, which didn't come from this PC",
         TOOK_TOO_LONG => "didn't show a window within 15 seconds",
         RUNS_IN_BACKGROUND => "is running with no window, so there was nothing to move",
+        OTHER_DESKTOP => "is open on another virtual desktop, so Seam didn't start it again",
         "elevated" => "runs as administrator, so Seam can't move it",
         "timeout" => "isn't responding",
         "not full screen" => "didn't go full screen",
@@ -59,6 +62,9 @@ pub fn problems<'a>(skipped: impl IntoIterator<Item = (&'a str, &'a str)>) -> Ve
 
 /// What a message calls an app: its exe's name without the extension, or failing that its window title.
 pub fn app_name(exe: &str, title_hint: &str) -> String {
+    if super::main_exe(exe).is_some() {
+        return "Steam".to_string();
+    }
     let stem = std::path::Path::new(exe).file_stem().map(|s| s.to_string_lossy().into_owned());
     stem.filter(|s| !s.is_empty()).unwrap_or_else(|| title_hint.to_string())
 }
@@ -135,10 +141,17 @@ pub fn panel_summary(
 }
 
 /// The notice while a switch starts apps: the title and the body. The tray's balloon can be
-/// clicked, the Seam window's has a button, so only the balloon says "click here".
-pub fn starting(name: &str, count: usize, balloon: bool) -> (String, String) {
+/// clicked, the Seam window's has a button, so only the balloon says "click here". `waiting` is the
+/// apps that were started and have no window yet; with none, it says how many apps are starting.
+pub fn starting(name: &str, count: usize, waiting: &[String], balloon: bool) -> (String, String) {
     let stop = if balloon { "Press Esc or click here to stop" } else { "Press Esc to stop" };
-    (format!("Switching to {}", clip(name, 40)), format!("Starting {}. {stop}", apps(count)))
+    let doing = match waiting {
+        [] => format!("Starting {}", apps(count)),
+        [one] => format!("Waiting for {}", clip(one, NAME_MAX)),
+        [one, two] => format!("Waiting for {} and {}", clip(one, NAME_MAX), clip(two, NAME_MAX)),
+        [one, rest @ ..] => format!("Waiting for {} and {} more", clip(one, NAME_MAX), rest.len()),
+    };
+    (format!("Switching to {}", clip(name, 40)), format!("{doing}. {stop}"))
 }
 
 /// The tray's balloon after a switch: `panel_summary` with "Click to see them" when there are
@@ -253,12 +266,22 @@ mod tests {
 
     #[test]
     fn the_starting_notice_says_how_to_stop() {
-        let (title, body) = starting("Work", 4, true);
+        let (title, body) = starting("Work", 4, &[], true);
         assert_eq!(
             (title.as_str(), body.as_str()),
             ("Switching to Work", "Starting 4 apps. Press Esc or click here to stop")
         );
-        assert_eq!(starting("Work", 1, false).1, "Starting 1 app. Press Esc to stop");
+        assert_eq!(starting("Work", 1, &[], false).1, "Starting 1 app. Press Esc to stop");
+        let names = ["Steam", "Slack", "Zed"].map(String::from);
+        let said = |n: usize| starting("Work", 4, &names[..n], false).1;
+        assert_eq!(said(1), "Waiting for Steam. Press Esc to stop");
+        assert_eq!(said(2), "Waiting for Steam and Slack. Press Esc to stop");
+        assert_eq!(said(3), "Waiting for Steam and 2 more. Press Esc to stop");
+    }
+
+    #[test]
+    fn steams_helper_is_called_steam() {
+        assert_eq!(app_name(r"C:\Steam\bin\cef\cef.win64\steamwebhelper.exe", "Friends"), "Steam");
     }
 
     #[test]

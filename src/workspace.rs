@@ -45,7 +45,9 @@ pub use copy::{
     AfterScreens, CopyError, OfferFacts, after_screens, copy_between, copy_sources, copy_workspaces, map_screens,
     should_offer, sign_in_pending,
 };
-pub use exe_path::{newest_version, same_exe, same_series, split_version, version_splits, windows_apps_split};
+pub use exe_path::{
+    main_exe, newest_version, same_exe, same_series, split_version, version_splits, windows_apps_split,
+};
 pub use export::{
     Export, OpenWith, ScreenInfo, explorer_arg, has_places, import, open_with_for, page_of, safe_aumid, safe_exe,
     safe_folder, safe_open_with, safe_url, without_open_with, without_places,

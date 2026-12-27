@@ -151,7 +151,7 @@ impl Panel {
                                     pages::screens::refresh_brightness(this, window, cx);
                                 }
                             }
-                            "workspace.switching" => this.switching(&event.data, window, cx),
+                            "workspace.waiting" => this.waiting(&event.data, window, cx),
                             "workspace.switched" => this.switched(&event.data, window, cx),
                             "wallpaper.changed" | "wallpaper.failed" | "desk.changed" => {
                                 pages::workspaces::wallpaper_event(this, &event, window, cx)

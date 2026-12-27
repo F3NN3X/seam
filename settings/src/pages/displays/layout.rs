@@ -7,7 +7,7 @@ use super::*;
 /// Each kind of border the map draws, with its name.
 const LEGEND: [(Kind, &str); 3] = [
     (Kind::LinedUp, "Lined up"),
-    (Kind::Glued, "Glued, the pointer jumps the gap"),
+    (Kind::Glued, "Glued, the pointer waits for a push"),
     (Kind::NotOnDesk, "Not on your desk, the pointer stops"),
 ];
 

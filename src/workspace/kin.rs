@@ -6,7 +6,7 @@ use super::copy::ScreenMap;
 use super::follow::{Following, followers, may_link};
 use super::*;
 use crate::config::{Config, Desk, DeskScreen, SavedBorder, SignInMode, WallpaperSet};
-use crate::geom::{Rect, facing, touching};
+use crate::geom::{EdgeMap, Rect, facing, touching};
 use std::cmp::Reverse;
 
 /// How the connected screens differ from a known desk's, the one preferred first among desks with as
@@ -160,6 +160,9 @@ pub struct Kept {
     pub change: Change,
     /// The workspaces the desk has now.
     pub ids: Vec<String>,
+    /// The pairs of screens here that were glued on the known desk and have no border yet, which Line Up
+    /// offers as glued: a border is saved only once it is measured.
+    pub glue: Vec<(String, String)>,
     before: Desk,
     after: Desk,
 }
@@ -199,6 +202,7 @@ pub fn keep(
     let taken: Vec<String> = cfg.desks.iter().filter(|(sig, _)| *sig != here).map(|(_, d)| d.name.clone()).collect();
     let desk = cfg.desks.get_mut(here).ok_or(KeepError::NotBare)?;
     take_setup(desk, &source, &screens, &new_of, facts);
+    let glue = take_edges(desk, &source, &screens);
     if !source.name.is_empty() && unnamed(desk, facts.default_name) {
         desk.name = unique_name(&source.name, &taken);
     }
@@ -210,7 +214,7 @@ pub fn keep(
     keep_valid(desk, &now);
     crate::wallpaper::keep_valid(desk, &now);
     let ids = now.into_iter().map(|w| w.id).collect();
-    Ok(Kept { here: here.to_string(), change, ids, before, after: desk.clone() })
+    Ok(Kept { here: here.to_string(), change, ids, glue, before, after: desk.clone() })
 }
 
 /// The copies `here` has just got follow the desk that `source`, where they come from, follows. They
@@ -252,7 +256,7 @@ fn take_setup(
     let pictures = |set: &WallpaperSet| WallpaperSet { screens: moved(&set.screens, screens), span: set.span.clone() };
 
     let (borders, own) = (holding(source, desk), std::mem::take(&mut desk.borders));
-    let open = |b: &SavedBorder| !own.iter().any(|o| (&o.a, &o.b) == (&b.a, &b.b) || (&o.a, &o.b) == (&b.b, &b.a));
+    let open = |b: &SavedBorder| !own.iter().any(|o| o.is_between(&b.a, &b.b));
     let borders: Vec<SavedBorder> = borders.into_iter().filter(open).collect();
     if desk.lined_up_at.is_none() && !borders.is_empty() {
         desk.lined_up_at = source.lined_up_at;
@@ -302,6 +306,41 @@ fn take_setup(
     }
 }
 
+/// How the pointer is held at the borders of `source`, for the same borders here: a new screen is a
+/// new border, but it stands where the old one did. A border lined up here already is glued if it was,
+/// and one that wasn't on the desk still isn't. Answers the glued pairs that have no border here yet.
+fn take_edges(desk: &mut Desk, source: &Desk, screens: &BTreeMap<String, String>) -> Vec<(String, String)> {
+    let mut glue = Vec::new();
+    for old in source.borders.iter().filter(|b| b.glued || b.not_on_desk) {
+        let (Some(a), Some(b)) = (screens.get(&old.a), screens.get(&old.b)) else { continue };
+        let (Some(ra), Some(rb)) = (rect_of(desk, a), rect_of(desk, b)) else { continue };
+        let touch = touching(&ra, &rb);
+        if touch.is_some_and(|side| side != old.side) || !facing(&ra, &rb, old.side) {
+            continue;
+        }
+        match desk.borders.iter_mut().find(|n| n.is_between(a, b)) {
+            Some(own) => own.glued |= old.glued && !old.not_on_desk && !own.not_on_desk,
+            // Nothing was measured, so the map only stands in for one, as in "Not on my desk".
+            None if old.not_on_desk && touch.is_some() => desk.borders.push(SavedBorder {
+                a: a.clone(),
+                b: b.clone(),
+                side: old.side,
+                map: EdgeMap { s: 1.0, o: 0.0 },
+                glued: false,
+                not_on_desk: true,
+            }),
+            None if !old.not_on_desk => glue.push((a.clone(), b.clone())),
+            None => {}
+        }
+    }
+    glue
+}
+
+fn rect_of(desk: &Desk, id: &str) -> Option<Rect> {
+    let [x, y, w, h] = desk.screens.iter().find(|s| s.id == id)?.rect;
+    Some(Rect::new(x, y, w, h))
+}
+
 /// What is saved for each screen, for the one that takes it. A screen with none is left out.
 fn moved<T: Clone>(saved: &BTreeMap<String, T>, screens: &BTreeMap<String, String>) -> BTreeMap<String, T> {
     saved.iter().filter_map(|(screen, v)| Some((screens.get(screen)?.clone(), v.clone()))).collect()
@@ -320,13 +359,9 @@ fn display_here(display: &Value, keys: &HashSet<String>) -> Value {
 /// The borders of `source` that hold on `here` as well: between two screens that are on both, stand
 /// the same way round, still touch, and have as many pixels as when they were lined up.
 fn holding(source: &Desk, here: &Desk) -> Vec<SavedBorder> {
-    let rect = |desk: &Desk, id: &str| {
-        let [x, y, w, h] = desk.screens.iter().find(|s| s.id == id)?.rect;
-        Some(Rect::new(x, y, w, h))
-    };
     let holds = |b: &&SavedBorder| {
         let same_size = |id: &str| {
-            let (was, now) = (rect(source, id)?, rect(here, id)?);
+            let (was, now) = (rect_of(source, id)?, rect_of(here, id)?);
             ((was.width(), was.height()) == (now.width(), now.height())).then_some(now)
         };
         let (Some(a), Some(c)) = (same_size(&b.a), same_size(&b.b)) else { return false };

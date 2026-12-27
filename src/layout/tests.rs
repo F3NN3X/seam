@@ -247,6 +247,20 @@ fn a_glued_edge_holds_the_pointer_until_the_push_adds_up() {
 }
 
 #[test]
+fn a_glued_border_between_screens_that_touch_holds_the_pointer_and_the_others_dont() {
+    let main = Rect::new(0, 0, 1000, 1000);
+    let below = Rect::new(500, 1000, 1000, 300);
+    let right = Rect::new(1000, 0, 1000, 1000);
+    let glue = Link { glued: true, ..link(0, 1, Side::Bottom, 1.0, -500.0) };
+    let l = Live { glue_push: 60, ..live(&[main, below, right], &[glue, link(0, 2, Side::Right, 1.0, 0.0)]) };
+    let c = cross(&l, (700, 999), (700, 1004)).unwrap();
+    assert_eq!((c.dst, c.hold), (1, Some((700, 999))));
+    assert_eq!(l.push_needed(c.glue.is_some(), || false), 60);
+    let c = cross(&l, (999, 500), (1004, 500)).unwrap();
+    assert_eq!((c.dst, c.hold, l.push_needed(c.glue.is_some(), || false)), (2, None, 0));
+}
+
+#[test]
 fn edge_resistance_holds_the_pointer_at_any_border_until_the_push_adds_up() {
     let a = Rect::new(0, 0, 1000, 1000);
     let b = Rect::new(1000, 0, 1000, 1000);

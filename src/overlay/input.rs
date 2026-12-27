@@ -206,6 +206,11 @@ fn on_key(c: &mut Calib, wparam: WPARAM, live: bool) -> Option<(bool, After)> {
                 c.drag = None;
                 changed = true;
             }
+            VK_G if live => {
+                step.touch_glued = !step.touch_glued;
+                c.drag = None;
+                changed = true;
+            }
             VK_N if step.glue.is_none() => {
                 step.not_on_desk = !step.not_on_desk;
                 c.drag = None;

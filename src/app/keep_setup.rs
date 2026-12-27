@@ -27,6 +27,20 @@ pub(super) struct Keeps {
     undo: Option<(String, Instant)>,
 }
 
+impl Keeps {
+    /// The pairs of screens Line Up starts as glued on desk `sig`, as they were on the desk its setup is from.
+    pub(super) fn glue(&self, sig: &str) -> &[(String, String)] {
+        self.kept.get(sig).map_or(&[], |k| &k.glue)
+    }
+
+    /// Desk `sig` was lined up, so its own borders say what is glued from here on.
+    pub(super) fn lined_up(&mut self, sig: &str) {
+        if let Some(kept) = self.kept.get_mut(sig) {
+            kept.glue.clear();
+        }
+    }
+}
+
 /// The desk whose setup is offered on the connected one.
 pub(super) fn kin(app: &App) -> Option<Kin> {
     if app.keeps.fresh.contains(&app.sig) {
@@ -124,8 +138,9 @@ fn keep(app: &mut App, from: &str) -> Result<(Vec<String>, bool), KeepError> {
 }
 
 fn undo(app: &mut App, sig: &str) -> Result<(), KeepError> {
-    let kept = app.keeps.kept.remove(sig).ok_or(KeepError::NothingToUndo)?;
-    kin::undo(&mut app.cfg, &mut app.following, &kept)?;
+    let kept = app.keeps.kept.get(sig).ok_or(KeepError::NothingToUndo)?;
+    kin::undo(&mut app.cfg, &mut app.following, kept)?;
+    app.keeps.kept.remove(sig);
     log::info!("the setup a desk took over is taken off it again");
     apply(app);
     Ok(())

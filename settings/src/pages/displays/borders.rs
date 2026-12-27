@@ -91,12 +91,13 @@ fn measured(panel: &Panel, state: &State, b: &Border) -> String {
 }
 
 /// What a border's menu and the strip offer.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
     LineUp,
     LineUpAgain,
     LineUpInstead,
     Show,
+    Glue,
     Unglue,
     PutOnDesk,
     OffDesk,
@@ -110,6 +111,7 @@ impl Act {
             Act::LineUpAgain => "Line up again".into(),
             Act::LineUpInstead => "Line up instead".into(),
             Act::Show => "Show on screens".into(),
+            Act::Glue => "Glue".into(),
             Act::Unglue => "Unglue".into(),
             Act::PutOnDesk => format!("Put {} on my desk", b.b),
             Act::OffDesk => "Not on my desk".into(),
@@ -121,7 +123,8 @@ impl Act {
         match self {
             Act::LineUp | Act::LineUpAgain | Act::LineUpInstead => panel.command("lineup.start", json!({}), window, cx),
             Act::Show => panel.command("layout.show", json!({ "view": "seam" }), window, cx),
-            Act::Unglue => unglue(panel, b, window, cx),
+            Act::Glue => set_glued(panel, b, true, window, cx),
+            Act::Unglue => set_glued(panel, b, false, window, cx),
             Act::PutOnDesk | Act::OffDesk => toggle_not_on_desk(panel, b, window, cx),
             Act::Learn => panel.open_topic(TOPIC, window, cx),
         }
@@ -129,11 +132,15 @@ impl Act {
 }
 
 /// The menu of a border, the first being what the strip offers. A border that touches in Windows
-/// can be marked as not on the desk.
+/// can be marked as not on the desk, and glued once it is lined up, so the pointer rests at it.
 fn acts(b: &Border, touching_now: bool) -> Vec<Act> {
     let off = touching_now.then_some(Act::OffDesk);
     match kind(b) {
-        Kind::LinedUp => [Act::LineUpAgain, Act::Show].into_iter().chain(off).chain([Act::Learn]).collect(),
+        Kind::LinedUp => {
+            let glue = touching_now.then_some(Act::Glue);
+            [Act::LineUpAgain, Act::Show].into_iter().chain(glue).chain(off).chain([Act::Learn]).collect()
+        }
+        Kind::Glued if touching_now => vec![Act::LineUpAgain, Act::Show, Act::Unglue, Act::OffDesk, Act::Learn],
         Kind::Glued => vec![Act::LineUpInstead, Act::Unglue, Act::Learn],
         Kind::NotOnDesk => vec![Act::PutOnDesk, Act::Learn],
         Kind::Loose => [Act::LineUp, Act::Show].into_iter().chain(off).chain([Act::Learn]).collect(),
@@ -173,7 +180,7 @@ fn screen_ids(state: &State, b: &Border) -> Option<(String, String)> {
 }
 
 fn same_pair(saved: &SavedBorder, (a, b): &(String, String)) -> bool {
-    (&saved.a, &saved.b) == (a, b) || (&saved.a, &saved.b) == (b, a)
+    saved.is_between(a, b)
 }
 
 /// Mark a border as not on the desk, or back. A border that was never lined up gets a
@@ -189,7 +196,11 @@ fn toggle_not_on_desk(panel: &mut Panel, border: &Border, window: &mut Window, c
         Some(at) if saved[at].not_on_desk && saved[at].map == stand_in => {
             saved.remove(at);
         }
-        Some(at) => saved[at].not_on_desk = !saved[at].not_on_desk,
+        Some(at) => {
+            saved[at].not_on_desk = !saved[at].not_on_desk;
+            // A border that isn't on the desk can't be glued, as in Line Up.
+            saved[at].glued = false;
+        }
         None => saved.push(SavedBorder {
             a: ids.0,
             b: ids.1,
@@ -206,18 +217,18 @@ fn toggle_not_on_desk(panel: &mut Panel, border: &Border, window: &mut Window, c
     panel.patch(json!({ "desks": { sig: desk } }), window, cx);
 }
 
-/// Stop a border being glued. Undo puts the desk's borders back as they were.
-fn unglue(panel: &mut Panel, border: &Border, window: &mut Window, cx: &mut Context<Panel>) {
+/// Glue a border, or stop it being glued. Undo puts the desk's borders back as they were.
+fn set_glued(panel: &mut Panel, border: &Border, on: bool, window: &mut Window, cx: &mut Context<Panel>) {
     let Some(state) = panel.state.as_ref() else { return };
     let Some(ids) = screen_ids(state, border) else { return };
     let sig = state.desk.sig.clone();
     let Some(before) = panel.config.desks.get(&sig).map(|d| d.borders.clone()) else { return };
     let mut saved = before.clone();
     for s in saved.iter_mut().filter(|s| same_pair(s, &ids)) {
-        s.glued = false;
+        s.glued = on;
     }
     panel.patch(json!({ "desks": { sig.clone(): { "borders": saved } } }), window, cx);
-    let message = format!("Unglued {}", title(border).to_lowercase());
+    let message = format!("{} {}", if on { "Glued" } else { "Unglued" }, title(border).to_lowercase());
     let undo = move |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| {
         panel.patch(json!({ "desks": { sig.clone(): { "borders": before.clone() } } }), window, cx);
     };
@@ -453,7 +464,7 @@ pub(super) fn strip(panel: &Panel, state: &State, p: Palette, cx: &mut Context<P
 #[cfg(test)]
 mod tests {
     // Not `super::*`: it would bring in gpui's own `test` attribute.
-    use super::{Border, BorderState, Kind, Side, Tally, kind, plain, summary_about, summary_title};
+    use super::{Act, Border, BorderState, Kind, Side, Tally, acts, kind, plain, summary_about, summary_title};
 
     fn border(side: Side, state: BorderState, glued: bool, not_on_desk: bool) -> Border {
         Border { a: 2, b: 1, side, state, glued, not_on_desk }
@@ -474,6 +485,19 @@ mod tests {
         assert!(kind(&border(Side::Left, BorderState::LinedUp, true, true)) == Kind::NotOnDesk);
         assert!(kind(&border(Side::Left, BorderState::NotLinedUp, true, false)) == Kind::Glued);
         assert!(kind(&border(Side::Left, BorderState::NotLinedUp, false, false)) == Kind::Loose);
+    }
+
+    #[test]
+    fn a_border_that_touches_can_be_glued_once_it_is_lined_up() {
+        let offers = |glued: bool, state: BorderState, touching: bool, act: Act| {
+            acts(&border(Side::Bottom, state, glued, false), touching).contains(&act)
+        };
+        assert!(offers(false, BorderState::LinedUp, true, Act::Glue));
+        assert!(!offers(false, BorderState::LinedUp, false, Act::Glue));
+        assert!(!offers(false, BorderState::NotLinedUp, true, Act::Glue));
+        assert!(offers(true, BorderState::LinedUp, true, Act::Unglue));
+        assert!(!offers(true, BorderState::LinedUp, true, Act::Glue));
+        assert!(offers(true, BorderState::LinedUp, false, Act::Unglue));
     }
 
     #[test]

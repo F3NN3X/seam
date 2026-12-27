@@ -269,6 +269,56 @@ fn a_replaced_screens_things_are_all_on_the_new_one() {
     assert_eq!(found(&cfg), None, "it isn't offered twice");
 }
 
+/// The borders of the known desk of 27 December, with the way each held the pointer.
+fn held() -> Config {
+    let mut cfg = swapped();
+    let glued = SavedBorder { glued: true, ..border(RIGHT, IPS) };
+    cfg.desks.get_mut("old").unwrap().borders = vec![SavedBorder { glued: true, ..border(LEFT, MAIN) }, glued];
+    cfg
+}
+
+#[test]
+fn a_replaced_screens_glue_waits_for_line_up() {
+    let mut cfg = held();
+    let kept = take(&mut cfg, &mut Following::default()).unwrap();
+    assert_eq!(kept.glue, [(RIGHT.to_string(), RTK.to_string())]);
+    // Nothing was measured at the new screen, so no border is made up for it.
+    assert_eq!(cfg.desks["here"].borders, [SavedBorder { glued: true, ..border(LEFT, MAIN) }]);
+}
+
+#[test]
+fn a_border_lined_up_here_already_keeps_its_lines_and_is_glued_as_before() {
+    let mut cfg = held();
+    let mut own = border(RTK, RIGHT);
+    (own.side, own.map) = (Side::Left, EdgeMap { s: 0.5, o: 3.0 });
+    let off = SavedBorder { not_on_desk: true, ..border(LEFT, MAIN) };
+    cfg.desks.get_mut("here").unwrap().borders = vec![own.clone(), off.clone()];
+    let kept = take(&mut cfg, &mut Following::default()).unwrap();
+    assert_eq!(cfg.desks["here"].borders, [SavedBorder { glued: true, ..own }, off]);
+    assert!(kept.glue.is_empty());
+}
+
+#[test]
+fn a_replaced_screens_edge_that_stopped_the_pointer_still_does() {
+    let mut cfg = swapped();
+    let off = SavedBorder { not_on_desk: true, ..border(RIGHT, IPS) };
+    cfg.desks.get_mut("old").unwrap().borders = vec![off];
+    take(&mut cfg, &mut Following::default()).unwrap();
+    let map = EdgeMap { s: 1.0, o: 0.0 };
+    assert_eq!(cfg.desks["here"].borders, [SavedBorder { map, not_on_desk: true, ..border(RIGHT, RTK) }]);
+    assert_eq!(cfg.desks["here"].lined_up_at, None);
+}
+
+#[test]
+fn how_an_edge_held_the_pointer_is_left_behind_when_the_new_screen_is_elsewhere() {
+    let mut cfg = held();
+    let here = cfg.desks.get_mut("here").unwrap();
+    // Below the screen it was to the right of.
+    here.screens.iter_mut().find(|s| s.id == RTK).unwrap().rect = [2000, 1000, 1000, 1000];
+    let kept = take(&mut cfg, &mut Following::default()).unwrap();
+    assert!(kept.glue.is_empty());
+}
+
 #[test]
 fn with_a_screen_removed_the_desk_follows_and_takes_what_is_on_both() {
     // The first of everything is on the screen that is gone, the second on the main one.

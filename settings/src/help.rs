@@ -767,6 +767,9 @@ pub const TOPICS: &[Topic] = &[
                 "A desk with no workspaces yet offers to copy another desk's: **Copy workspaces from** puts each screen's apps on the screen in the same place, the same monitor first, then the main screen, then left to right. Apps from a screen this desk doesn't have stay where they are. The workspace in use, the default and the sign-in choice stay behind, and a notification offers Undo for 8 seconds. Seam learns a desk's screens when it is connected, so a desk you haven't connected since this version isn't offered.",
             ),
             Text(
+                "**Use the workspaces of**, beside it, keeps the two desks in step instead: one set of workspaces and apps, and a place for each window on each desk. An app you add, remove, turn off or change on one is the same on the other, and so are the names, order, shortcuts and settings of the workspaces. Moving a window on one desk never moves it on the other, and each desk keeps its own zones, wallpapers, display settings, default and workspace in use. An app that is new to a desk starts on the screen in the same place. Deleting a workspace on either desk deletes it on both. **Stop following** leaves this desk the workspaces it has, as its own. A desk that uses another's workspaces can't be used by a third, and no window moves when the desks are brought in step.",
+            ),
+            Text(
                 "**Offer to restore after screens change** is off until you turn it on. Then, when screens are plugged in or out or the PC wakes and a window of the workspace in use isn't where it puts it, a notice asks to restore the workspace. Clicking it puts that workspace's windows back and leaves other windows alone. With **Keep windows in their zones** on, Seam waits for it to finish first.",
             ),
             Text(

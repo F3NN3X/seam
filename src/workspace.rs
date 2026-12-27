@@ -18,6 +18,7 @@ mod copy;
 pub mod display;
 mod exe_path;
 mod export;
+mod follow;
 mod geometry;
 mod items;
 mod join;
@@ -52,6 +53,7 @@ pub use export::{
     Export, OpenWith, ScreenInfo, explorer_arg, has_places, import, open_with_for, page_of, safe_aumid, safe_exe,
     safe_folder, safe_open_with, safe_url, without_open_with, without_places,
 };
+pub use follow::{FollowError, Following, follow_sources, followers, keep_pairs, same_saved, unpaired};
 pub use geometry::{from_fractions, rect_for, target_of, to_fractions};
 pub use items::{
     BROWSERS, EDITORS, MAX_ADDRESSES, MAX_COMMAND, MAX_TABS, TERMINAL_AUMIDS, address_ok, base64, check_item,
@@ -332,6 +334,10 @@ pub struct Rule {
     /// Never set on a workspace row; an older Seam drops it and the rule only places.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub send_to: Option<String>,
+    /// What pairs this row with the same one on a desk that uses these workspaces, or whose
+    /// workspaces these are. An older Seam drops it, and the rows pair by app.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_id: Option<String>,
 }
 
 impl Default for Rule {
@@ -361,6 +367,7 @@ impl Default for Rule {
             float: false,
             off: false,
             send_to: None,
+            row_id: None,
         }
     }
 }
@@ -468,6 +475,10 @@ pub struct Workspace {
     /// folder never carries them. A block this build can't read is dropped, not the workspace.
     #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "lenient_display")]
     pub display: Option<display::DisplaySettings>,
+    /// The id of the workspace this one is on the desk its desk follows (`Desk::workspaces_from`).
+    /// An older Seam drops it with that, and the workspace is this desk's own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 fn lenient_display<'de, D: Deserializer<'de>>(d: D) -> Result<Option<display::DisplaySettings>, D::Error> {
@@ -488,6 +499,7 @@ impl Default for Workspace {
             zones: BTreeMap::new(),
             scope: None,
             display: None,
+            source: None,
         }
     }
 }
@@ -595,6 +607,7 @@ impl Session {
             zones: BTreeMap::new(),
             scope: None,
             display: None,
+            source: None,
         }
     }
 }

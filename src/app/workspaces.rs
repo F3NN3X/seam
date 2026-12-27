@@ -8,6 +8,7 @@ mod capture;
 mod close;
 mod copy;
 mod display;
+mod follow;
 mod in_use;
 mod join;
 mod moved;
@@ -24,6 +25,7 @@ pub(super) use close::{Ask, Closing, Minimized, closed, start_close, start_close
 pub(super) use copy::copy_from_desk;
 pub(in crate::app) use display::presets;
 pub(in crate::app) use display::{DisplayJob, WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled};
+pub(super) use follow::{follow_desk, pull_followed};
 pub(in crate::app) use in_use::InUse;
 pub(super) use in_use::{
     OnScreen, choose_in_use, detected_in_use, drift_checked, drift_due, forget_deleted, in_use_ids, live_of, meant,

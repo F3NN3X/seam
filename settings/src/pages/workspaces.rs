@@ -24,6 +24,7 @@ use std::rc::Rc;
 
 mod close;
 mod display;
+mod follow;
 mod list;
 mod review;
 mod sections;
@@ -34,6 +35,8 @@ pub use wallpaper::{WallpaperView, event as wallpaper_event, gap_subscription, r
 pub use close::ask as ask_to_close;
 
 const LIST_WIDTH: f32 = 200.;
+/// Past this the buttons of the note on an empty page wrap, so its text keeps room.
+const NOTE_BUTTONS_WIDTH: f32 = 420.;
 
 // ---- What is saved. The config keeps workspaces as raw JSON. Creating, deleting and
 // importing send the whole list; the editor sends one workspace.
@@ -184,7 +187,8 @@ fn duplicate(panel: &mut Panel, ws: &Workspace, window: &mut Window, cx: &mut Co
     let names: Vec<String> = existing.iter().map(|w| w.name.clone()).collect();
     let ids: Vec<String> = existing.iter().map(|w| w.id.clone()).collect();
     let name = workspace::unique_name(&format!("{} copy", ws.name), &names);
-    let copy = Workspace { id: workspace::new_id(&ids), name: name.clone(), hotkey: None, ..ws.clone() };
+    let mut copy = Workspace { id: workspace::new_id(&ids), name: name.clone(), hotkey: None, ..ws.clone() };
+    copy.unpair();
     let mut list = before.clone();
     list.push(workspace::to_value(&copy));
     shortcuts::stop_recording(panel);
@@ -233,13 +237,14 @@ fn delete(panel: &mut Panel, id: &str, window: &mut Window, cx: &mut Context<Pan
     let rest = before.iter().filter(|v| workspace::parse(v).is_none_or(|w| w.id != id)).cloned().collect();
     // The tray drops a deleted workspace's pictures, so Undo gives them back once the workspace is.
     let pictures = wallpaper::pictures_of(panel, id);
-    let id = id.to_string();
+    let (id, sig) = (id.to_string(), desk_sig(panel));
     shortcuts::stop_recording(panel);
     panel.workspace = None;
     save(panel, rest, window, cx);
     let undo = move |panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>| {
         let (id, pictures) = (id.clone(), pictures.clone());
-        let sig = desk_sig(panel);
+        // The desk it was deleted on, if another is connected by now.
+        let sig = sig.clone();
         let patch = json!({ "desks": { sig: { "workspaces": before.clone() } } });
         panel.patch_then(patch, window, cx, move |panel, window, cx| {
             wallpaper::put_pictures(panel, id, pictures, window, cx)
@@ -270,6 +275,8 @@ fn export(panel: &Panel, mut ws: Workspace, window: &mut Window, cx: &mut Contex
     ws.windows.iter_mut().for_each(|r| r.item = r.item.take().map(workspace::Item::without_commands));
     // Display settings name this PC's screens by serial number and set them, so they stay here.
     ws.display = None;
+    // Nor does what pairs it with another desk's.
+    ws.unpair();
     let refers = |id: &String| {
         ws.windows.iter().any(|r| r.monitor == *id) || ws.zones.contains_key(id) || ws.scope.as_ref() == Some(id)
     };
@@ -701,7 +708,7 @@ fn copy_from(panel: &mut Panel, from: String, name: String, window: &mut Window,
     let fewer = screens(&desk_sig(panel)) < screens(&from);
     panel.call("workspace.copy_from_desk", json!({ "from": from }), window, cx, move |panel, result, window, cx| {
         let ids: Vec<String> = match &result {
-            Ok(v) => v["ids"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(String::from)).collect(),
+            Ok(v) => follow::ids_in(v),
             Err(e) => {
                 window.push_notification(refusal("Workspaces not copied", &error_text(e)), cx);
                 return;
@@ -739,55 +746,86 @@ fn copied_words(fewer: bool) -> &'static str {
     }
 }
 
-/// The note on an empty Workspaces page when another desk has workspaces to copy (D742). Nothing is copied until a button is pressed.
+/// What a button of the note does with the desk that is picked: its signature and its name.
+type FromDesk = fn(&mut Panel, String, String, &mut Window, &mut Context<Panel>);
+
+/// A button that does `act` with the only desk of `desks`, or one with a menu to pick from them.
+/// `desks` have a signature, a name and what is known of them, and `label` ends in the desk's name.
+fn from_desk_button(
+    id: &'static str,
+    label: &str,
+    desks: Vec<(String, String, String)>,
+    act: FromDesk,
+    cx: &mut Context<Panel>,
+) -> AnyElement {
+    if let [(sig, name, _)] = desks.as_slice() {
+        let (sig, name) = (sig.clone(), name.clone());
+        return ui::secondary(id, format!("{label} {name}"), cx)
+            .on_click(cx.listener(move |panel, _, window, cx| act(panel, sig.clone(), name.clone(), window, cx)))
+            .into_any_element();
+    }
+    let view = cx.entity().downgrade();
+    ui::secondary(id, format!("{label}…"), cx)
+        .dropdown_menu(move |menu, _, _| {
+            desks.iter().fold(menu.min_w(px(300.)).max_w(px(300.)), |menu, (sig, name, meta)| {
+                let (view, sig, from_name) = (view.clone(), sig.clone(), name.clone());
+                let (title, about) = (name.clone(), meta.clone());
+                let item = PopupMenuItem::element(move |_, cx| {
+                    let p = palette(cx);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .child(text_style(div(), tokens::BODY).child(title.clone()))
+                        .child(text_style(div(), tokens::CAPTION).text_color(p.text_muted).child(about.clone()))
+                });
+                menu.item(item.on_click(move |_, window, cx| {
+                    let (sig, name) = (sig.clone(), from_name.clone());
+                    let _ = view.update(cx, |panel, cx| act(panel, sig, name, window, cx));
+                }))
+            })
+        })
+        .into_any_element()
+}
+
+/// The note on an empty Workspaces page when another desk has workspaces to copy or use (D742).
+/// Nothing happens until a button is pressed.
 fn copy_note(panel: &Panel, p: Palette, cx: &mut Context<Panel>) -> Option<AnyElement> {
     let sig = desk_sig(panel);
     let here = panel.config.desks.get(&sig).map_or(0, |d| d.screens.len());
     let sources = workspace::copy_sources(&panel.config, &sig, here);
-    let name_of = |sig: &String| panel.config.desks.get(sig).map(|d| d.name.clone()).unwrap_or_default();
-    let count = |sig: &String| panel.config.desks.get(sig).map_or(0, |d| workspace::list(&d.workspaces).len());
-    let seen = |sig: &String| panel.config.desks.get(sig).map_or(0, |d| d.last_seen);
-    let screens = |sig: &String| panel.config.desks.get(sig).map_or(0, |d| d.screens.len());
+    let about = |sig: &String| {
+        let desk = panel.config.desks.get(sig);
+        let count = desk.map_or(0, |d| workspace::list(&d.workspaces).len());
+        let name = desk.map(|d| d.name.clone()).unwrap_or_default();
+        (sig.clone(), name, copy_meta(count, desk.map_or(0, |d| d.last_seen)))
+    };
     let lead = "This desk has no workspaces yet.";
-    let view = cx.entity().downgrade();
-    let (text, action) = match sources.as_slice() {
+    let text = match sources.as_slice() {
         [] => return None,
         [only] => {
-            let name = name_of(only);
-            let text = format!("{lead} {}", copy_from_words(&name, count(only), (screens(only), here)));
-            let (from, from_name) = (only.clone(), name.clone());
-            let button = ui::secondary("copy-workspaces", format!("Copy workspaces from {name}"), cx).on_click(
-                cx.listener(move |panel, _, window, cx| copy_from(panel, from.clone(), from_name.clone(), window, cx)),
-            );
-            (text, button.into_any_element())
+            let desk = panel.config.desks.get(only)?;
+            let count = workspace::list(&desk.workspaces).len();
+            format!("{lead} {}", copy_from_words(&desk.name, count, (desk.screens.len(), here)))
         }
-        _ => {
-            let text = format!("{lead} {} other desks have workspaces", sources.len());
-            let items: Vec<(String, String, String)> =
-                sources.iter().map(|s| (s.clone(), name_of(s), copy_meta(count(s), seen(s)))).collect();
-            let button =
-                ui::secondary("copy-workspaces", "Copy workspaces from…", cx).dropdown_menu(move |menu, _, _| {
-                    items.iter().fold(menu.min_w(px(300.)).max_w(px(300.)), |menu, (sig, name, meta)| {
-                        let (view, sig, from_name) = (view.clone(), sig.clone(), name.clone());
-                        let (title, about) = (name.clone(), meta.clone());
-                        let item = PopupMenuItem::element(move |_, cx| {
-                            let p = palette(cx);
-                            div()
-                                .flex()
-                                .flex_col()
-                                .child(text_style(div(), tokens::BODY).child(title.clone()))
-                                .child(text_style(div(), tokens::CAPTION).text_color(p.text_muted).child(about.clone()))
-                        });
-                        menu.item(item.on_click(move |_, window, cx| {
-                            let (sig, name) = (sig.clone(), from_name.clone());
-                            let _ = view.update(cx, |panel, cx| copy_from(panel, sig, name, window, cx));
-                        }))
-                    })
-                });
-            (text, button.into_any_element())
-        }
+        _ => format!("{lead} {} other desks have workspaces", sources.len()),
     };
-    Some(ui::note_with(text, Some(action), p).into_any_element())
+    let to_copy = sources.iter().map(about).collect();
+    let copy = from_desk_button("copy-workspaces", "Copy workspaces from", to_copy, copy_from, cx);
+    let to_use: Vec<_> = workspace::follow_sources(&panel.config, &sig, here).iter().map(about).collect();
+    if to_use.is_empty() {
+        return Some(ui::note_with(text, Some(copy), p).into_any_element());
+    }
+    let follow = from_desk_button("use-workspaces", "Use the workspaces of", to_use, follow::start, cx);
+    let caption = "Using them keeps both desks in step. Copying makes a separate set";
+    let buttons = div()
+        .flex()
+        .flex_wrap()
+        .justify_end()
+        .gap(px(tokens::SPACE_8))
+        .max_w(px(NOTE_BUTTONS_WIDTH))
+        .child(copy)
+        .child(follow);
+    Some(ui::note_captioned(text, Some(caption), Some(buttons.into_any_element()), p).into_any_element())
 }
 
 fn empty_state(panel: &Panel, p: Palette, cx: &mut Context<Panel>) -> Div {
@@ -825,6 +863,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
             .flex_col()
             .gap(px(ui::SECTION_GAP))
             .child(header)
+            .children(follow::banner(panel, p, cx))
             .children(note)
             .child(empty_state(panel, p, cx))
             // The desk default needs no workspace.
@@ -893,6 +932,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         .flex_col()
         .gap(px(ui::SECTION_GAP))
         .child(header.child(capture))
+        .children(follow::banner(panel, p, cx))
         .child(body)
         .child(sections::all_section(panel, p, window, cx))
         .children(wallpaper::page_sections(panel, p, window, cx))

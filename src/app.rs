@@ -116,7 +116,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{PCWSTR, w};
 use workspaces::{Ask, Closing, Minimized, closed, start_close, start_close_here, undo_minimize};
-use workspaces::{OnScreen, Via, copy_from_desk, move_workspace, step, step_add};
+use workspaces::{OnScreen, Via, copy_from_desk, follow_desk, move_workspace, pull_followed, step, step_add};
 use workspaces::{WM_APP_DISPLAY_SET, capture_display, desk_connected, display_settled, presets};
 use workspaces::{Which, create_workspace, edit_workspace, start_add_window, start_group, window_planned};
 use workspaces::{
@@ -659,6 +659,8 @@ struct App {
     display_job: Option<workspaces::DisplayJob>,
     /// A refresh has found screens since Seam started, so the next new desk is one plugged in.
     screens_seen: bool,
+    /// What this run knows of a desk that uses another desk's workspaces.
+    following: workspace::Following,
     /// The `workspace.switch` being run now, for a switch that answers once its display settings
     /// are on the screens to take.
     switch_reply: Option<Sender<Reply>>,
@@ -747,7 +749,9 @@ fn unix_now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn persist(app: &App) {
+fn persist(app: &mut App) {
+    // What changed on a desk that follows another goes there too, in the same save.
+    app.following.push(&mut app.cfg, &app.sig, workspace::new_id);
     // With the settings in a folder, what launches here is what this PC accepts of the folder's rows.
     if seam::config::folder::state() != seam::config::folder::FolderState::Local {
         seam::config::folder::accept(&app.cfg);

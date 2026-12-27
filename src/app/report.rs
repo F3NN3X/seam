@@ -23,6 +23,9 @@ pub(super) fn refresh(app: &mut App) {
     let plugged = arrived && app.screens_seen;
     app.screens_seen |= !app.mons.is_empty();
     app.sig = sig;
+    if arrived {
+        app.following.arrived();
+    }
     app.new_desk_shown = false;
     if arrived {
         // Seam's own start isn't a return. The burst of changes that follows must not clear it.
@@ -45,6 +48,12 @@ pub(super) fn refresh(app: &mut App) {
     // Where each screen is, for another desk to copy workspaces by.
     if desk::note_screens(&mut app.cfg, &app.sig, &app.mons, &app.links) {
         persist(app);
+    }
+    // The desk this one follows may have changed since it was last connected. Its screens are known now.
+    if arrived && pull_followed(app) {
+        forget_deleted(app);
+        persist(app);
+        apply_hotkeys(app);
     }
     // A screen that came, went, moved or changed size gets its picture again, at its new size (D794).
     if moved {

@@ -629,6 +629,11 @@ pub struct Desk {
     pub zones: BTreeMap<String, serde_json::Value>,
     /// Kept as raw JSON until workspaces exist.
     pub workspaces: Vec<serde_json::Value>,
+    /// The signature of the desk whose workspaces this one uses: the same workspaces and apps, each
+    /// in its own place here. `workspaces` holds them all the same. Left out while none, and an
+    /// older Seam drops it, which leaves this desk the workspaces it has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspaces_from: Option<String>,
     /// The hidden "Last session" workspace (D120), raw like the workspaces. It is
     /// kept apart from them, so no list, menu or shortcut shows it.
     #[serde(skip_serializing_if = "Option::is_none")]

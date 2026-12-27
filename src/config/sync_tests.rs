@@ -39,6 +39,7 @@ const SHARED_DESK: &[&str] = &[
     "lined_up_at",
     "zones",
     "workspaces",
+    "workspaces_from",
     "sign_in",
     "default_workspace",
     "tiling",
@@ -49,7 +50,7 @@ const SHARED_DESK: &[&str] = &[
 fn every_field_set() -> Value {
     let desk: Desk = serde_json::from_value(json!({
         "name": "d", "last_seen": 1, "borders": [], "lined_up_at": 2, "zones": { "m": {} },
-        "workspaces": [{ "id": "w", "scope": "m" }], "last_session": { "id": "s" },
+        "workspaces": [{ "id": "w", "scope": "m" }], "workspaces_from": "other", "last_session": { "id": "s" },
         "sign_in": { "mode": "nothing", "ask": true }, "active_workspace": "w", "previous_workspace": "w",
         "default_workspace": "w", "tiling": { "m": {} }, "margins": { "m": {} }, "screens": [{ "id": "m" }],
         "screen_in_use": { "m": { "workspace": "w", "previous": "w" } },

@@ -402,6 +402,7 @@ Subscribe with `events.subscribe` and a list of topics. An event belongs to the 
 |---|---|---|---|
 | `state` | `state.changed` | The full [State](#the-state-object) | Any change. At most about one per 100 ms |
 | `workspace` | `workspace.switching` | `{id, name, starting}` | A switch began starting `starting` apps |
+| `workspace` | `workspace.waiting` | `{id, name, starting, waiting}` | A switch has been starting apps for 2 seconds, and again when it changes: `waiting` names the apps that were started and have no window yet |
 | `workspace` | `workspace.switched` | `{id, name, screen?, launched, placed, skipped: [{row, app, reason, why}], problems, cancelled, from_panel}` | A switch ended. `screen` is the Line Up number of a one-screen workspace's screen, absent for All screens. `launched` apps were started, `placed` windows were put in place, and `skipped` lists apps that couldn't be, with their `row` (from 0, `null` for Other windows) and `why` (the words for a problem, else `null`). `problems` counts the entries with a `why`, and `cancelled` says the switch was stopped |
 | `workspace` | `workspace.moved` | `{id}` | A window of that workspace was moved or minimized, or a window was put in place when it opened |
 | `workspace` | `workspace.closed` | `{id, asked}` | Windows of that workspace were asked to close |

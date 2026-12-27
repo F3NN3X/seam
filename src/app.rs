@@ -549,6 +549,8 @@ struct App {
     starting: Option<switcher::Starting>,
     /// The balloon that says so is up.
     starting_balloon: bool,
+    /// The apps clients were last told that switch waits for, `None` before the first time.
+    starting_told: Option<Vec<String>>,
     /// What each workspace's last switch did, until its next one or a restart.
     last_switch: std::collections::HashMap<String, workspaces::LastSwitch>,
     /// The workspace the last switch was to, for a click on its summary.

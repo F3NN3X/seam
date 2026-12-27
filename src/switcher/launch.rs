@@ -49,6 +49,20 @@ fn shell_open(file: &str, parameters: Option<&str>) -> bool {
     }
 }
 
+/// Whether Windows can start an app by this id. Some apps give their windows an id no Start
+/// entry has, as Steam does, and Explorer says yes to any id and then opens nothing.
+fn in_apps_folder(aumid: &str) -> bool {
+    let path = HSTRING::from(format!(r"shell:AppsFolder\{aumid}"));
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let found = SHCreateItemFromParsingName::<_, _, IShellItem>(&path, None::<&IBindCtx>).is_ok();
+        if com {
+            CoUninitialize();
+        }
+        found
+    }
+}
+
 fn steam_game(rule: &Rule) -> bool {
     rule.exe.to_lowercase().contains(r"\steamapps\")
 }
@@ -85,6 +99,7 @@ fn start_app(rule: &Rule, places: bool) -> Result<(), &'static str> {
     }
     let aumid = rule.aumid.as_deref().filter(|a| workspace::safe_aumid(a));
     if let Some(aumid) = aumid
+        && in_apps_folder(aumid)
         && shell_open(&explorer_path(), Some(&format!(r"shell:AppsFolder\{aumid}")))
     {
         return Ok(());
@@ -102,7 +117,11 @@ fn start_app(rule: &Rule, places: bool) -> Result<(), &'static str> {
 /// bare `1.2.3`). Only a program Seam would start, and a moved one only from a drive of
 /// this PC.
 fn current_exe(rule: &Rule) -> Option<String> {
-    let (exe, moved) = if Path::new(&rule.exe).is_file() {
+    // Steam's windows belong to a helper that shows nothing when it is started itself.
+    let main = workspace::main_exe(&rule.exe).filter(|main| Path::new(main).is_file());
+    let (exe, moved) = if let Some(main) = main {
+        (main, false)
+    } else if Path::new(&rule.exe).is_file() {
         (rule.exe.clone(), false)
     } else {
         let (above, saved, below) = workspace::version_splits(&rule.exe)
@@ -347,5 +366,12 @@ mod tests {
         assert_eq!(commands_for(true, &tabs, &open), (vec![None, None], true));
         // A terminal with no command has nothing held back.
         assert_eq!(commands_for(true, &[tab(None)], &open), (vec![None], false));
+    }
+
+    #[test]
+    #[ignore = "asks this PC's Start menu"]
+    fn only_an_id_windows_can_start_is_in_the_apps_folder() {
+        assert!(in_apps_folder("Microsoft.Windows.Explorer"));
+        assert!(!in_apps_folder("Valve.Steam.Client"));
     }
 }

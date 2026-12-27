@@ -45,6 +45,7 @@ pub(in crate::app) fn starting(app: &mut App) {
     api_server::broadcast("workspace.switching", &data);
     unsafe { SetTimer(Some(app.hwnd), TIMER_STARTING, STARTING_AFTER_MS, None) };
     app.starting_balloon = false;
+    app.starting_told = None;
     app.starting = Some(starting);
 }
 
@@ -63,18 +64,28 @@ fn end_start_phase(app: &mut App) {
     app.starting = None;
 }
 
-/// The switch has been starting apps for a while: say so, with a click that stops it. The Seam
-/// window says it itself for a switch it asked for, while it is open.
+/// The switch has been starting apps for a while: say so and which it waits for, with a click that
+/// stops it. The Seam window says it itself while it is open. The timer runs on until the start
+/// phase ends, so clients hear when what is waited for changes; the balloon shows once.
 pub(in crate::app) fn starting_due(app: &mut App) {
-    unsafe {
-        let _ = KillTimer(Some(app.hwnd), TIMER_STARTING);
+    let Some(Starting { generation, id, name, apps }) = &app.starting else {
+        unsafe {
+            let _ = KillTimer(Some(app.hwnd), TIMER_STARTING);
+        }
+        return;
+    };
+    let waiting = switcher::waiting(*generation);
+    let first = app.starting_told.is_none();
+    if app.starting_told.as_ref() != Some(&waiting) {
+        let data = json!({ "id": id, "name": name, "starting": apps, "waiting": waiting });
+        api_server::broadcast("workspace.waiting", &data);
     }
-    let Some(Starting { name, apps, .. }) = &app.starting else { return };
+    let (title, body) = report::starting(name, *apps, &waiting, true);
+    app.starting_told = Some(waiting);
     // The Seam window has its own notice with a button, so one stop is enough.
-    if panel_open(app) {
+    if !first || panel_open(app) {
         return;
     }
-    let (title, body) = report::starting(name, *apps, true);
     app.starting_balloon = notify(app, &title, &body, BalloonAction::CancelSwitch);
 }
 

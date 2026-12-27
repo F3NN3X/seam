@@ -114,6 +114,14 @@ pub fn windows_apps_split(path: &str) -> Option<(String, &str)> {
     None
 }
 
+/// The program to start for a window that belongs to a helper: Steam's windows are its web
+/// helper's, in a folder under the one with `steam.exe`. `None` for any other program.
+pub fn main_exe(exe: &str) -> Option<String> {
+    let lower = exe.to_ascii_lowercase();
+    let at = lower.find(r"\bin\cef\").filter(|_| lower.ends_with(r"\steamwebhelper.exe"))?;
+    Some(format!(r"{}\steam.exe", &exe[..at]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +233,14 @@ mod tests {
         assert_eq!(windows_apps_split(DISCORD), None);
         assert_eq!(windows_apps_split(r"C:\Program Files\WindowsApps\Other\x.exe"), None);
         assert_eq!(windows_apps_split(r"C:\Program Files\WindowsApps\A_1.0_x64__p"), None);
+    }
+
+    #[test]
+    fn steams_helper_starts_steam() {
+        let helper = r"C:\Program Files (x86)\Steam\bin\cef\cef.win64\steamwebhelper.exe";
+        assert_eq!(main_exe(helper).as_deref(), Some(r"C:\Program Files (x86)\Steam\steam.exe"));
+        assert_eq!(main_exe(r"C:\Steam\steam.exe"), None);
+        assert_eq!(main_exe(r"C:\Steam\steamwebhelper.exe"), None);
+        assert_eq!(main_exe(r"C:\App\bin\cef\app.exe"), None);
     }
 }

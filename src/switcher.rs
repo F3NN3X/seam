@@ -14,7 +14,7 @@ use seam::config::WindowSize;
 use seam::desk;
 use seam::stack;
 use seam::winutil;
-use seam::workspace::report::{CANCELLED, RUNS_IN_BACKGROUND, TOOK_TOO_LONG};
+use seam::workspace::report::{CANCELLED, OTHER_DESKTOP, RUNS_IN_BACKGROUND, TOOK_TOO_LONG};
 use seam::workspace::{
     self, Bound, Candidate, Item, OTHER_SCREEN, OpenWith, OtherWindows, Pin, Place, Refresh, RowAction, RowState,
     RowStatus, Rule, SCREEN_GONE, SESSION_ID, Shown, Target, WinState, Workspace,
@@ -29,11 +29,15 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::{
+    CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize, IBindCtx,
+};
 use windows::Win32::System::SystemInformation::GetWindowsDirectoryW;
-use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::Shell::{
+    IShellItem, IVirtualDesktopManager, SHCreateItemFromParsingName, ShellExecuteW, VirtualDesktopManager,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::{PCWSTR, w};
+use windows::core::{HSTRING, PCWSTR, w};
 
 mod bind;
 mod capture;
@@ -53,7 +57,7 @@ use place::{destination, in_place, now_of, place_all, restack, to_focus};
 use refresh::{keep, refresh_matched, refresh_of};
 use rows::move_opened;
 use run::pin_again;
-use run::{begin_starting, end_starting, stopped};
+use run::{begin_starting, end_starting, note_waiting, stopped};
 use stages::{catch, place_rules, run_stages, usable_place};
 
 pub use bind::{bind_rows, capture_bindings, forget_edited, keep_bindings, know_item_rows, rebind};
@@ -65,7 +69,9 @@ pub use close::{CloseJob, Done, Owned, Verb, restore, start as start_close, take
 pub use refresh::take_refreshed;
 pub use rows::{LiveWorkspace, place_opened, row_window, status};
 pub use rules::{AppRules, closed_name, pin_by_rules, place_by_rule, reopen};
-pub use run::{Skip, Starting, SwitchJob, Switched, cancel, outside, switch, switching, take_starting, take_switched};
+pub use run::{
+    Skip, Starting, SwitchJob, Switched, cancel, outside, switch, switching, take_starting, take_switched, waiting,
+};
 
 /// A worker finished a switch.
 pub const WM_APP_SWITCHED: u32 = WM_APP + 16;
@@ -265,6 +271,31 @@ fn snapshot_with(exclude: &[String], procs: &mut Procs, skip: &mut dyn FnMut(&'s
     seen
 }
 
+/// The app windows on the other virtual desktops, which `snapshot` leaves out: the shell cloaks
+/// them, and the desktop manager says they are elsewhere.
+fn on_other_desktops(procs: &mut Procs) -> Vec<Candidate> {
+    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+    let manager: Option<IVirtualDesktopManager> =
+        unsafe { CoCreateInstance(&VirtualDesktopManager, None, CLSCTX_ALL) }.ok();
+    let away = |h: HWND| {
+        let manager = manager.as_ref()?;
+        unsafe { manager.IsWindowOnCurrentVirtualDesktop(h) }.ok().map(|here| !here.as_bool())
+    };
+    let mut found = Vec::new();
+    for h in winutil::top_level_windows() {
+        if winutil::is_cloaked(h) && away(h) == Some(true) {
+            let mut facts = winutil::window_facts(h, std::process::id());
+            facts.cloaked = false;
+            found.extend(seen_as(h, facts, found.len(), &[], procs, &mut |_, _| {}).map(|s| s.cand));
+        }
+    }
+    drop(manager);
+    if com {
+        unsafe { CoUninitialize() };
+    }
+    found
+}
+
 /// One window as a snapshot sees it, or `None` if it isn't a real app window.
 fn seen_of(
     h: HWND,
@@ -273,8 +304,19 @@ fn seen_of(
     procs: &mut Procs,
     skip: &mut dyn FnMut(&'static str, &WindowFacts),
 ) -> Option<Seen> {
+    seen_as(h, winutil::window_facts(h, std::process::id()), z, exclude, procs, skip)
+}
+
+/// `seen_of`, from facts read already.
+fn seen_as(
+    h: HWND,
+    mut facts: WindowFacts,
+    z: usize,
+    exclude: &[String],
+    procs: &mut Procs,
+    skip: &mut dyn FnMut(&'static str, &WindowFacts),
+) -> Option<Seen> {
     let excluded = |name: &str| exclude.iter().any(|x| x == name);
-    let mut facts = winutil::window_facts(h, std::process::id());
     if let Verdict::Skip(why) = classify(&facts, &excluded) {
         skip(why, &facts);
         return None;

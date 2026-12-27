@@ -4,6 +4,10 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Changed
+
+- **Workspaces can be copied between any two desks.** A desk with no workspaces offered to copy another's only when both had the same number of screens. Now any desk with workspaces is offered, those with as many screens first. Apps from a screen the desk doesn't have stay where they are until you give them a place
+
 ## [0.17.0] - 2026-12-15
 
 ### Added

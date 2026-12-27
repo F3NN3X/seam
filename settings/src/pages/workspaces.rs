@@ -697,6 +697,8 @@ fn copy_meta(count: usize, last_seen: u64) -> String {
 
 /// Copy another desk's workspaces onto this one. The first copy is shown, and Undo removes them all.
 fn copy_from(panel: &mut Panel, from: String, name: String, window: &mut Window, cx: &mut Context<Panel>) {
+    let screens = |sig: &str| panel.config.desks.get(sig).map_or(0, |d| d.screens.len());
+    let fewer = screens(&desk_sig(panel)) < screens(&from);
     panel.call("workspace.copy_from_desk", json!({ "from": from }), window, cx, move |panel, result, window, cx| {
         let ids: Vec<String> = match &result {
             Ok(v) => v["ids"].as_array().into_iter().flatten().filter_map(|id| id.as_str().map(String::from)).collect(),
@@ -714,13 +716,30 @@ fn copy_from(panel: &mut Panel, from: String, name: String, window: &mut Window,
             panel.workspace = None;
             save(panel, rest.collect(), window, cx);
         };
-        let message = "Each screen's apps went to the screen in the same place".to_string();
+        let message = copied_words(fewer).to_string();
         panel.offer_undo_titled(Some(title), message, undo, window, cx);
     });
 }
 
-/// The note on an empty Workspaces page when another desk with the same number of screens has
-/// workspaces to copy (D742). Nothing is copied until a button is pressed.
+/// What the note says about the only desk with workspaces to copy.
+fn copy_from_words(name: &str, count: usize, (there, here): (usize, usize)) -> String {
+    match there {
+        n if n == here => format!("{name} has {count} on the same number of screens"),
+        1 => format!("{name} has {count} on 1 screen"),
+        n => format!("{name} has {count} on {n} screens"),
+    }
+}
+
+/// What the notice says about where the apps went, with fewer screens here than there or not.
+fn copied_words(fewer: bool) -> &'static str {
+    if fewer {
+        "Each screen's apps went to the screen in the same place. Apps from a screen this desk doesn't have stay where they are"
+    } else {
+        "Each screen's apps went to the screen in the same place"
+    }
+}
+
+/// The note on an empty Workspaces page when another desk has workspaces to copy (D742). Nothing is copied until a button is pressed.
 fn copy_note(panel: &Panel, p: Palette, cx: &mut Context<Panel>) -> Option<AnyElement> {
     let sig = desk_sig(panel);
     let here = panel.config.desks.get(&sig).map_or(0, |d| d.screens.len());
@@ -728,13 +747,14 @@ fn copy_note(panel: &Panel, p: Palette, cx: &mut Context<Panel>) -> Option<AnyEl
     let name_of = |sig: &String| panel.config.desks.get(sig).map(|d| d.name.clone()).unwrap_or_default();
     let count = |sig: &String| panel.config.desks.get(sig).map_or(0, |d| workspace::list(&d.workspaces).len());
     let seen = |sig: &String| panel.config.desks.get(sig).map_or(0, |d| d.last_seen);
+    let screens = |sig: &String| panel.config.desks.get(sig).map_or(0, |d| d.screens.len());
     let lead = "This desk has no workspaces yet.";
     let view = cx.entity().downgrade();
     let (text, action) = match sources.as_slice() {
         [] => return None,
         [only] => {
             let name = name_of(only);
-            let text = format!("{lead} {name} has {} on the same number of screens", count(only));
+            let text = format!("{lead} {}", copy_from_words(&name, count(only), (screens(only), here)));
             let (from, from_name) = (only.clone(), name.clone());
             let button = ui::secondary("copy-workspaces", format!("Copy workspaces from {name}"), cx).on_click(
                 cx.listener(move |panel, _, window, cx| copy_from(panel, from.clone(), from_name.clone(), window, cx)),
@@ -742,7 +762,7 @@ fn copy_note(panel: &Panel, p: Palette, cx: &mut Context<Panel>) -> Option<AnyEl
             (text, button.into_any_element())
         }
         _ => {
-            let text = format!("{lead} {} other desks have workspaces on the same number of screens", sources.len());
+            let text = format!("{lead} {} other desks have workspaces", sources.len());
             let items: Vec<(String, String, String)> =
                 sources.iter().map(|s| (s.clone(), name_of(s), copy_meta(count(s), seen(s)))).collect();
             let button =

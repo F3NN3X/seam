@@ -1085,7 +1085,12 @@ const ENTRIES: &[Entry] = &[
         "Rename, edit and remove rows, each with an Undo notice",
         "mcp ai assistant edit undo",
     ),
-    entry(Page::General, "seam-mcp.exe", "Copy the path to paste into an assistant", "mcp ai assistant path copy"),
+    entry(
+        Page::General,
+        "seam-mcp.exe",
+        "Copy setup for an assistant, or the path",
+        "mcp ai assistant claude code codex desktop cursor json path copy setup",
+    ),
     entry(Page::General, "Settings folder", "Export, import or open your settings", "config files"),
     entry(Page::General, "Debug log", "Writes remaps and screen changes to seam.log", "troubleshooting"),
     entry(Page::General, "Backups", "Copies of your settings, and putting one back", "backup restore copy lost reset"),

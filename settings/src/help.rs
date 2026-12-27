@@ -965,8 +965,14 @@ pub const TOPICS: &[Topic] = &[
         about: "Let an AI assistant read status and switch workspaces",
         blocks: &[
             Text(
-                "An AI assistant that speaks MCP, such as Claude, can use Seam through seam-mcp.exe, which sits next to seam.exe. Add its path to the assistant's MCP settings as a server that runs over stdio. **Copy** on General gives you the path.",
+                "An AI assistant that speaks MCP, such as Claude, can use Seam through seam-mcp.exe, which sits next to seam.exe. On General, **Copy setup for…** copies what you need to add it. Seam never runs it or edits another app's settings.",
             ),
+            List(&[
+                "**Claude Code**: run claude mcp add --scope user seam -- \"<path>\" in a terminal",
+                "**Codex**: run codex mcp add seam -- \"<path>\" in a terminal",
+                "**Claude Desktop, Cursor and others**: add {\"mcpServers\": {\"seam\": {\"command\": \"<path>\"}}} to the assistant's MCP settings, with each backslash in the path doubled",
+                "**Path only** copies the path to seam-mcp.exe",
+            ]),
             Text(
                 "**Let assistants use Seam (MCP)**, on General, is off until you turn it on, and takes effect at once. **Let other apps control Seam** has to be on too. While it is off, the assistant is told so and can't do anything.",
             ),

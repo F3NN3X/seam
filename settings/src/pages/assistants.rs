@@ -1,5 +1,5 @@
-//! General's assistant rows: the two MCP switches, and where `seam-mcp.exe` is, to paste into
-//! an assistant's settings.
+//! General's assistant rows: the two MCP switches, and where `seam-mcp.exe` is, with what to
+//! paste to set an assistant up.
 
 use crate::panel::Panel;
 use crate::theme::tokens::{self, text_style};
@@ -7,6 +7,7 @@ use crate::theme::{Palette, palette};
 use crate::ui::{self, Row, dimmed, row, row_with, switch};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::component::WindowExt;
+use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -16,6 +17,20 @@ use serde_json::{Value, json};
 fn mcp_path() -> Option<String> {
     let beside = std::env::current_exe().ok()?.with_file_name("seam-mcp.exe");
     beside.is_file().then(|| beside.display().to_string())
+}
+
+/// The menu under **Copy setup for…**: each item, what it copies for the exe at `path`, and
+/// the notice that says where it goes. Seam only copies: it runs none of these.
+fn setups(path: &str) -> [(&'static str, String, &'static str); 4] {
+    const RUN: &str = "Copied. Run it in a terminal";
+    let server = json!({ "mcpServers": { "seam": { "command": path } } });
+    [
+        // Quoted for the spaces, in PowerShell and in cmd. A Windows path can't hold a `"`.
+        ("Claude Code", format!("claude mcp add --scope user seam -- \"{path}\""), RUN),
+        ("Codex", format!("codex mcp add seam -- \"{path}\""), RUN),
+        ("Claude Desktop, Cursor and others", format!("{server:#}"), "Copied. Add it to the assistant's MCP settings"),
+        ("Path only", path.to_string(), "Copied the path to seam-mcp.exe"),
+    ]
 }
 
 fn patching(view: &Entity<Panel>, patch: fn(bool) -> Value) -> impl Fn(bool, &mut Window, &mut App) + 'static + use<> {
@@ -71,10 +86,14 @@ pub fn rows(panel: &Panel, view: &Entity<Panel>, window: &mut Window, cx: &mut C
             .text_color(p.text_secondary)
             .child(path.clone().unwrap_or_else(|| "Not included in this build".into()));
         let copy = path.map(|path| {
-            ui::secondary("copy-mcp-path", "Copy", cx).on_click(cx.listener(move |_, _, window, cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
-                window.push_notification(Notification::new().message("Copied the path to seam-mcp.exe"), cx);
-            }))
+            ui::secondary("copy-mcp-setup", "Copy setup for…", cx).dropdown_menu(move |menu, _, _| {
+                setups(&path).into_iter().fold(menu, |menu, (label, text, notice)| {
+                    menu.item(PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                        window.push_notification(Notification::new().message(notice), cx);
+                    }))
+                })
+            })
         });
         rows.push(dimmed(
             row_with("seam-mcp.exe", Some(shown.into_any_element()), div().children(copy)),
@@ -83,4 +102,37 @@ pub fn rows(panel: &Panel, view: &Entity<Panel>, window: &mut Window, cx: &mut C
         ));
     }
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::setups;
+    use serde_json::Value;
+
+    const PATH: &str = r"C:\Users\Ann Lee\Program Files\Seam\seam-mcp.exe";
+
+    #[test]
+    fn each_item_copies_its_text_for_a_path_with_spaces_and_backslashes() {
+        let [claude, codex, json, path] = setups(PATH).map(|(_, text, _)| text);
+        assert_eq!(claude, r#"claude mcp add --scope user seam -- "C:\Users\Ann Lee\Program Files\Seam\seam-mcp.exe""#);
+        assert_eq!(codex, r#"codex mcp add seam -- "C:\Users\Ann Lee\Program Files\Seam\seam-mcp.exe""#);
+        assert_eq!(
+            json,
+            r#"{
+  "mcpServers": {
+    "seam": {
+      "command": "C:\\Users\\Ann Lee\\Program Files\\Seam\\seam-mcp.exe"
+    }
+  }
+}"#
+        );
+        assert_eq!(path, PATH);
+    }
+
+    #[test]
+    fn the_json_parses_back_to_the_path() {
+        let [_, _, (_, text, _), _] = setups(PATH);
+        let parsed: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(parsed["mcpServers"]["seam"]["command"], PATH);
+    }
 }

@@ -4,8 +4,13 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-27
+
 ### Added
 
+- **Your setup follows when you replace a screen.** Another monitor makes a new desk, which looked like a reset. Seam now says which desk has your setup, and **Use my setup here** brings over workspaces, zones, wallpaper, display presets and the rest. After a removed or added screen, the desk uses the same workspaces as the other. Edges that were glued or not on your desk stay so at the new screen, once it is lined up. The old desk keeps its setup, no window moves, and Undo is there for 8 seconds
+- **A desk can use another desk's workspaces.** On a desk with no workspaces, **Use the workspaces of** keeps the same workspaces and apps on both desks, while each desk keeps its own window places. An app added, turned off or removed on one desk changes on the other when you connect it, and no window moves by itself. **Stop following** leaves the desk the workspaces it has. New `workspace.follow_desk` method (the Seam window only)
+- **Make the pointer rest at one edge.** Glue was only for screens with a gap between them in Windows. A lined-up border between screens that touch now has **Glue** in its **...** menu on Displays, and G does it in Line Up, so an auto-hide taskbar on that edge shows until you push past it, while the other edges stay free
 - **Mouse buttons as shortcuts.** The middle button and the two side buttons can take the place of the key in any shortcut, including those of workspaces, display presets and input switching, with Ctrl, Alt or Win held. Press **Change** on a row, then the button. On their own the buttons do what they always did, and the app under the pointer doesn't get the click
 - **Close the windows outside a workspace.** A workspace's **...** menu has **Close other windows…**, which lists the open windows that aren't part of it and closes the ones you leave ticked. In the API it is `others` on `workspace.windows` and `workspace.close`
 

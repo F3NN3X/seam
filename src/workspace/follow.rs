@@ -82,7 +82,7 @@ pub fn followers(cfg: &Config, sig: &str) -> Vec<String> {
 }
 
 /// Whether `here` may follow `from`: another desk that is there, and one level only.
-fn may_link(cfg: &Config, here: &str, from: &str) -> Result<(), FollowError> {
+pub(super) fn may_link(cfg: &Config, here: &str, from: &str) -> Result<(), FollowError> {
     let source = cfg.desks.get(from).filter(|_| here != from).ok_or(FollowError::NoSource)?;
     if source.workspaces_from.is_some() {
         return Err(FollowError::SourceFollows);
@@ -586,6 +586,14 @@ impl Following {
         self.stopped = release(cfg, here);
         self.pulled = None;
         self.stopped.is_some()
+    }
+
+    /// `here`, connected or not, no longer follows, with no way back: an Undo takes its workspaces away.
+    pub(super) fn end(&mut self, cfg: &mut Config, here: &str) {
+        release(cfg, here);
+        if self.pulled.as_deref() == Some(here) {
+            self.pulled = None;
+        }
     }
 
     /// A patch made `next` of `was`. It can end following and never start it. The followers of a

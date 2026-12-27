@@ -46,6 +46,9 @@ No, with one exception: the update check, which asks GitHub for the latest relea
 **How do I uninstall it?**
 Use **Settings > Apps > Installed apps**. The installer's uninstaller asks whether to remove your settings. Uninstalling the Store version removes them. For the portable zip, turn off **Start with Windows** on General, quit Seam and any assistant using `seam-mcp.exe`, delete the three exes, and delete `%APPDATA%\Seam` if you want your settings gone. The screen arrangement Seam aligned stays as it is, and you can change it in Display settings.
 
+**I replaced a monitor and my workspaces are gone**
+They aren't gone. Workspaces, zones, wallpaper and the rest of your setup belong to a set of screens, and with another monitor that is a new set. Open Seam and choose **Use my setup here** in the note at the top, or click the notice Seam shows when it finds the screen replaced. Everything is copied to the new set, with the old monitor's things on the new one, and the old set stays as it was. If it shared its workspaces with another set, the new one shares them too. Then line up the new screen. See [Workspaces](workspaces.md#when-you-replace-remove-or-add-a-screen).
+
 **I use a laptop at two desks. Do I set up workspaces twice?**
 Not by hand. Each set of screens is a desk with its own workspaces. When you connect a desk with no workspaces and another desk has some, Workspaces offers to copy them, with each screen's apps on the screen in the same place. It also offers to use them, so what you change on one desk changes on the other and each desk keeps its own window places. And if you turn on **Offer to restore after screens change**, Seam asks "Restore «Name»?" when you plug in or out or wake the PC and the windows of the workspace in use have moved. See [Workspaces](workspaces.md#workspaces).
 

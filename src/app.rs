@@ -7,6 +7,7 @@ mod ddc;
 mod displays;
 mod escape;
 mod jump;
+mod keep_setup;
 mod locate;
 mod messages;
 mod night;
@@ -378,6 +379,10 @@ enum BalloonAction {
     RestoreSession,
     /// Put back the workspace in use after the screens changed (D748).
     RestoreAfterScreens,
+    /// Use the setup of the desk this one was with other screens.
+    KeepSetup,
+    /// Put the desk that took that setup over back to how it was.
+    UndoKeepSetup,
     /// Put back what the last quick save changed.
     UndoQuickSave,
     /// Put back the windows and layout of the last tile.
@@ -661,6 +666,8 @@ struct App {
     screens_seen: bool,
     /// What this run knows of a desk that uses another desk's workspaces.
     following: workspace::Following,
+    /// The setups desks took over from the desk they were with other screens, and what was offered.
+    keeps: keep_setup::Keeps,
     /// The `workspace.switch` being run now, for a switch that answers once its display settings
     /// are on the screens to take.
     switch_reply: Option<Sender<Reply>>,

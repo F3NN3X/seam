@@ -102,6 +102,18 @@ fn workspace_follow_desk(p: &Value) -> Result<Command, RpcError> {
     Ok(Command::WorkspaceFollowDesk { from })
 }
 
+/// `from` a desk's sig takes its setup over, `from: null` starts fresh, and `undo` with the sig of
+/// the desk that took one over puts that desk back.
+fn desk_keep_setup(p: &Value) -> Result<Command, RpcError> {
+    let ask = match (p.get("from"), p.get("undo")) {
+        (Some(Value::Null), None) => KeepSetup::Fresh,
+        (Some(Value::String(sig)), None) if !sig.is_empty() => KeepSetup::From(sig.clone()),
+        (None, Some(Value::String(sig))) if !sig.is_empty() => KeepSetup::Undo(sig.clone()),
+        _ => return Err(RpcError::new(INVALID_PARAMS, "from must be a desk's sig or null, or undo a desk's sig")),
+    };
+    Ok(Command::DeskKeepSetup(ask))
+}
+
 fn wallpaper_set(p: &Value) -> Result<Command, RpcError> {
     let across = match p.get("across") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => false,
@@ -212,6 +224,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
             Command::WorkspaceCopyFromDesk { from }
         }
         "workspace.follow_desk" => workspace_follow_desk(p)?,
+        "desk.keep_setup" => desk_keep_setup(p)?,
         "workspace.remove_row" => workspace_edit(p, Edit::RemoveRow(row_param(p)?))?,
         "workspace.set_show_all" => workspace_edit(p, Edit::ShowAll(on_param(p)?))?,
         "workspace.get" => Command::WorkspaceGet {
@@ -837,6 +850,7 @@ fn allowed(command: &Command, peer: Peer) -> Result<(), RpcError> {
         | Command::WorkspaceMove { .. }
         | Command::WorkspaceCopyFromDesk { .. }
         | Command::WorkspaceFollowDesk { .. }
+        | Command::DeskKeepSetup(_)
         | Command::CursorEasingSet(_)
         | Command::HidePointerTypingSet(_)
         | Command::WallpaperSet { .. }
@@ -1592,6 +1606,13 @@ mod tests {
             (request("workspace.follow_desk", r#"{"from":3}"#), panel, INVALID_PARAMS),
             (request("workspace.follow_desk", r#"{"from":"a|b"}"#), anyone, FORBIDDEN),
             (request("workspace.follow_desk", r#"{"from":null}"#), anyone, FORBIDDEN),
+            (request("desk.keep_setup", "{}"), panel, INVALID_PARAMS),
+            (request("desk.keep_setup", r#"{"from":""}"#), panel, INVALID_PARAMS),
+            (request("desk.keep_setup", r#"{"undo":null}"#), panel, INVALID_PARAMS),
+            (request("desk.keep_setup", r#"{"from":"a|b","undo":"a|c"}"#), panel, INVALID_PARAMS),
+            (request("desk.keep_setup", r#"{"from":"a|b"}"#), anyone, FORBIDDEN),
+            (request("desk.keep_setup", r#"{"from":null}"#), anyone, FORBIDDEN),
+            (request("desk.keep_setup", r#"{"undo":"a|b"}"#), anyone, FORBIDDEN),
             (request("workspace.add_window", "{}"), anyone, INVALID_PARAMS),
             (request("workspace.add_window", r#"{"id":"ws_1","number":1}"#), anyone, INVALID_PARAMS),
             (request("workspace.add_window", r#"{"number":0}"#), anyone, INVALID_PARAMS),
@@ -1765,6 +1786,9 @@ mod tests {
             ("workspace.show_row", r#"{"id":"ws_1","row":1}"#),
             ("workspace.copy_from_desk", r#"{"from":"a|b"}"#),
             ("workspace.follow_desk", r#"{"from":"a|b"}"#),
+            ("desk.keep_setup", r#"{"from":"a|b"}"#),
+            ("desk.keep_setup", r#"{"from":null}"#),
+            ("desk.keep_setup", r#"{"undo":"a|b"}"#),
             ("overview.show", "{}"),
             ("shortcuts.show", "{}"),
             ("pointer.jump", "{}"),
@@ -1818,6 +1842,10 @@ mod tests {
         let follow = |params: &str| code(&request("workspace.follow_desk", params), panel);
         assert_eq!(follow(r#"{"from":"a|b"}"#), Ok(Command::WorkspaceFollowDesk { from: Some("a|b".into()) }));
         assert_eq!(follow(r#"{"from":null}"#), Ok(Command::WorkspaceFollowDesk { from: None }));
+        let keep = |params: &str| code(&request("desk.keep_setup", params), panel);
+        assert_eq!(keep(r#"{"from":"a|b"}"#), Ok(Command::DeskKeepSetup(KeepSetup::From("a|b".into()))));
+        assert_eq!(keep(r#"{"from":null}"#), Ok(Command::DeskKeepSetup(KeepSetup::Fresh)));
+        assert_eq!(keep(r#"{"undo":"a|b"}"#), Ok(Command::DeskKeepSetup(KeepSetup::Undo("a|b".into()))));
         let shown = code(&request("workspace.show_row", r#"{"id":"a","row":3}"#), panel);
         assert_eq!(shown, Ok(Command::WorkspaceShowRow { id: "a".into(), row: 3 }));
         let moved = code(&request("workspace.move", r#"{"id":"a","to":2}"#), panel);

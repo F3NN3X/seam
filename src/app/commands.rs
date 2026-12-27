@@ -604,6 +604,7 @@ fn command_result(app: &mut App, command: Command, panel: bool) -> Reply {
         Command::WorkspaceMove { id, to } => move_workspace(app, &id, to),
         Command::WorkspaceCopyFromDesk { from } => copy_from_desk(app, &from),
         Command::WorkspaceFollowDesk { from } => follow_desk(app, from.as_deref()),
+        Command::DeskKeepSetup(ask) => keep_setup::answer(app, &ask),
         Command::WorkspaceUpdate { id, workspace } => update_from_panel(app, &id, workspace),
         Command::WorkspaceSnapBack { alongside, screen } => snap_back(app, on(screen), alongside, Via::api(panel)),
         Command::WorkspaceSwitchBack { alongside, screen } => switch_back(app, on(screen), alongside, Via::api(panel)),

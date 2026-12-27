@@ -22,6 +22,7 @@ mod follow;
 mod geometry;
 mod items;
 mod join;
+pub mod kin;
 mod matching;
 mod order;
 mod plan;

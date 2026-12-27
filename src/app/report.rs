@@ -69,7 +69,10 @@ pub(super) fn refresh(app: &mut App) {
     }
     // New set of screens that's never been lined up: ask once. Only mark it
     // seen if the shell actually showed the prompt (it may not be up at login).
-    if new_screen(app) && notify(app, "New screen setup", "Click here to line up your screens.", BalloonAction::LineUp)
+    // One that is a known desk with a screen replaced or removed says that instead.
+    if keep_setup::offer(app)
+        || new_screen(app)
+            && notify(app, "New screen setup", "Click here to line up your screens.", BalloonAction::LineUp)
     {
         app.new_desk_shown = true;
         app.cfg.seen.push(app.sig.clone());
@@ -157,6 +160,7 @@ pub(super) fn snapshot(app: &App) -> Snapshot {
         last_backup: backup.last_good,
         safe_mode: seam::safe::is_on(),
         theme: theme::state(app),
+        kin: keep_setup::kin(app),
     };
     Snapshot { state, config: serde_json::to_value(&app.cfg).unwrap_or_default() }
 }

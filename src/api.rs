@@ -143,6 +143,17 @@ pub struct Save {
     pub closed: BTreeMap<usize, ClosedApps>,
 }
 
+/// What `desk.keep_setup` does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeepSetup {
+    /// The connected desk, which has no setup, takes over the one of this desk.
+    From(String),
+    /// The connected desk starts fresh: it isn't offered again until Seam restarts.
+    Fresh,
+    /// The desk with this signature, connected or not, is put back to how it was before `From`.
+    Undo(String),
+}
+
 /// Whose settings a folder that already has some goes by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FolderTake {
@@ -259,6 +270,8 @@ pub enum Command {
     WorkspaceFollowDesk {
         from: Option<String>,
     },
+    /// `desk.keep_setup`: what to do about the setup of the desk the state's `kin` names.
+    DeskKeepSetup(KeepSetup),
     /// `workspace.get`: the rows of one workspace on this desk, read from the snapshot.
     WorkspaceGet {
         id: String,

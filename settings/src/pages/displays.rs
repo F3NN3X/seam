@@ -1,5 +1,6 @@
 //! Displays: the desk, the physical map, the borders and the pointer.
 
+use crate::pages::keep_setup;
 use crate::panel::{Panel, error_text, refusal};
 use crate::theme::tokens::{self, text_style};
 use crate::theme::{Palette, palette};
@@ -119,6 +120,7 @@ pub fn render(panel: &mut Panel, window: &mut Window, cx: &mut Context<Panel>) -
         .flex_col()
         .gap(px(ui::SECTION_GAP))
         .child(header)
+        .children(keep_setup::note(panel, p, cx))
         .when(panel.new_screen(), |d| d.child(new_screen_note(p, cx)))
         .when(!panel.ease_on, |d| d.child(ease_alert(p, cx)))
         .children(content)

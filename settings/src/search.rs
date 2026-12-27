@@ -620,6 +620,12 @@ const ENTRIES: &[Entry] = &[
         "Keep the same workspaces and apps on both desks, each with its own window places",
         "follow desk share sync same workspaces copy from stop following",
     ),
+    entry(
+        Page::Workspaces,
+        "Use my setup here",
+        "After a screen is replaced, removed or added, use the setup saved with the desk you had",
+        "new monitor replaced screen swapped lost gone missing workspaces reset start fresh keep setup",
+    ),
     entry(Page::Workspaces, "Update from screen", "Save the windows as they are now into a workspace", "capture"),
     entry(Page::Workspaces, "Switch now", "Put the apps of a workspace where they go", "workspace launch"),
     entry(

@@ -543,6 +543,8 @@ fn warn_unavailable(app: &mut App) {
     let offered = matches!(
         app.balloon_action,
         BalloonAction::LineUp
+            | BalloonAction::KeepSetup
+            | BalloonAction::UndoKeepSetup
             | BalloonAction::RestoreAfterScreens
             | BalloonAction::OpenWorkspace
             | BalloonAction::RestoreSession

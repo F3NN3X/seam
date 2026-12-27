@@ -254,6 +254,16 @@ pub fn tiling_desktop() -> Option<String> {
     with_engine(|e| e.tiling.known.then(|| e.tiling.desktop.clone())).flatten()
 }
 
+/// Tiling is about to turn on with a setup the desk takes over, which moves no window: what a tray
+/// that ran before had tiled isn't tiled again, and only the desktop in front is learned.
+pub fn tiling_from_now_on() {
+    with_engine(|e| {
+        if !std::mem::replace(&mut e.tiling.looked, true) {
+            crate::tiler::look();
+        }
+    });
+}
+
 /// Each screen tiled on the desktop in front, with how many windows it tiles.
 pub fn tiled() -> Vec<TiledInfo> {
     let info = |e: &Engine| {

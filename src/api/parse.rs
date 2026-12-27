@@ -212,7 +212,7 @@ fn command(method: &str, p: &Value) -> Result<Command, RpcError> {
             Command::WorkspaceStep { direction, alongside: false }
         }
         "workspace.quick_save" => Command::WorkspaceQuickSave { screen: on_screen_param(p)? },
-        "workspace.windows" => Command::WorkspaceWindows { id: id_param(p)? },
+        "workspace.windows" => Command::WorkspaceWindows { id: id_param(p)?, others: others_param(p)? },
         "workspace.close" => workspace_close(p)?,
         "workspace.minimize" => Command::WorkspaceMinimize { id: str_param(p, "id")?, screen: on_screen_param(p)? },
         "workspace.minimize_undo" => Command::WorkspaceMinimizeUndo,
@@ -451,7 +451,15 @@ fn workspace_close(p: &Value) -> Result<Command, RpcError> {
             return Err(RpcError::new(INVALID_PARAMS, "hwnds must be a list of window handles from workspace.windows"));
         }
     };
-    Ok(Command::WorkspaceClose { id, hwnds })
+    Ok(Command::WorkspaceClose { id, hwnds, others: others_param(p)? })
+}
+
+/// `others` of `workspace.windows` and `workspace.close`, false when absent.
+fn others_param(p: &Value) -> Result<bool, RpcError> {
+    match p.get("others") {
+        None | Some(Value::Null) => Ok(false),
+        Some(v) => v.as_bool().ok_or_else(|| RpcError::new(INVALID_PARAMS, "others must be true or false")),
+    }
 }
 
 fn workspace_add_window(p: &Value) -> Result<Command, RpcError> {
@@ -1378,11 +1386,25 @@ mod tests {
                 anyone,
                 Command::WorkspaceLastSwitch { id: "ws_1".into() },
             ),
-            (request("workspace.windows", r#"{"id":"ws_1"}"#), anyone, Command::WorkspaceWindows { id: "ws_1".into() }),
+            (
+                request("workspace.windows", r#"{"id":"ws_1"}"#),
+                anyone,
+                Command::WorkspaceWindows { id: "ws_1".into(), others: false },
+            ),
+            (
+                request("workspace.windows", r#"{"id":"ws_1","others":true}"#),
+                anyone,
+                Command::WorkspaceWindows { id: "ws_1".into(), others: true },
+            ),
+            (
+                request("workspace.close", r#"{"id":"ws_1","hwnds":[22],"others":true}"#),
+                anyone,
+                Command::WorkspaceClose { id: "ws_1".into(), hwnds: vec![22], others: true },
+            ),
             (
                 request("workspace.close", r#"{"id":"ws_1","hwnds":[4660,22]}"#),
                 anyone,
-                Command::WorkspaceClose { id: "ws_1".into(), hwnds: vec![4660, 22] },
+                Command::WorkspaceClose { id: "ws_1".into(), hwnds: vec![4660, 22], others: false },
             ),
             (request("workspace.minimize", "{}"), anyone, Command::WorkspaceMinimize { id: None, screen: None }),
             (
@@ -1567,6 +1589,8 @@ mod tests {
             (request("workspace.close", r#"{"id":"ws_1","hwnds":"4660"}"#), anyone, INVALID_PARAMS),
             (request("workspace.close", r#"{"hwnds":[1]}"#), anyone, INVALID_PARAMS),
             (request("workspace.windows", "{}"), anyone, INVALID_PARAMS),
+            (request("workspace.windows", r#"{"id":"ws_1","others":"yes"}"#), anyone, INVALID_PARAMS),
+            (request("workspace.close", r#"{"id":"ws_1","hwnds":[1],"others":1}"#), anyone, INVALID_PARAMS),
             (request("workspace.minimize_undo", "{}"), anyone, FORBIDDEN),
             (request("workspace.close", r#"{"id":"ws_1","hwnds":[1]}"#), off, DISABLED),
             (request("remap.set", r#"{"on":true}"#), off, DISABLED),
@@ -1706,6 +1730,8 @@ mod tests {
             ("layout.show", r#"{"view":"seam"}"#),
             ("workspace.windows", r#"{"id":"ws_1"}"#),
             ("workspace.close", r#"{"id":"ws_1","hwnds":[4660]}"#),
+            ("workspace.windows", r#"{"id":"ws_1","others":true}"#),
+            ("workspace.close", r#"{"id":"ws_1","hwnds":[4660],"others":true}"#),
             ("workspace.minimize", "{}"),
             ("workspace.minimize_undo", "{}"),
             ("workspace.last_switch", r#"{"id":"ws_1"}"#),

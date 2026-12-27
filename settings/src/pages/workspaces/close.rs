@@ -1,5 +1,6 @@
 //! Close this workspace and Minimize this workspace. Closing lists the windows first and
-//! asks each to close; minimizing doesn't ask, and offers Undo.
+//! asks each to close; minimizing doesn't ask, and offers Undo. Close other windows is the
+//! same list with the windows that aren't part of the workspace.
 
 use super::*;
 use gpui_kit::component::Disableable;
@@ -11,7 +12,7 @@ use std::cell::RefCell;
 /// The longest "App: title" a row of the list shows, in characters.
 const LABEL_MAX: usize = 56;
 
-/// One window of the workspace the tray would close.
+/// One window the tray would close.
 struct Item {
     hwnd: i64,
     app: String,
@@ -92,10 +93,14 @@ fn not_closed(kept: &[String]) -> Option<String> {
     (!parts.is_empty()).then(|| format!("Not closed: {}", parts.join(", ")))
 }
 
-/// What the notification says once the windows were asked to close.
-fn closed_note(name: &str, asked: usize, changed: usize) -> String {
+/// What the notification says once the windows were asked to close. `of` is the workspace
+/// whose own windows they were, `None` for the other windows.
+fn closed_note(of: Option<&str>, asked: usize, changed: usize) -> String {
     let windows = if asked == 1 { "1 window".to_string() } else { format!("{asked} windows") };
-    let said = format!("Asked {windows} of {name} to close");
+    let said = match of {
+        Some(name) => format!("Asked {windows} of {name} to close"),
+        None => format!("Asked {windows} to close"),
+    };
     match changed {
         0 => said,
         1 => format!("{said}. 1 had changed, so Seam left it"),
@@ -147,17 +152,25 @@ pub(super) fn minimize(panel: &mut Panel, ws: &Workspace, window: &mut Window, c
 
 /// Show the workspace, ask the tray which of its windows are open, and open the list.
 pub fn ask(panel: &mut Panel, id: &str, window: &mut Window, cx: &mut Context<Panel>) {
+    ask_for(panel, id, false, window, cx);
+}
+
+/// `ask`, or with `others`, for the open windows that aren't part of the workspace.
+fn ask_for(panel: &mut Panel, id: &str, others: bool, window: &mut Window, cx: &mut Context<Panel>) {
     let Some(ws) = all(panel).into_iter().find(|w| w.id == id) else { return };
     panel.workspace = Some(ws.id.clone());
     cx.notify();
     let name = ws.name.clone();
-    panel.call("workspace.windows", json!({ "id": ws.id }), window, cx, move |_, result, window, cx| match result {
+    let params = json!({ "id": ws.id, "others": others });
+    panel.call("workspace.windows", params, window, cx, move |_, result, window, cx| match result {
         Ok(answer) => {
             let listed = listed(&answer);
             if listed.windows.is_empty() {
-                window.push_notification(Notification::new().message(format!("Nothing of {name} is open")), cx);
+                let none =
+                    if others { "No other windows are open".into() } else { format!("Nothing of {name} is open") };
+                window.push_notification(Notification::new().message(none), cx);
             } else {
-                open_list((ws.id, name), listed, window, cx);
+                open_list((ws.id, name, others), listed, window, cx);
             }
         }
         Err(e) => window.push_notification(refusal("Seam can't do that", &error_text(&e)), cx),
@@ -165,7 +178,7 @@ pub fn ask(panel: &mut Panel, id: &str, window: &mut Window, cx: &mut Context<Pa
 }
 
 /// The dialog: every window ticked, and "Close n windows" follows the ticks.
-fn open_list((id, name): (String, String), listed: Listed, window: &mut Window, cx: &mut Context<Panel>) {
+fn open_list((id, name, others): (String, String, bool), listed: Listed, window: &mut Window, cx: &mut Context<Panel>) {
     let ticked = Rc::new(RefCell::new(vec![true; listed.windows.len()]));
     let (listed, view) = (Rc::new(listed), cx.entity().downgrade());
     window.open_dialog(cx, move |dialog, _, cx| {
@@ -196,7 +209,11 @@ fn open_list((id, name): (String, String), listed: Listed, window: &mut Window, 
             ok = ok.disabled(true).tooltip("Tick a window to close it");
         }
         let (view, id, name, listed, ticked) = (view.clone(), id.clone(), name.clone(), listed.clone(), ticked.clone());
-        let mut body = div().flex().flex_col().gap(px(tokens::SPACE_12)).child(ui::description(
+        let mut body = div().flex().flex_col().gap(px(tokens::SPACE_12));
+        if others {
+            body = body.child(ui::description(format!("{name} stays open"), p));
+        }
+        body = body.child(ui::description(
             "Each window gets a normal close request, so an app with unsaved work asks you first. Untick a window to keep it open",
             p,
         ));
@@ -206,7 +223,7 @@ fn open_list((id, name): (String, String), listed: Listed, window: &mut Window, 
         }
         dialog
             .w(px(420.))
-            .title(format!("Close {name}?"))
+            .title(if others { "Close other windows?".to_string() } else { format!("Close {name}?") })
             .child(body)
             .footer(
                 DialogFooter::new()
@@ -225,11 +242,12 @@ fn open_list((id, name): (String, String), listed: Listed, window: &mut Window, 
                 }
                 let (id, name) = (id.clone(), name.clone());
                 let _ = view.update(cx, |panel, cx| {
-                    let params = json!({ "id": id, "hwnds": picked });
+                    let params = json!({ "id": id, "hwnds": picked, "others": others });
                     panel.call("workspace.close", params, window, cx, move |_, result, window, cx| match result {
                         Ok(answer) => {
                             let (asked, changed) = (answer["asked"].as_u64(), answer["changed"].as_u64());
-                            let said = closed_note(&name, asked.unwrap_or(0) as usize, changed.unwrap_or(0) as usize);
+                            let of = (!others).then_some(name.as_str());
+                            let said = closed_note(of, asked.unwrap_or(0) as usize, changed.unwrap_or(0) as usize);
                             window.push_notification(Notification::new().message(said), cx);
                         }
                         Err(e) => window.push_notification(refusal("Seam can't do that", &error_text(&e)), cx),
@@ -240,15 +258,16 @@ fn open_list((id, name): (String, String), listed: Listed, window: &mut Window, 
     });
 }
 
-/// The two items of the more menu. With none of the windows open they are dimmed, saying why.
+/// The close and minimize items of the more menu. With none of the windows open, the two for
+/// the workspace's own are dimmed, saying why.
 pub(super) fn menu_items(
     menu: gpui_kit::component::menu::PopupMenu,
     view: &WeakEntity<Panel>,
     ws: &Workspace,
     open: bool,
 ) -> gpui_kit::component::menu::PopupMenu {
-    let (minimizing, closing) = (view.clone(), view.clone());
-    let (to_minimize, id) = (ws.clone(), ws.id.clone());
+    let (minimizing, closing, rest) = (view.clone(), view.clone(), view.clone());
+    let (to_minimize, id, kept) = (ws.clone(), ws.id.clone(), ws.id.clone());
     let item = |label: &'static str, key: &'static str| {
         let none = "None of its windows are open";
         PopupMenuItem::element(move |_, _| {
@@ -269,6 +288,10 @@ pub(super) fn menu_items(
         .item(item("Close this workspace…", "close-workspace").on_click(move |_, window, cx| {
             let id = id.clone();
             let _ = closing.update(cx, |panel, cx| ask(panel, &id, window, cx));
+        }))
+        .item(PopupMenuItem::new("Close other windows…").on_click(move |_, window, cx| {
+            let id = kept.clone();
+            let _ = rest.update(cx, |panel, cx| ask_for(panel, &id, true, window, cx));
         }))
 }
 
@@ -316,9 +339,16 @@ mod tests {
 
     #[test]
     fn the_result_says_what_changed() {
-        assert_eq!(closed_note("Coding", 4, 0), "Asked 4 windows of Coding to close");
-        assert_eq!(closed_note("Coding", 3, 1), "Asked 3 windows of Coding to close. 1 had changed, so Seam left it");
-        assert_eq!(closed_note("Coding", 1, 2), "Asked 1 window of Coding to close. 2 had changed, so Seam left them");
+        assert_eq!(closed_note(Some("Coding"), 4, 0), "Asked 4 windows of Coding to close");
+        assert_eq!(
+            closed_note(Some("Coding"), 3, 1),
+            "Asked 3 windows of Coding to close. 1 had changed, so Seam left it"
+        );
+        assert_eq!(
+            closed_note(Some("Coding"), 1, 2),
+            "Asked 1 window of Coding to close. 2 had changed, so Seam left them"
+        );
+        assert_eq!(closed_note(None, 3, 1), "Asked 3 windows to close. 1 had changed, so Seam left it");
         assert_eq!(minimized_note("Coding", 1), "Minimized 1 window of Coding");
     }
 }

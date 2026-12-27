@@ -1,8 +1,10 @@
-//! Which windows "Close this workspace" and "Minimize this workspace" take (D701, D702).
+//! Which windows "Close this workspace" and "Minimize this workspace" take (D701, D702), and
+//! which "Close other windows" takes.
 //! Pure, so the tray's worker and the tests agree.
 
-use super::Rule;
+use super::{Bound, Candidate, Rule, assign_bound_all};
 use crate::winutil::{PIN_STICKY, PIN_TOP};
+use std::collections::HashSet;
 
 /// Why a window the workspace has open is left alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +37,40 @@ pub type Taken = (usize, isize);
 /// A window kept, with its row and why.
 pub type Kept = (usize, isize, Why);
 
+/// Why a window with these pin bits and rights is left alone, if it is.
+fn why_kept(pin: usize, elevated: bool) -> Option<Why> {
+    if pin & PIN_STICKY != 0 {
+        Some(Why::Sticky)
+    } else if pin & PIN_TOP != 0 {
+        Some(Why::Pinned)
+    } else {
+        elevated.then_some(Why::Elevated)
+    }
+}
+
+/// The other windows, split like `sort_out`'s: every one of `wins` that no row matches, a row
+/// that is off included, and that no workspace in use elsewhere holds (`held`). `bound` and
+/// `elsewhere` are what `assign_bound` takes.
+pub fn others(
+    rows: &[Rule],
+    wins: &[Candidate],
+    held: &HashSet<isize>,
+    (bound, elsewhere): (&[Option<Bound>], &HashSet<isize>),
+    facts: &[Fact],
+) -> (Vec<isize>, Vec<(isize, Why)>) {
+    let free: Vec<Candidate> = wins.iter().filter(|w| !held.contains(&w.hwnd)).cloned().collect();
+    let mine: HashSet<isize> = assign_bound_all(rows, &free, bound, elsewhere).into_iter().flatten().collect();
+    let (mut take, mut kept) = (Vec::new(), Vec::new());
+    for hwnd in free.iter().map(|w| w.hwnd).filter(|h| !mine.contains(h)) {
+        let Some(&(_, pin, elevated)) = facts.iter().find(|f| f.0 == hwnd) else { continue };
+        match why_kept(pin, elevated) {
+            Some(why) => kept.push((hwnd, why)),
+            None => take.push(hwnd),
+        }
+    }
+    (take, kept)
+}
+
 /// The windows matched to the rows, split into the ones taken and the ones kept, each with
 /// its row. A row that is off takes nothing, and a window with any pin bit is never taken,
 /// whatever "Pins stay on switch" says.
@@ -43,14 +79,7 @@ pub fn sort_out(rows: &[Rule], matched: &[Option<isize>], facts: &[Fact]) -> (Ve
     for (row, _) in rows.iter().enumerate().filter(|(_, r)| !r.off) {
         let Some(hwnd) = matched.get(row).copied().flatten() else { continue };
         let Some(&(_, pin, elevated)) = facts.iter().find(|f| f.0 == hwnd) else { continue };
-        let why = if pin & PIN_STICKY != 0 {
-            Some(Why::Sticky)
-        } else if pin & PIN_TOP != 0 {
-            Some(Why::Pinned)
-        } else {
-            elevated.then_some(Why::Elevated)
-        };
-        match why {
+        match why_kept(pin, elevated) {
             Some(why) => kept.push((row, hwnd, why)),
             None => take.push((row, hwnd)),
         }
@@ -127,6 +156,57 @@ mod tests {
         let (take, kept) = sort_out(&rows, &[Some(1), Some(2)], &plain(&[1, 2]));
         assert_eq!(take, [(1, 2)]);
         assert!(kept.is_empty());
+    }
+
+    fn pick_others(
+        rows: &[Rule],
+        wins: &[Candidate],
+        held: &[isize],
+        facts: &[Fact],
+    ) -> (Vec<isize>, Vec<(isize, Why)>) {
+        let held = held.iter().copied().collect();
+        others(rows, wins, &held, (&[], &HashSet::new()), facts)
+    }
+
+    #[test]
+    fn others_are_what_no_row_matches_off_rows_included() {
+        let rows = [rule("chrome.exe", ""), Rule { off: true, ..rule("b.exe", "") }];
+        let wins = [
+            win(1, "chrome.exe", "one", 0),
+            win(2, "chrome.exe", "two", 1),
+            win(3, "b.exe", "", 2),
+            win(4, "c.exe", "", 3),
+        ];
+        let (take, kept) = pick_others(&rows, &wins, &[], &plain(&[1, 2, 3, 4]));
+        // The second window of a listed app is listed; the rows' own, an off row's too, are not.
+        assert_eq!(take, [2, 4]);
+        assert!(kept.is_empty());
+    }
+
+    #[test]
+    fn others_skip_held_windows_and_keep_pinned_and_elevated_ones() {
+        let wins: Vec<Candidate> = (1..=5).map(|h| win(h, "a.exe", "", h as usize)).collect();
+        let facts = [(1, 0, false), (2, PIN_TOP, false), (3, PIN_STICKY, false), (4, 0, true), (5, 0, false)];
+        let (take, kept) = pick_others(&[], &wins, &[5], &facts);
+        assert_eq!(take, [1]);
+        assert_eq!(kept, [(2, Why::Pinned), (3, Why::Sticky), (4, Why::Elevated)]);
+    }
+
+    #[test]
+    fn an_app_left_alone_never_reaches_the_pick() {
+        use crate::classify::{Verdict, WindowFacts, classify};
+        use crate::zones::Rect;
+        let seen = WindowFacts {
+            title_len: 4,
+            visible: true,
+            root_owner_is_self: true,
+            rect: Rect { x: 0, y: 0, w: 800, h: 600 },
+            on_any_screen: true,
+            exe_name: "keep.exe".into(),
+            ..WindowFacts::default()
+        };
+        assert_eq!(classify(&seen, &|_| false), Verdict::Capture);
+        assert_eq!(classify(&seen, &|exe| exe == "keep.exe"), Verdict::Skip("never include"));
     }
 
     #[test]

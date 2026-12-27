@@ -650,6 +650,12 @@ const ENTRIES: &[Entry] = &[
     entry(Page::Workspaces, "Other windows", "Close asks each app first, so it can save", "close minimize leave"),
     entry(
         Page::Workspaces,
+        "Close other windows",
+        "Lists the open windows outside the workspace, then asks each to close",
+        "close rest others quit clean up",
+    ),
+    entry(
+        Page::Workspaces,
         "Set screens when switching",
         "Off leaves screens as they are",
         "display settings resolution refresh rate hdr brightness color profile monitor profile",

@@ -769,7 +769,7 @@ pub fn keycaps(combo: &str, conflict: bool, p: Palette) -> Div {
             "Right" => "→",
             "Up" => "↑",
             "Down" => "↓",
-            other => other,
+            other => seam::hotkey::key_name(other),
         };
         let edge = if conflict { p.negative } else { p.hairline_strong };
         caps = caps.child(

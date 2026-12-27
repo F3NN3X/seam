@@ -477,7 +477,7 @@ Subscribe with `events.subscribe` and a list of topics. An event belongs to the 
 | `restart_apps` | Windows' "Restart apps" sign-in option was on when Seam last looked |
 | `windows_cursor_easing` | Windows' "Ease cursor movement between displays": `true`, `false`, or `null` on a Windows without the setting. Read from `CursorDeadzoneJumpingSetting` under `HKCU\Control Panel\Cursors` (see the [FAQ](faq.md)) |
 | `windows_hide_pointer_typing` | Windows' "Hide pointer while typing": `true`, `false`, or `null` if Windows wouldn't say. Read with `SPI_GETMOUSEVANISH` when the state was last published, so a change made in Windows shows after the next state change |
-| `hotkey_errors` | Shortcuts Seam couldn't register because another app holds them. `action` names the shortcut and `combo` is its keys |
+| `hotkey_errors` | Shortcuts Seam couldn't register because another app holds them, or, for one on a mouse button, because another of Seam's has it. `action` names the shortcut and `combo` is its keys |
 | `last_align` | The result of the last change to Windows' arrangement, `{ok, message}`, or `null` |
 | `update` | An update waiting to install, `{available, ready}`, or `null`. `ready` means it is downloaded and checked |
 | `clients` | The names of the connected API clients. The settings window shows as `panel`, and an assistant's `seam-mcp.exe` as `seam-mcp (<assistant>)` |

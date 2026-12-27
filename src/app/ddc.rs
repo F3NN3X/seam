@@ -698,7 +698,8 @@ pub(super) fn displays_off() {
     }
     log::info!("displays: turning off");
     let spawned = std::thread::Builder::new().name("seam-displays-off".into()).spawn(|| {
-        let held = || (1..=0xFE).any(|vk| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0);
+        let held =
+            || mousewatch::shortcut_held() || (1..=0xFE).any(|vk| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0);
         let start = Instant::now();
         while held() && start.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(50));

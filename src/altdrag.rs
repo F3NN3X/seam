@@ -76,7 +76,7 @@ static WANTED: AtomicU64 = AtomicU64::new(0);
 static OPEN: AtomicU32 = AtomicU32::new(0);
 /// The newest hook's worker, or 0.
 static WORKER: AtomicU32 = AtomicU32::new(0);
-/// A hook owes a release, so quitting waits a moment for it.
+/// A hook owes a release, so quitting waits a moment for it and no mouse shortcut runs.
 static OWING: AtomicBool = AtomicBool::new(false);
 /// By process id and creation time, oldest first: whether Seam may move its windows
 /// (not Seam's, not an administrator's, not excluded). Neither changes in a process's
@@ -238,6 +238,11 @@ pub fn shutdown() {
     while OWING.load(Ordering::SeqCst) && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// A drag is going on, from its press until its release.
+pub fn dragging() -> bool {
+    OWING.load(Ordering::Relaxed)
 }
 
 /// The hook couldn't go in, or was lost: the next change of settings tries again.

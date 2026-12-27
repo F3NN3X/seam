@@ -193,7 +193,8 @@ pub(super) fn wanted_hotkeys(app: &App) -> Vec<(i32, String, Option<String>)> {
     wanted
 }
 
-/// Register the shortcuts that changed. Windows refuses one another app holds.
+/// Register the shortcuts that changed. Windows refuses one another app holds. One on a mouse button goes to
+/// the pointer hook, which refuses one another shortcut holds.
 pub(super) fn apply_hotkeys(app: &mut App) {
     let mut wanted = wanted_hotkeys(app);
     // Standing by, the keys go back to the app in front. A paused Seam keeps the one that resumes it.
@@ -207,15 +208,21 @@ pub(super) fn apply_hotkeys(app: &mut App) {
             let _ = UnregisterHotKey(Some(app.hwnd), *id);
         }
     }
+    let mut mouse = mousewatch::Shortcuts::default();
     for (id, action, combo) in &wanted {
         let Some(combo) = combo else { continue };
-        let registered = hotkey::parse(combo)
-            .is_some_and(|c| unsafe { RegisterHotKey(Some(app.hwnd), *id, HOT_KEY_MODIFIERS(c.mods), c.vk).is_ok() });
+        let registered = hotkey::parse(combo).is_some_and(|c| {
+            if c.is_mouse() {
+                return mouse.add(c, *id);
+            }
+            unsafe { RegisterHotKey(Some(app.hwnd), *id, HOT_KEY_MODIFIERS(c.mods), c.vk).is_ok() }
+        });
         if !registered {
             log::info!("hotkey {action} not registered: {combo}");
             app.hotkey_errors.push(HotkeyError { action: action.clone(), combo: combo.clone() });
         }
     }
+    mousewatch::set_shortcuts(app.hwnd.0 as isize, &mouse);
     app.bound = wanted;
 }
 

@@ -126,7 +126,10 @@ impl Item {
         if query.is_empty() || self.title.to_lowercase().contains(&query) {
             return true;
         }
-        let keys: Vec<String> = self.combo.iter().flat_map(|c| c.split('+')).map(str::to_lowercase).collect();
+        let mut keys: Vec<String> = self.combo.iter().flat_map(|c| c.split('+')).map(str::to_lowercase).collect();
+        // A mouse button is found by the words the page shows for it too.
+        let names: Vec<String> = keys.iter().map(|k| seam::hotkey::key_name(k).to_lowercase()).collect();
+        keys.extend(names.iter().flat_map(|n| n.split(' ')).map(String::from));
         let words: Vec<&str> = query.split(|c: char| c.is_whitespace() || c == '+').filter(|w| !w.is_empty()).collect();
         !keys.is_empty() && !words.is_empty() && words.iter().all(|w| keys.iter().any(|k| k == w))
     }
@@ -289,6 +292,15 @@ mod tests {
         assert!(!it.matches("alt k"));
         assert!(!item("Spotlight", None).matches("alt"));
         assert!(it.matches(""));
+    }
+
+    #[test]
+    fn a_mouse_button_is_found_as_the_page_shows_it() {
+        let it = item("Spotlight", Some("Ctrl+Alt+Mouse4"));
+        assert!(it.matches("mouse 4"));
+        assert!(it.matches("ctrl+mouse4"));
+        assert!(!it.matches("mouse 5"));
+        assert!(item("Spotlight", Some("Alt+MiddleMouse")).matches("middle mouse"));
     }
 
     #[test]

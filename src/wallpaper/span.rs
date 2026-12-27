@@ -42,8 +42,8 @@ pub struct Cut {
 
 /// Where each screen stands (D804), `None` for one the walk from the primary doesn't reach, which is
 /// left out. `gap_mm` is the space between screens that meet, in the physical layout only. Lined up:
-/// the physical layout, as the Displays map draws it, so a screen that doesn't report its size has
-/// the map's 96 dpi guess. Not lined up: Windows' pixels.
+/// the physical layout, as the Displays map draws it, so a screen that doesn't report its size has the
+/// size Line Up gives it. Not lined up: Windows' pixels.
 pub fn span_rects(mons: &[Mon], links: &[Link], gap_mm: f64) -> (Vec<Option<RectF>>, Layout) {
     let (placed, reached) = walk(mons, links, gap_mm);
     if !links.is_empty() {

@@ -40,7 +40,7 @@ pub use capture::{
     Added, Joined, add_window, checked_rows, checked_update, join_window, merge_capture, moved_rows, numbered,
     recapture_row, stages, take_window_place, tame_delay, why_not,
 };
-pub use close::{Fact, Why, sort_out, still_ours};
+pub use close::{Fact, Why, others, sort_out, still_ours};
 pub use copy::{
     AfterScreens, CopyError, OfferFacts, after_screens, copy_between, copy_sources, copy_workspaces, map_screens,
     should_offer, sign_in_pending,

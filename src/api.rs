@@ -302,12 +302,15 @@ pub enum Command {
     /// would keep. Never for an assistant.
     WorkspaceWindows {
         id: String,
+        /// The windows that aren't part of the workspace, instead of its own.
+        others: bool,
     },
     /// `workspace.close`: ask these windows to close, the ones a fresh look still matches
     /// to the workspace (D704). Never for an assistant.
     WorkspaceClose {
         id: String,
         hwnds: Vec<isize>,
+        others: bool,
     },
     /// `workspace.minimize`: the workspace in use when `id` is left out, on `screen` when it is
     /// named. Never for an assistant.

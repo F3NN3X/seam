@@ -407,23 +407,27 @@ pub(super) fn run_command(app: &mut App, queued: Queued) {
             }
             return;
         }
-        Command::WorkspaceWindows { id } => {
+        Command::WorkspaceWindows { id, others } => {
             let from = (Some(reply.clone()), client.as_str());
-            if let Some(refusal) = start_close(app, (Some(&id), OnScreen::Unnamed), (Ask::List, Vec::new()), from) {
+            if let Some(refusal) =
+                start_close(app, (Some(&id), OnScreen::Unnamed), (Ask::List, Vec::new(), others), from)
+            {
                 let _ = reply.send(refusal);
             }
             return;
         }
-        Command::WorkspaceClose { id, hwnds } => {
+        Command::WorkspaceClose { id, hwnds, others } => {
             let from = (Some(reply.clone()), client.as_str());
-            if let Some(refusal) = start_close(app, (Some(&id), OnScreen::Unnamed), (Ask::Close, hwnds), from) {
+            if let Some(refusal) = start_close(app, (Some(&id), OnScreen::Unnamed), (Ask::Close, hwnds, others), from) {
                 let _ = reply.send(refusal);
             }
             return;
         }
         Command::WorkspaceMinimize { id, screen } => {
             let from = (Some(reply.clone()), client.as_str());
-            if let Some(refusal) = start_close(app, (id.as_deref(), on(screen)), (Ask::Minimize, Vec::new()), from) {
+            if let Some(refusal) =
+                start_close(app, (id.as_deref(), on(screen)), (Ask::Minimize, Vec::new(), false), from)
+            {
                 let _ = reply.send(refusal);
             }
             return;

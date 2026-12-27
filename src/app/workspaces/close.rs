@@ -3,7 +3,7 @@
 //! never reaches the assistants.
 
 use super::*;
-use crate::switcher::{CloseJob, Done, Owned, Verb};
+use crate::switcher::{CloseJob, Done, Entry, Owned, Verb};
 
 /// What a job running on the worker is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub(in crate::app) struct Closing {
     /// Who asked, for the log.
     client: String,
     ask: Ask,
+    /// The windows outside the workspace, not its own.
+    others: bool,
     ws: Workspace,
 }
 
@@ -32,12 +34,13 @@ pub(in crate::app) struct Minimized {
 }
 
 /// Start listing, closing or minimizing the windows of a workspace of this desk, the one in
-/// use on `on`'s screen when `id` is `None` (D785). Returns an answer only if it can't start;
+/// use on `on`'s screen when `id` is `None` (D785). With `others`, the windows that aren't part
+/// of it instead. Returns an answer only if it can't start;
 /// the worker's end is `closed`.
 pub(in crate::app) fn start_close(
     app: &mut App,
     (id, on): (Option<&str>, OnScreen),
-    (ask, handles): (Ask, Vec<isize>),
+    (ask, handles, others): (Ask, Vec<isize>, bool),
     (reply, client): (Option<Sender<Reply>>, &str),
 ) -> Option<Reply> {
     if app.closing.is_some() || app.capturing.is_some() || crate::switcher::switching() {
@@ -70,8 +73,9 @@ pub(in crate::app) fn start_close(
         verb,
         screens,
         held,
+        others,
     };
-    app.closing = Some(Closing { reply, client: client.to_string(), ask, ws });
+    app.closing = Some(Closing { reply, client: client.to_string(), ask, others, ws });
     if crate::switcher::start_close(job) {
         return None;
     }
@@ -97,7 +101,7 @@ fn reach_of(app: &App, ws: &Workspace) -> (Vec<zones::Rect>, std::collections::H
 
 /// A tray item or a shortcut: say why it did nothing, in a notice.
 pub(in crate::app) fn start_close_here(app: &mut App, title: &str, ask: Ask, on: OnScreen) {
-    if let Some(Err(e)) = start_close(app, (None, on), (ask, Vec::new()), (None, "the tray")) {
+    if let Some(Err(e)) = start_close(app, (None, on), (ask, Vec::new(), false), (None, "the tray")) {
         log::info!("{}: {}", title.to_lowercase(), e.message);
         notify(app, title, &e.message, BalloonAction::None);
     }
@@ -112,7 +116,7 @@ pub(in crate::app) fn closed(app: &mut App) {
 
 fn ended(app: &mut App) {
     let (Some(done), Some(job)) = (crate::switcher::take_done(), app.closing.take()) else { return };
-    let Closing { reply, client, ask, ws } = job;
+    let Closing { reply, client, ask, others, ws } = job;
     let name = &ws.name;
     let answer = match done {
         Done::Listed(owned) => {
@@ -128,8 +132,12 @@ fn ended(app: &mut App) {
             return;
         }
         Done::Closed { asked, changed } => {
-            log::info!("workspace close: {asked} of {} by {}", ws.id, client);
-            api_server::broadcast("workspace.closed", &json!({ "id": ws.id, "asked": asked }));
+            let outside = if others { "outside " } else { "" };
+            log::info!("workspace close: {asked} {outside}of {} by {}", ws.id, client);
+            // The event says the workspace's own windows were asked to close.
+            if !others {
+                api_server::broadcast("workspace.closed", &json!({ "id": ws.id, "asked": asked }));
+            }
             json!({ "asked": asked, "changed": changed })
         }
         Done::Minimized(windows) => {
@@ -158,11 +166,20 @@ fn ended(app: &mut App) {
 
 /// `workspace.windows`: what a close would take and what it would leave.
 fn listed(app: &App, ws: &Workspace, owned: &Owned) -> Value {
-    let screen = |row: usize| app.mons.iter().position(|m| m.id == ws.windows[row].monitor).map(|i| i + 1);
+    // A row's window is listed on the row's screen, one of the other windows where it is.
+    let screen = |e: &Entry| {
+        let on = |m: &Mon| match e.row {
+            Some(row) => m.id == ws.windows[row].monitor,
+            None => e.at.is_some_and(|(x, y)| {
+                (m.rect.left..m.rect.right).contains(&x) && (m.rect.top..m.rect.bottom).contains(&y)
+            }),
+        };
+        app.mons.iter().position(on).map(|i| i + 1)
+    };
     let windows: Vec<Value> = owned
         .take
         .iter()
-        .map(|e| json!({ "hwnd": e.hwnd, "row": e.row, "app": e.app, "title": e.title, "screen": screen(e.row) }))
+        .map(|e| json!({ "hwnd": e.hwnd, "row": e.row, "app": e.app, "title": e.title, "screen": screen(e) }))
         .collect();
     let kept: Vec<Value> =
         owned.kept.iter().map(|(e, why)| json!({ "app": e.app, "title": e.title, "why": why.word() })).collect();

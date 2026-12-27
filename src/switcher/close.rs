@@ -5,11 +5,13 @@
 use super::*;
 use seam::workspace::{Fact, Why};
 
-/// A window of the workspace, with the row that matched it.
+/// A window of the workspace, with the row that matched it, or one of the other windows.
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub hwnd: isize,
-    pub row: usize,
+    /// `None` for one of the other windows, which `at` places instead of a row.
+    pub row: Option<usize>,
+    pub at: Option<(i32, i32)>,
     /// The app, as the workspace table names it.
     pub app: String,
     pub title: String,
@@ -17,7 +19,8 @@ pub struct Entry {
     pub z: usize,
 }
 
-/// The windows a workspace has open: the ones a close or minimize takes, and the ones it keeps.
+/// The windows a close or minimize takes, and the ones it keeps: the workspace's own, or with
+/// `others` all but those.
 #[derive(Clone, Debug, Default)]
 pub struct Owned {
     pub take: Vec<Entry>,
@@ -46,6 +49,8 @@ pub struct CloseJob {
     pub screens: Vec<Rect>,
     /// Windows another workspace holds, never taken.
     pub held: HashSet<isize>,
+    /// Take the windows that aren't part of the workspace instead of its own.
+    pub others: bool,
 }
 
 pub enum Done {
@@ -98,17 +103,22 @@ pub fn take_done() -> Option<Done> {
 
 /// The windows matched to the workspace's rows, one per row, sorted into the ones taken and
 /// the ones kept (D701, D702). A second window of the same app that no row describes isn't here.
-/// Only windows on the job's screens count, and none another workspace holds.
+/// Only windows on the job's screens count, and none another workspace holds. With `others`,
+/// it is every window there that no row matches, a row that is off included.
 fn windows_of(job: &CloseJob, remember: bool) -> Owned {
     let ws = &job.ws;
     let on_screens = |h: isize| {
         job.screens.is_empty()
             || screen_point(hwnd_of(h)).is_some_and(|(x, y)| job.screens.iter().any(|r| r.contains(x, y)))
     };
-    let seen: Vec<Seen> = snapshot_with(&job.exclude, &mut Procs::new(), &mut |_, _| {})
+    let mut seen: Vec<Seen> = snapshot_with(&job.exclude, &mut Procs::new(), &mut |_, _| {})
         .into_iter()
-        .filter(|s| !job.held.contains(&s.cand.hwnd) && on_screens(s.cand.hwnd))
+        .filter(|s| on_screens(s.cand.hwnd))
         .collect();
+    if job.others {
+        return other_windows(job, &seen, remember);
+    }
+    seen.retain(|s| !job.held.contains(&s.cand.hwnd));
     let known: Vec<Candidate> = seen.iter().map(|s| s.cand.clone()).collect();
     let matched = match_reached(ws, &known, remember, &[]);
     let facts: Vec<Fact> = seen.iter().map(|s| (s.cand.hwnd, s.pin, s.elevated)).collect();
@@ -117,7 +127,8 @@ fn windows_of(job: &CloseJob, remember: bool) -> Owned {
         let cand = known.iter().find(|c| c.hwnd == hwnd);
         Entry {
             hwnd,
-            row,
+            row: Some(row),
+            at: None,
             app: app_name(&ws.windows[row]),
             title: cand.map(|c| c.title.clone()).unwrap_or_default(),
             z: cand.map_or(usize::MAX, |c| c.z),
@@ -126,6 +137,28 @@ fn windows_of(job: &CloseJob, remember: bool) -> Owned {
     Owned {
         take: take.into_iter().map(|(row, h)| entry(row, h)).collect(),
         kept: kept.into_iter().map(|(row, h, why)| (entry(row, h), why)).collect(),
+    }
+}
+
+fn other_windows(job: &CloseJob, seen: &[Seen], remember: bool) -> Owned {
+    let known: Vec<Candidate> = seen.iter().map(|s| s.cand.clone()).collect();
+    let facts: Vec<Fact> = seen.iter().map(|s| (s.cand.hwnd, s.pin, s.elevated)).collect();
+    let (bound, elsewhere) = bindings(&job.ws, remember);
+    let (take, kept) = workspace::others(&job.ws.windows, &known, &job.held, (&bound, &elsewhere), &facts);
+    let entry = |hwnd: isize| {
+        let cand = known.iter().find(|c| c.hwnd == hwnd);
+        Entry {
+            hwnd,
+            row: None,
+            at: screen_point(hwnd_of(hwnd)),
+            app: cand.map(|c| seam::workspace::report::app_name(&c.exe, &c.title)).unwrap_or_default(),
+            title: cand.map(|c| c.title.clone()).unwrap_or_default(),
+            z: cand.map_or(usize::MAX, |c| c.z),
+        }
+    };
+    Owned {
+        take: take.into_iter().map(entry).collect(),
+        kept: kept.into_iter().map(|(h, why)| (entry(h), why)).collect(),
     }
 }
 

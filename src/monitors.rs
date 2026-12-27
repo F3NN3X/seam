@@ -147,8 +147,8 @@ pub fn enumerate() -> Vec<Mon> {
                 .map(|(_, path, name)| (path.clone(), name.clone()))
                 .unwrap_or_else(|| (gdi.clone(), String::new()));
             let (mut dx, mut dy) = (0u32, 0u32);
-            let raw_dpi = if GetDpiForMonitor(h, MDT_RAW_DPI, &mut dx, &mut dy).is_ok() && dx > 0 && dy > 0 {
-                (dx as f64 + dy as f64) / 2.0
+            let raw_dpi = if GetDpiForMonitor(h, MDT_RAW_DPI, &mut dx, &mut dy).is_ok() {
+                crate::desk::believable_dpi(dx, dy)
             } else {
                 0.0
             };

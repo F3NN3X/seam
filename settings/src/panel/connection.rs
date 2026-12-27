@@ -213,7 +213,7 @@ impl Panel {
 
     /// Take the tray's state and config. False when the config couldn't be read, and was left as it was.
     fn apply(&mut self, state: State, config: Value) -> bool {
-        let screens_changed = self.state.as_ref().map(|s| &s.desk.sig) != Some(&state.desk.sig);
+        let screens_changed = self.state.as_ref().is_none_or(|now| screens_moved(now, &state));
         let parsed = serde_json::from_value(config).map(|config| self.set_config(config)).is_ok();
         // The tray reads the updater's file and says so in the state.
         if self.state.as_ref().map(|s| &s.update) != Some(&state.update) {
@@ -226,7 +226,7 @@ impl Panel {
             !screens_changed && borders.iter().any(|b| (b.a, b.b) == *pick)
         });
         self.border_pick = picked;
-        // A screen that came, went or changed size leaves the editor's tree meaning
+        // A screen that came, went, moved or changed size leaves the editor's tree meaning
         // something else, so it closes and nothing is saved.
         if !screens_changed {
             self.close_editor_if_screens_moved();
@@ -457,6 +457,18 @@ impl Panel {
 
 type Session = (Client, Receiver<Event>, State, Value);
 
+/// The desk has other screens, or the same ones moved, turned or changed resolution. Either way
+/// what the window read from Windows is out of date.
+fn screens_moved(before: &State, now: &State) -> bool {
+    before.desk.sig != now.desk.sig
+        || before.screens.len() != now.screens.len()
+        || before
+            .screens
+            .iter()
+            .zip(&now.screens)
+            .any(|(a, b)| (&a.id, a.rect, a.primary) != (&b.id, b.rect, b.primary))
+}
+
 /// The events the window follows. `display` carries whether a change waits to be kept.
 const TOPICS: &[&str] = &["state", "desk", "workspace", "update", "lineup", "panel", "config", "wallpaper", "display"];
 
@@ -475,8 +487,39 @@ fn next_event(events: &Mutex<Receiver<Event>>) -> Option<Event> {
 
 #[cfg(test)]
 mod tests {
-    use super::TOPICS;
+    use super::{TOPICS, screens_moved};
     use seam::api::topic_of;
+    use seam::state::{Screen, ScreenRect, State};
+
+    fn state(sig: &str, rects: &[(&str, i32, i32)]) -> State {
+        let screen = |(i, &(id, x, w)): (usize, &(&str, i32, i32))| Screen {
+            number: i as u32 + 1,
+            id: id.into(),
+            name: id.into(),
+            primary: i == 0,
+            rect: ScreenRect { x, y: 0, w, h: 1080 },
+            layout: None,
+            workspace: None,
+        };
+        let mut state = State { screens: rects.iter().enumerate().map(screen).collect(), ..State::default() };
+        state.desk.sig = sig.into();
+        state
+    }
+
+    #[test]
+    fn screens_that_move_on_the_same_desk_are_read_again() {
+        let before = state("a|b", &[("a", 0, 1920), ("b", 1920, 1920)]);
+        assert!(!screens_moved(&before, &before));
+        // Moved, turned or another resolution, and renumbered because of it.
+        assert!(screens_moved(&before, &state("a|b", &[("a", 0, 1920), ("b", -1920, 1920)])));
+        assert!(screens_moved(&before, &state("a|b", &[("a", 0, 1920), ("b", 1920, 1080)])));
+        assert!(screens_moved(&before, &state("a|b", &[("b", 1920, 1920), ("a", 0, 1920)])));
+        assert!(screens_moved(&before, &state("a|c", &[("a", 0, 1920), ("b", 1920, 1920)])));
+        // What else is in the state isn't about where the screens are.
+        let mut renamed = before.clone();
+        renamed.screens[0].layout = Some("halves".into());
+        assert!(!screens_moved(&before, &renamed));
+    }
 
     #[test]
     fn the_window_gets_the_events_it_handles() {

@@ -23,6 +23,9 @@ impl Engine {
         // It may have closed, minimized or maximized since the worker looked.
         let h = hwnd_of(a.hwnd);
         if !unsafe { IsWindow(Some(h)) }.as_bool() || winutil::is_minimized(h) || winutil::is_maximized(h) {
+            if !a.restored && winutil::is_minimized(h) {
+                crate::tiler::missed(a.hwnd);
+            }
             return;
         }
         // It just showed, so its desktop is the one in front.

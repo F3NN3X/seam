@@ -15,7 +15,7 @@ use seam::desk::{self, Mon};
 use seam::direction::{self, Dir, Found, Screen};
 use seam::layout::Link;
 use seam::winutil;
-use seam::zones::{self, Rect, ZoneLayout};
+use seam::zones::{self, Node, Rect, ZoneLayout};
 use serde_json::json;
 use std::sync::mpsc::Sender;
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -103,6 +103,21 @@ struct Planned {
     reply: Option<Sender<Reply>>,
     /// When the worker finished it.
     at: Instant,
+    /// The zones of each screen as the command found them, which the moves are numbered by.
+    zones: Vec<(String, Node)>,
+}
+
+impl Planned {
+    /// A tiled screen it moves windows on has other tiles now: a window opened or closed
+    /// while the worker was at it.
+    fn outdated(&self) -> bool {
+        let to = self.list.iter().filter_map(|p| p.zone.as_ref()).map(|(screen, ..)| screen);
+        let mut to = to.chain(self.layout.iter().map(|(screen, ..)| screen));
+        to.any(|screen| {
+            let then = self.zones.iter().find(|(id, _)| id == screen);
+            then.zip(snap::tiled_layout(screen)).is_some_and(|((_, then), now)| *then != now.tree)
+        })
+    }
 }
 
 static SLOT: Mutex<Option<Job>> = Mutex::new(None);
@@ -173,6 +188,11 @@ pub fn planned(mut save: impl FnMut(&str, ZoneLayout, bool) -> bool) -> Option<R
     }
     let note = NOTE.lock().unwrap_or_else(|e| e.into_inner()).take();
     let Some(mut plan) = PLANNED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return note.map(Err) };
+    if plan.outdated() {
+        log::info!("window control: a tiled screen changed meanwhile, so the command is dropped");
+        answer(plan.reply, Err(RpcError::new(api::BUSY, "A window opened or closed meanwhile, try again")));
+        return note.map(Err);
+    }
     // Save from windows saves even on a tiled screen: it is how its arrangement becomes a layout.
     let tiled = plan
         .layout
@@ -297,7 +317,9 @@ fn work() {
             Ok(None) => answer(reply, Ok(json!({ "ok": true }))),
             Ok(Some((list, layout, tile, fresh))) => {
                 let together = matches!(job.task, Task::Rotate(..) | Task::RotateScreens(..) | Task::Reset(_));
-                let plan = Planned { list, layout, tile, together, fresh, reply, at: Instant::now() };
+                let found = job.mons.iter().zip(&job.layouts);
+                let zones = found.filter_map(|(m, l)| Some((m.id.clone(), l.as_ref()?.tree.clone()))).collect();
+                let plan = Planned { list, layout, tile, together, fresh, reply, at: Instant::now(), zones };
                 let earlier = PLANNED.lock().unwrap_or_else(|e| e.into_inner()).replace(plan);
                 if let Some(earlier) = earlier {
                     replaced(earlier.reply);

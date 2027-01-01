@@ -87,6 +87,8 @@ static EXCLUDE: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static TILED: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
 /// Of those, the windows resting minimized, which a restore tiles again whatever their stamp.
 static RESTING: Mutex<Option<HashSet<isize>>> = Mutex::new(None);
+/// Windows that were minimized just as they were to be tiled. Restored, they arrive as new.
+static MISSED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 /// The shell's virtual desktop manager was there when the worker started.
 static DESKTOPS: AtomicBool = AtomicBool::new(false);
@@ -115,6 +117,19 @@ fn is_resting(hwnd: isize) -> bool {
     RESTING.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|set| set.contains(&hwnd))
 }
 
+/// A window that was to be tiled is minimized, so it is tiled once it is back.
+pub fn missed(hwnd: isize) {
+    let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
+    // Closed since.
+    missed.retain(|h| unsafe { IsWindow(Some(hwnd_of(*h))) }.as_bool());
+    missed.push(hwnd);
+}
+
+fn take_missed(hwnd: isize) -> bool {
+    let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
+    missed.extract_if(.., |h| *h == hwnd).count() > 0
+}
+
 /// Whether a window is tiled. Cheap, for the seam-wm thread's every close and minimize.
 pub fn is_tiled(hwnd: isize) -> bool {
     TILED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|set| set.contains(&hwnd))
@@ -132,7 +147,8 @@ pub fn restored(hwnd: isize) {
     if !ON.load(Ordering::SeqCst) {
         return;
     }
-    let _ = send(Job::Arrived { hwnd, restored: true, asked: false });
+    let restored = !take_missed(hwnd);
+    let _ = send(Job::Arrived { hwnd, restored, asked: false });
 }
 
 /// "Float or tile this window" asked to tile it.
@@ -286,10 +302,15 @@ fn work(jobs: Receiver<Job>) {
                 Job::Arrived { hwnd, restored, asked } => match arrival(&mut desktops, hwnd, restored, asked) {
                     Ok(a) => events.push(Event::Arrived(a)),
                     Err(why) if asked => events.push(Event::Refused(why)),
-                    Err(why) if log::enabled() => {
-                        log::info!("tiling: {} floats ({why})", winutil::exe_name(hwnd_of(hwnd)).unwrap_or_default())
+                    Err(why) => {
+                        if !restored && winutil::is_minimized(hwnd_of(hwnd)) {
+                            missed(hwnd);
+                        }
+                        if log::enabled() {
+                            let app = winutil::exe_name(hwnd_of(hwnd)).unwrap_or_default();
+                            log::info!("tiling: {app} floats ({why})");
+                        }
                     }
-                    Err(_) => {}
                 },
                 Job::Left { hwnd, minimized } => events.push(Event::Left { hwnd, minimized }),
                 Job::Foreground(_) => {}

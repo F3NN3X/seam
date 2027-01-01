@@ -214,7 +214,17 @@ impl Engine {
         let stacked: Vec<isize> = t.overflow.iter().map(|(k, _)| *k).filter(same_zone).collect();
         let heir = self.stacks.of(key).and_then(|s| s.members.iter().copied().find(live));
         let heir = heir.or_else(|| stacked.into_iter().find(live))?;
-        Some((heir, t.overflow.iter().find(|(k, _)| *k == heir).map_or((0, 0), |(_, m)| *m)))
+        Some((heir, self.min_of(i, heir)))
+    }
+
+    /// The smallest size of a window that had no tile of its own in tree `i`: one that waited in
+    /// a stack, or one from outside, as far as it is known.
+    pub(super) fn min_of(&self, i: usize, key: isize) -> tiling::Min {
+        let waited = self.tiling.trees[i].overflow.iter().find(|(k, _)| *k == key).map(|(_, min)| *min);
+        waited.unwrap_or_else(|| {
+            let h = hwnd_of(key);
+            crate::minsize::cached(h, winutil::monitor_dpi(h))
+        })
     }
 
     /// A window that can't shrink to a share joins `onto`'s stack, in its zone.

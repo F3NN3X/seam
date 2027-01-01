@@ -154,7 +154,10 @@ impl Engine {
                 old.tiles.iter().map(|t| t.hwnd.filter(|h| n == old.tiles.len() && resting(*h))).collect();
             let olds: Vec<Option<isize>> = old.tiles.iter().map(|t| t.hwnd).collect();
             let holders = tiling::holders(n, &olds, &kept, &held);
-            let min_of = |k: isize| old.tiles.iter().find(|t| t.hwnd == Some(k)).map_or((0, 0), |t| t.min);
+            let min_of = |k: isize| {
+                let tile = old.tiles.iter().find(|t| t.hwnd == Some(k)).map(|t| t.min);
+                tile.unwrap_or_else(|| self.min_of(i, k))
+            };
             let tiles: Vec<tiling::Tile> =
                 holders.iter().map(|h| tiling::Tile { hwnd: *h, min: h.map_or((0, 0), min_of) }).collect();
             let stacked: HashSet<isize> =

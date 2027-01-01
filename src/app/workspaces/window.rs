@@ -32,12 +32,26 @@ pub(in crate::app) fn start_window(app: &App, verb: WindowVerb, dir: Dir, reply:
         }
         return;
     }
+    // A tile trades places with the next one. With none that way, the window leaves its screen.
+    if verb != WindowVerb::Focus && app.cfg.zones.enabled {
+        let desk = seam::direction::desk_screens(&app.mons, &app.links);
+        if let Some(traded) = snap::tiling_trade(unsafe { GetForegroundWindow() }, dir, verb == WindowVerb::Swap, &desk)
+        {
+            if let Err(why) = &traded {
+                log::info!("window {verb:?} {}: {why}", dir.name());
+            }
+            if let Some(tx) = reply {
+                let _ = tx.send(traded.map_or_else(refused, |()| Ok(json!({ "ok": true }))));
+            }
+            return;
+        }
+    }
     queue_window(app, wincontrol::Task::Window(verb, dir), Vec::new(), reply);
 }
 
 /// Queue grow, shrink or Priority for the focused window's group of zones.
 pub(in crate::app) fn start_group(app: &App, verb: GroupVerb, reply: Option<Sender<Reply>>) {
-    if let Some(why) = aside(app) {
+    if let Some(why) = aside(app).or_else(|| strip_refusal(unsafe { GetForegroundWindow() })) {
         log::info!("window {verb:?}: {why}");
         if let Some(tx) = reply {
             let _ = tx.send(refused(why));
@@ -47,6 +61,21 @@ pub(in crate::app) fn start_group(app: &App, verb: GroupVerb, reply: Option<Send
     queue_window(app, wincontrol::Task::Group(verb), snap::zoned(), reply);
 }
 
+/// Why a command that sizes a group of zones does nothing for a window on a Scrolling strip.
+pub(in crate::app) fn strip_refusal(hwnd: HWND) -> Option<String> {
+    snap::on_strip(hwnd).then(|| "Scrolling has its own key for that: Column width".into())
+}
+
+/// Each screen's zones as window control takes them: a tiled screen's tiles, or the layout saved for it.
+pub(in crate::app) fn layouts_now(app: &App) -> Vec<Option<zones::ZoneLayout>> {
+    if !app.cfg.zones.enabled {
+        return vec![None; app.mons.len()];
+    }
+    let desk = app.cfg.desks.get(&app.sig);
+    let saved = |m: &Mon| desk.and_then(|d| d.zones.get(&m.id)).and_then(zones::layout_of);
+    app.mons.iter().map(|m| snap::tiled_layout(&m.id).or_else(|| saved(m))).collect()
+}
+
 pub(in crate::app) fn queue_window(
     app: &App,
     task: wincontrol::Task,
@@ -54,8 +83,13 @@ pub(in crate::app) fn queue_window(
     reply: Option<Sender<Reply>>,
 ) {
     let hwnd = unsafe { GetForegroundWindow() };
-    let desk = app.cfg.desks.get(&app.sig).filter(|_| app.cfg.zones.enabled);
-    let layout = |m: &Mon| desk.and_then(|d| d.zones.get(&m.id)).and_then(zones::layout_of);
+    let mut layouts = layouts_now(app);
+    if matches!(task, wincontrol::Task::Window(..)) {
+        // Only tiling fills tiles, so a window moved from or to a tiled screen goes to a free place there.
+        for (layout, _) in layouts.iter_mut().zip(&app.mons).filter(|(_, m)| snap::is_tiled(&m.id)) {
+            *layout = None;
+        }
+    }
     wincontrol::start(wincontrol::Job {
         owner: app.hwnd.0 as isize,
         task,
@@ -64,7 +98,7 @@ pub(in crate::app) fn queue_window(
         members,
         mons: app.mons.clone(),
         links: app.links.clone(),
-        layouts: app.mons.iter().map(layout).collect(),
+        layouts,
         gap: app.cfg.zones.gap,
         exclude: app.cfg.zones.exclude.iter().map(|x| x.to_lowercase()).collect(),
         size_mode: app.cfg.window_size_on_move,

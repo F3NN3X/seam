@@ -202,7 +202,8 @@ impl Engine {
             t.overflow.retain(|(k, _)| stacked.contains(k));
             t.tree = tree;
             // Scrolling: the view's columns follow the drag, and the strip settles around them.
-            if close || t.strip.is_some() {
+            // A swap can put a big window in a small tile, which the others then make room for.
+            if close || t.strip.is_some() || self.tiled_tight(i) {
                 self.tiled_unstack(i);
                 self.tiled_apply(i);
             }

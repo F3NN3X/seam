@@ -16,13 +16,13 @@ pub struct Turned {
     pub left: usize,
     /// Each window that moved, and the ones stacked with it, for Undo.
     pub back: Vec<Back>,
-    /// A reset's tree before it, which Undo puts back.
+    /// The splits before and after, when it changed them, for Undo to put back.
     pub tree: Option<(Node, Node)>,
 }
 
 /// A window Seam's zone path leaves where it is, which the one rule doesn't know of: pinned
 /// or sticky, on top, or an administrator's.
-fn pinned(key: isize, exclude: &[String]) -> bool {
+pub(super) fn pinned(key: isize, exclude: &[String]) -> bool {
     let h = hwnd_of(key);
     winutil::pin_bits(h) != 0 || crate::wincontrol::tile::topmost(h) || crate::wincontrol::movable(h, exclude).is_err()
 }
@@ -70,18 +70,27 @@ impl Engine {
         if moves.is_empty() {
             return Err("Nothing to rotate here".into());
         }
-        let mut tiles = tree.tiles.clone();
+        let was = tree.layout();
+        let mut turned = tree.clone();
+        for (key, to) in &moves {
+            let Some(from) = tree.zone_of(*key) else { continue };
+            turned.tiles[*to] = tree.tiles[from];
+        }
+        // A window in a tile too small for it gets room there, so its size isn't the tile's.
+        let turned = turned.fitted(work, gap).unwrap_or(turned);
+        let after = turned.rects(work, gap);
         let mut back = Vec::new();
         for (key, to) in &moves {
             let Some(from) = tree.zone_of(*key) else { continue };
-            tiles[*to] = tree.tiles[from];
-            back.extend(self.turn_back(*key, screen, from, rects[from], rects[*to], dpi));
+            back.extend(self.turn_back(*key, screen, from, rects[from], after[*to], dpi));
         }
-        self.tiling.trees[i].tree.tiles = tiles;
+        let now = turned.layout();
+        self.tiling.trees[i].tree = turned;
         let left = held.len() - moves.len();
         log::info!("tiling: rotated {} tiled windows, {left} stayed", moves.len());
         self.tiled_apply(i);
-        Ok(Turned { moved: moves.len(), left, back, tree: None })
+        let tree = (was != now).then_some((was, now));
+        Ok(Turned { moved: moves.len(), left, back, tree })
     }
 
     /// Reset sizes: the tree's splits are even again, and the windows that may move follow.
@@ -91,6 +100,7 @@ impl Engine {
         let movable = self.tiled_check(i);
         let tree = &self.tiling.trees[i].tree;
         let even = tree.evened();
+        let even = even.fitted(work, gap).unwrap_or(even);
         if even == *tree {
             return Err("The splits are even already".into());
         }

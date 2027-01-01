@@ -172,12 +172,16 @@ pub fn planned(mut save: impl FnMut(&str, ZoneLayout, bool) -> bool) -> Option<R
         }
     }
     let note = NOTE.lock().unwrap_or_else(|e| e.into_inner()).take();
-    let Some(plan) = PLANNED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return note.map(Err) };
+    let Some(mut plan) = PLANNED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return note.map(Err) };
     // Save from windows saves even on a tiled screen: it is how its arrangement becomes a layout.
     let tiled = plan
         .layout
         .as_ref()
         .is_some_and(|(screen, layout, _)| plan.fresh.is_none() && snap::tiled_dragged(screen, &layout.tree));
+    if let Some((screen, _, keep)) = plan.layout.as_mut().filter(|_| tiled) {
+        // A second Priority gives tiles their sizes back too.
+        regroup::saved(screen, keep.take());
+    }
     if let Some((screen, layout, keep)) = plan.layout.filter(|_| !tiled) {
         if !save(&screen, layout, plan.fresh.is_some()) {
             answer(plan.reply, Err(RpcError::new(api::BUSY, "The layout couldn't be saved, try again")));

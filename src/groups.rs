@@ -438,6 +438,95 @@ pub fn restore(stash: Stash) -> Node {
     stash.tree
 }
 
+/// Lengths for parts side by side in `len`, each at least its need: a part whose share
+/// is too small gets its need, and the rest share what is left in proportion to their
+/// size now. None when the needs don't fit.
+fn share_out(len: i32, parts: &[(i32, i32)]) -> Option<Vec<i32>> {
+    if parts.iter().map(|(_, need)| i64::from(*need)).sum::<i64>() > i64::from(len) {
+        return None;
+    }
+    let mut out: Vec<Option<i32>> = vec![None; parts.len()];
+    loop {
+        let free = || parts.iter().zip(&out).filter(|(_, o)| o.is_none());
+        let left = len - out.iter().flatten().sum::<i32>();
+        let whole: i64 = free().map(|((size, _), _)| i64::from((*size).max(1))).sum();
+        let share = |size: i32| (i64::from(left) * i64::from(size.max(1)) / whole.max(1)) as i32;
+        let short = free().any(|((size, need), _)| share(*size) < *need);
+        let next: Vec<Option<i32>> = parts
+            .iter()
+            .zip(&out)
+            .map(|((size, need), o)| match o {
+                None if short => (share(*size) < *need).then_some(*need),
+                None => Some(share(*size)),
+                kept => *kept,
+            })
+            .collect();
+        out = next;
+        if !short {
+            break;
+        }
+    }
+    let mut out: Vec<i32> = out.into_iter().flatten().collect();
+    // The pixels rounding left, to the part with the most to spare, which keeps the rest exact.
+    let over = len - out.iter().sum::<i32>();
+    let roomy = (0..out.len()).max_by_key(|i| (out[*i] - parts[*i].1, std::cmp::Reverse(*i)))?;
+    out[roomy] += over;
+    Some(out)
+}
+
+/// The parts a run of splits across the same axis puts side by side: (length, need).
+fn parts(node: &Abs, dir: Dir, (lo, hi): (i32, i32), mins: &[(i32, i32)], out: &mut Vec<(i32, i32)>) {
+    match node {
+        Abs::Split { dir: d, at, a, b, .. } if *d == dir => {
+            parts(a, dir, (lo, *at), mins, out);
+            parts(b, dir, (*at, hi), mins, out);
+        }
+        _ => out.push((hi - lo, need(node, dir, mins))),
+    }
+}
+
+/// Put the dividers of a run where its parts have these lengths. Returns where it ends.
+fn lay(node: &mut Abs, dir: Dir, lo: i32, lengths: &mut impl Iterator<Item = i32>) -> i32 {
+    match node {
+        Abs::Split { dir: d, at, a, b, .. } if *d == dir => {
+            *at = lay(a, dir, lo, lengths);
+            lay(b, dir, *at, lengths)
+        }
+        _ => lo + lengths.next().unwrap_or_default(),
+    }
+}
+
+/// `top` is false inside a run its first split has laid out already.
+fn fit_node(node: &mut Abs, r: Rect, mins: &[(i32, i32)], top: bool) -> Option<()> {
+    let Abs::Split { dir, .. } = node else { return Some(()) };
+    let dir = *dir;
+    if top {
+        let (lo, len) = span_of(r, dir);
+        let mut run = Vec::new();
+        parts(node, dir, (lo, lo + len), mins, &mut run);
+        if run.iter().any(|(size, need)| size < need) {
+            lay(node, dir, lo, &mut share_out(len, &run)?.into_iter());
+        }
+    }
+    let Abs::Split { at, a, b, .. } = node else { return Some(()) };
+    let (ra, rb) = cut(r, dir, *at);
+    let new_run = |n: &Abs| !matches!(n, Abs::Split { dir: d, .. } if *d == dir);
+    let (top_a, top_b) = (new_run(a), new_run(b));
+    fit_node(a, ra, mins, top_a)?;
+    fit_node(b, rb, mins, top_b)
+}
+
+/// The tree with its dividers moved so every leaf has its minimum (`leaf_mins`): the
+/// zones beside one that is too small give it room, each in proportion to its size. A
+/// run of dividers with room stays where it is. None when the minimums don't all fit.
+pub fn fit(tree: &Node, area: Rect, mins: &[(i32, i32)]) -> Option<Node> {
+    let mut abs = build(tree, area, &mut 0);
+    fit_node(&mut abs, area, mins, true)?;
+    let fitted = rebuild(&abs, area);
+    let roomy = |(cell, min): (&Rect, &(i32, i32))| cell.w >= min.0 && cell.h >= min.1;
+    zones::rects(&fitted, area, 0).iter().zip(mins).all(roomy).then_some(fitted)
+}
+
 /// Each leaf's minimum for `solve`: the largest minimum (width, height) of the
 /// visible frames of the windows covering it, plus what the gap takes from it. A
 /// window over several leaves shares its minimum between them in proportion to

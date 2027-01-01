@@ -7,6 +7,12 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 ### Changed
 
 - **Seam's license is now GPL-3.0.** It was MIT before. Seam is still free to use, change and share. If you share a changed version, it has to be under GPL-3.0 too, with its source. Versions up to 0.18.0 stay under MIT
+- **Tiled windows make room for a big one.** A window that couldn't shrink to an even share went into a stack, even when the screen had room for it at its smallest size. The windows beside it now get smaller first, and it stacks only when they can't all fit
+
+### Fixed
+
+- **The window keys work on a tiled screen.** Move, Swap, Grow, Shrink and Give window two thirds of its group went by the layout saved for the screen and not by its tiles, so they did nothing or took the window out of tiling. Move and Swap now trade places with the window in the nearest tile that way
+- **A stack in a tile moves and resizes with it.** When the window the tile was made for was behind another in its stack, the stack stayed where it was after a close, a rotation or a new window
 
 ## [0.18.0] - 2026-12-27
 

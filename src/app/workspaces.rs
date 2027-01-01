@@ -41,8 +41,8 @@ pub(super) use order::move_workspace;
 pub(super) use review::{RowKey, save_preview, start_preview};
 pub(super) use step::{step, step_add};
 pub(super) use window::{
-    aside, other_wm_changed, queue_window, set_spotlight, show_spotlight, start_focus_only, start_group, start_window,
-    window_planned,
+    aside, layouts_now, other_wm_changed, queue_window, set_spotlight, show_spotlight, start_focus_only, start_group,
+    start_window, strip_refusal, window_planned,
 };
 
 /// How a switch was asked for, beyond which workspace. It has no default: each route chooses

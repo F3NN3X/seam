@@ -1,7 +1,8 @@
 //! How small a window can go, for sizing a group of zones. The app is asked with
 //! WM_GETMINMAXINFO, which can wait on it, so only the window-control worker asks,
 //! never the tray's main thread. A window that came out bigger than its zone
-//! counts too, for a while. Kept in memory by program and window class, at 96 dpi.
+//! counts too, for a while. Kept in memory at 96 dpi: what a window answered counts for
+//! that window, and for others of its program and class only until they are asked.
 
 use seam::winutil;
 use seam::zones::Rect;
@@ -21,12 +22,32 @@ const SEEN_FOR: Duration = Duration::from_secs(10 * 60);
 
 type Key = (String, String);
 
-/// By (exe path, window class), the smallest visible frame at 96 dpi: what the app
-/// said, and the latest size the snapping saw with when it saw it.
+/// The smallest visible frame at 96 dpi: what each window said, what the latest window of
+/// each (exe path, window class) said, and the latest size the snapping saw with when it
+/// saw it.
 #[derive(Default)]
 struct Known {
+    own: HashMap<isize, (Key, (i32, i32))>,
     asked: HashMap<Key, (i32, i32)>,
     seen: HashMap<Key, ((i32, i32), Instant)>,
+}
+
+impl Known {
+    fn answered(&mut self, hwnd: isize, key: Key, size: (i32, i32)) {
+        self.asked.insert(key.clone(), size);
+        self.own.insert(hwnd, (key, size));
+    }
+
+    /// What this window said itself. Windows gives a closed window's handle out again, so
+    /// the program and class have to match too.
+    fn own(&self, hwnd: isize, key: &Key) -> Option<(i32, i32)> {
+        self.own.get(&hwnd).filter(|(k, _)| k == key).map(|(_, size)| *size)
+    }
+
+    /// What this window said, or else another one like it.
+    fn like(&self, hwnd: isize, key: &Key) -> Option<(i32, i32)> {
+        self.own(hwnd, key).or_else(|| self.asked.get(key).copied())
+    }
 }
 
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
@@ -51,7 +72,8 @@ fn margins(h: HWND) -> (i32, i32) {
     (scale(w.w - v.w, dpi, 96).max(0), scale(w.h - v.h, dpi, 96).max(0))
 }
 
-/// Ask the app. Its answer is a window rect in its own DPI; 0 means it didn't say.
+/// Ask the app. Its answer is a window rect in its own DPI; 0 means it has no smallest
+/// size of its own, so the system's counts. None when it didn't answer.
 fn ask(h: HWND, margins: (i32, i32)) -> Option<(i32, i32)> {
     let mut info = MINMAXINFO::default();
     let mut result = 0usize;
@@ -67,7 +89,7 @@ fn ask(h: HWND, margins: (i32, i32)) -> Option<(i32, i32)> {
         )
     };
     let (w, ht) = (info.ptMinTrackSize.x, info.ptMinTrackSize.y);
-    if sent.0 == 0 || w <= 0 || ht <= 0 {
+    if sent.0 == 0 {
         return None;
     }
     let dpi = unsafe { GetDpiForWindow(h) }.max(96);
@@ -94,8 +116,8 @@ fn take_seen(known: &mut Known) {
 }
 
 /// The smallest visible frame of `h`, in pixels at `dpi`. Worker only: asking can
-/// wait up to 100 ms on the app. A hung window, or one that doesn't answer, gets
-/// the system's floor this time and is asked again next time.
+/// wait up to 100 ms on the app. A hung window, or one that doesn't answer, gets what
+/// another window like it said, or the system's floor, and is asked again next time.
 pub fn of(h: HWND, dpi: u32) -> (i32, i32) {
     let margins = margins(h);
     let floor = floor(margins);
@@ -103,7 +125,7 @@ pub fn of(h: HWND, dpi: u32) -> (i32, i32) {
     let cached = {
         let mut guard = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
         let known = guard.get_or_insert_with(Known::default);
-        let cached = key.as_ref().and_then(|k| known.asked.get(k)).copied();
+        let cached = key.as_ref().and_then(|k| known.own(h.0 as isize, k));
         drop(guard);
         cached
     };
@@ -117,12 +139,13 @@ pub fn of(h: HWND, dpi: u32) -> (i32, i32) {
     let known = guard.get_or_insert_with(Known::default);
     take_seen(known);
     if let (Some(key), Some(asked), None) = (key.clone(), asked, cached) {
-        known.asked.insert(key, asked);
+        known.answered(h.0 as isize, key, asked);
     }
+    let asked = asked.or_else(|| key.as_ref().and_then(|k| known.like(h.0 as isize, k)));
     let seen = key.and_then(|k| known.seen.get(&k).map(|(size, _)| *size)).unwrap_or_default();
     let at96 = asked.unwrap_or(floor);
     let at96 = (at96.0.max(seen.0), at96.1.max(seen.1));
-    if known.asked.len() > MAX_KEPT || known.seen.len() > MAX_KEPT {
+    if known.own.len() > MAX_KEPT || known.seen.len() > MAX_KEPT {
         *known = Known::default();
     }
     drop(guard);
@@ -136,7 +159,7 @@ pub fn cached(h: HWND, dpi: u32) -> (i32, i32) {
     let key = key(h);
     let mut guard = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     let known = guard.get_or_insert_with(Known::default);
-    let asked = key.as_ref().and_then(|k| known.asked.get(k)).copied().unwrap_or(floor);
+    let asked = key.as_ref().and_then(|k| known.like(h.0 as isize, k)).unwrap_or(floor);
     let seen = key.and_then(|k| known.seen.get(&k).map(|(size, _)| *size)).unwrap_or_default();
     drop(guard);
     (scale(asked.0.max(seen.0), 96, dpi), scale(asked.1.max(seen.1), 96, dpi))
@@ -154,5 +177,24 @@ pub fn observed(h: HWND, got: Rect, target: Rect, slack: i32) {
     let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
     if seen.len() < MAX_KEPT {
         seen.push((h.0 as isize, w, ht, winutil::monitor_dpi(h)));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_window_of_an_app_does_not_set_the_size_of_the_others() {
+        let app: Key = ("app.exe".into(), "Main".into());
+        let mut known = Known::default();
+        known.answered(1, app.clone(), (300, 200));
+        known.answered(2, app.clone(), (1500, 900));
+        assert_eq!(known.own(1, &app), Some((300, 200)));
+        assert_eq!(known.own(2, &app), Some((1500, 900)));
+        assert_eq!(known.own(3, &app), None, "asked itself");
+        assert_eq!(known.like(3, &app), Some((1500, 900)), "until then the latest answer counts");
+        let other: Key = ("other.exe".into(), "Main".into());
+        assert_eq!(known.like(1, &other), None, "the handle went to another app");
     }
 }

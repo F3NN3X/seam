@@ -72,6 +72,7 @@ A stack puts several windows in one zone, one on top, and a key brings the next 
 - **Dragging works as with any zones.** Drop in the middle of a window to swap, or press S to stack. Drop on its edge to split its space. The others fill the place it left. Drag a gap's handle to resize both sides.
 - **It never fights you.** A window you drag away floats where you drop it, and the others fill its space. So does one you move with Win+arrow keys or resize by hand, one its app moves, and one a workspace switch moves: it floats where it is and is never moved back. Saving a workspace floats nothing, and a window you saved in one is tiled again when you restore it after minimizing.
 - **What always floats:** dialogs, small helper windows, windows that can't be resized, apps under **Left alone**, windows a workspace or an app rule places, and apps whose rule on **Where apps open** has **Leave out of smart tiling**.
+- **A pinned window is left where it is.** A window pinned on top is never tiled or moved by tiling. Pin one that has a tile and it floats where it is while the others fill its space, and it gets a tile again when you unpin it. To tile one that is pinned, unpin it first.
 - **Float or tile this window** takes the focused window out of tiling, or puts it back in. It has no key until you set one.
 - **Free all windows**, in the tray menu or on its own shortcut, turns tiling off on that screen and puts every window back where it was before it was tiled. A notification offers Undo for 8 seconds: it turns tiling on again and puts the windows you haven't moved since back in their places.
 - **Put windows back when Seam quits** is a switch under the screen's choice, off by default. With it on, Quit Seam frees every tiled screen on every virtual desktop first, as Free all windows does, and waits up to a second for the windows to move. An update, a restart, a crash, a sign-out or a shutdown keeps the arrangement, the same rule as pins.
@@ -129,7 +130,7 @@ A stack puts several windows in one zone, one on top, and a key brings the next 
 
 ## Pins and borders
 
-- **Pin window on top** keeps the focused window above the others until you press it again.
+- **Pin window on top** keeps the focused window above the others until you press it again. [Smart tiling](#smart-tiling) leaves it where it is.
 - **Keep window out of workspace switches** makes the focused window sticky: a workspace switch never moves, minimizes or closes it, and capture leaves it out.
 - **Focus border**, on the Windows page, colours the border of the window that has focus in your Windows accent colour. It's off until you turn it on, needs Windows 11, and skips windows from apps running as administrator.
 - **Pin border**: a window pinned on top or sticky gets a Seam amber border, which wins over the focus border until you unpin it. Each colour is picked from a list on the Windows page: None, Windows accent or Seam amber, blue, teal, green, red, pink, white or Custom, each with a small dot. **None** leaves that border to the app and Windows, and **Custom** opens a colour picker with a palette, sliders and a hex field.

@@ -107,6 +107,8 @@ pub(super) struct Tiling {
     dropped: Option<Dropped>,
     /// A drop past the strip's column cap floated a window, for the tray's notice.
     capped: bool,
+    /// Windows a pin took out of their tile, which get one again once unpinned.
+    pinned_out: Vec<isize>,
 }
 
 /// What Undo of a drop that closed a place puts back.
@@ -277,6 +279,12 @@ pub fn take_tiling_refused() -> Option<String> {
 /// the desktop in front and its own layout counts.
 pub fn tiled_layout(screen: &str) -> Option<ZoneLayout> {
     with_engine(|e| e.tiled_layout(screen)).flatten()
+}
+
+/// A pin came or went. A tiled window pinned on top floats where it is and the others close
+/// up, and one a pin took out of its tile is tiled again once it is unpinned.
+pub fn tiling_pins() {
+    with_engine(|e| e.tiled_pins());
 }
 
 /// Whether a screen is tiled on the desktop in front.
@@ -573,7 +581,7 @@ impl Engine {
         let h = hwnd_of(key);
         let shown = !hidden.contains(&key);
         Seen {
-            floated: shown && winutil::is_floated(h),
+            floated: shown && (winutil::is_floated(h) || winutil::pinned_on_top(h)),
             moved: shown && !self.moving(key) && (self.tiled_moved(key) || self.parked_moved(key)),
             away: winutil::is_minimized(h) || winutil::is_maximized(h) || winutil::is_cloaked(h),
             gone: gone(key),
@@ -664,6 +672,34 @@ impl Engine {
         tiled
     }
 
+    fn tiled_pins(&mut self) {
+        for i in 0..self.tiling.trees.len() {
+            let pinned: Vec<isize> =
+                self.tiling.trees[i].all().into_iter().filter(|k| winutil::pinned_on_top(hwnd_of(*k))).collect();
+            if pinned.is_empty() {
+                continue;
+            }
+            if !self.here(i) || !self.active() || self.drag.is_some() || crate::switcher::switching() {
+                self.tiling.trees[i].dirty = true;
+                continue;
+            }
+            // One stacked in a tile holds none, so the check below passes over it.
+            for k in pinned {
+                if self.tiling.trees[i].overflow.iter().any(|(o, _)| *o == k) {
+                    self.floated_out(i, k);
+                }
+            }
+            self.tiled_apply(i);
+        }
+        let out = std::mem::take(&mut self.tiling.pinned_out);
+        let (still, free): (Vec<isize>, Vec<isize>) =
+            out.into_iter().partition(|k| winutil::pinned_on_top(hwnd_of(*k)));
+        self.tiling.pinned_out = still;
+        for k in free.into_iter().filter(|k| self.tree_of(*k).is_none()) {
+            crate::tiler::opened(k);
+        }
+    }
+
     /// A window out of tree `i`, its tile gone to a window stacked in it or closed so the
     /// neighbours fill the gap, floats where it is (D562).
     fn floated_out(&mut self, i: usize, key: isize) {
@@ -675,7 +711,12 @@ impl Engine {
         t.offscreen.remove(&key);
         let h = hwnd_of(key);
         winutil::set_tile_stamp(h, 0);
-        winutil::set_floated(h, true);
+        // A pin isn't a float by hand: unpinned, the window is tiled again.
+        if winutil::pinned_on_top(h) && !winutil::is_floated(h) {
+            self.tiling.pinned_out.push(key);
+        } else {
+            winutil::set_floated(h, true);
+        }
         if self.snapped.contains_key(&key) {
             self.unsnap(h, true);
         }

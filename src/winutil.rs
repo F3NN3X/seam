@@ -419,6 +419,11 @@ pub fn pin_bits(h: HWND) -> usize {
     unsafe { GetPropW(h, PIN).0 as usize }
 }
 
+/// Pinned on top by Seam, which smart tiling leaves where it is.
+pub fn pinned_on_top(h: HWND) -> bool {
+    pin_bits(h) & PIN_TOP != 0
+}
+
 /// Replace the pin bits. None at all removes the prop.
 pub fn set_pin_bits(h: HWND, bits: usize) {
     unsafe {

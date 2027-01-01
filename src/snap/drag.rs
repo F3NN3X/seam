@@ -35,7 +35,11 @@ impl Engine {
             }
             return;
         }
-        let geometry = if self.active() { self.geometry() } else { Vec::new() };
+        let mut geometry = if self.active() { self.geometry() } else { Vec::new() };
+        // A window pinned on top is never tiled, so a tiled screen offers it no tile.
+        if winutil::pinned_on_top(hwnd) {
+            geometry.retain(|g| !self.tiling_on(&g.id));
+        }
         let Some(start) = winutil::window_rect(hwnd) else { return };
         if geometry.is_empty() && !self.drags_sized() && !self.beside_on() {
             return;

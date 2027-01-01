@@ -333,7 +333,7 @@ impl Engine {
             let t = &self.tiling.trees[i];
             let onto = self.tile_area(screen).and_then(|(work, ..)| t.tree.largest_window(work));
             if let Some(onto) = onto {
-                self.tiled_stack(i, k, min, onto);
+                self.tiled_stack(i, k, min, onto, true);
             }
         }
         Some(true)

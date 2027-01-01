@@ -364,11 +364,18 @@ impl Engine {
         rest
     }
 
-    /// Whether a window tiling stacked because it has no room is where it was put, though the
-    /// tile is smaller than it can get, so it sticks out.
-    pub(in crate::snap) fn waits_in_tile(&self, key: isize) -> bool {
-        let min = self.tiling.trees.iter().flat_map(|t| &t.overflow).find(|(k, _)| *k == key).map(|(_, min)| *min);
-        min.zip(self.snapped.get(&key))
+    /// Whether a tiled window is where it was put, though its tile is smaller than it can get,
+    /// so it sticks out: one that waits in a stack for room, most often.
+    pub(in crate::snap) fn at_its_smallest(&self, key: isize) -> bool {
+        let of = |t: &Tiled| {
+            let tile = t.tree.tiles.iter().find(|x| x.hwnd == Some(key)).map(|x| x.min);
+            tile.or_else(|| t.overflow.iter().find(|(k, _)| *k == key).map(|(_, min)| *min))
+        };
+        self.tiling
+            .trees
+            .iter()
+            .find_map(of)
+            .zip(self.snapped.get(&key))
             .is_some_and(|(min, s)| winutil::visible_rect(hwnd_of(key)).is_some_and(|now| left_there(now, s.at, min)))
     }
 

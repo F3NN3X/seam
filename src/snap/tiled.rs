@@ -677,7 +677,7 @@ impl Engine {
             let (stood, when) = self.tiling.busy.get(&key)?;
             Some(still_busy(*stood, when.elapsed(), winutil::window_rect(h)?))
         };
-        tiling::moved(now, s.at, winutil::is_resizable(h)) && busy() != Some(true)
+        tiling::moved(now, s.at, winutil::is_resizable(h)) && busy() != Some(true) && !self.at_its_smallest(key)
     }
 
     /// A window stood at `stood` through every retry of its move. Whether it is a tiled one:

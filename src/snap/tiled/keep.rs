@@ -82,7 +82,12 @@ impl Engine {
             };
             for (key, place) in places {
                 // A column out of view goes back to where it was before when Seam quits.
-                let at = t.tree.zone_of(key).and_then(|z| rects.get(z).copied()).or_else(|| self.home_of(t, key));
+                let tile = || t.tree.zone_of(key).and_then(|z| rects.get(z).copied());
+                // While the tree waits to be carried out, the windows are where they were.
+                let at = match self.tiling.marks.get(&key) {
+                    Some((_, was)) if !here || t.dirty => *was,
+                    _ => tile().or_else(|| self.home_of(t, key)),
+                };
                 let mark = |hold| (Mark { family: t.tree.family, tree, hold, place }.pack(), at);
                 marks.insert(key, mark(Hold::Tile));
                 for &m in self.stacks.of(key).map_or(&[][..], |s| &s.members).iter().filter(|m| **m != key) {
@@ -218,12 +223,15 @@ impl Engine {
                 self.tiled_forget(&late);
             }
         }
-        let ids: Vec<u16> = self.tree_ids().into_iter().map(|(id, _)| id).collect();
+        // The trees of every screen that is here, on any desktop: one moved between desktops
+        // while Seam was closed is tiled where it is now.
+        let desktops = |id: &str| self.tiling.config.get(id).map(|c| c.desktops.clone()).unwrap_or_default();
+        let trees = |s: &Screen| desktops(&s.id).into_iter().map(|d| tilemark::tree_id(&s.id, &d)).collect::<Vec<_>>();
+        let here: Vec<u16> = self.screens.iter().flat_map(trees).collect();
         for a in rest {
             // One whose screen is still away waits for it, where Windows left it. After a
             // restart too, when only its mark says it is waiting.
-            let waits =
-                a.mark != 0 && !a.asked && !ids.iter().any(|id| Mark::unpack(a.mark).is_some_and(|m| m.tree == *id));
+            let waits = !a.asked && Mark::unpack(a.mark).is_some_and(|m| !here.contains(&m.tree));
             if waits && self.active() && self.tiling.known {
                 self.tiling.away.entry(a.hwnd).or_insert(Away {
                     before: None,

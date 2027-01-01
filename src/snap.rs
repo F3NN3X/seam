@@ -15,7 +15,7 @@ use seam::zones::{self, Rect, ZoneLayout};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use windows::Win32::Foundation::*;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -66,6 +66,8 @@ pub fn take_blocked_app() -> Option<String> {
     BLOCKED_APP.lock().unwrap_or_else(|e| e.into_inner()).take()
 }
 const TICK_MS: u32 = 16;
+/// How long an app has to say a drag is over once the button is up.
+const DROP_WAIT: Duration = Duration::from_millis(300);
 /// Time for an app to react to a move before the next step.
 const SETTLE_MS: u32 = 120;
 const MAX_SNAPPED: usize = 256;
@@ -140,6 +142,8 @@ struct Drag {
     /// The main mouse button, if it was down when the drag began. A drag started
     /// from the keyboard has none, so it can't be told it ended.
     button: Option<VIRTUAL_KEY>,
+    /// When it was first seen up, while the app hasn't ended the drag.
+    button_up: Option<Instant>,
     geometry: Vec<Placed>,
     /// The zone Span started from.
     anchor: Option<(usize, usize)>,

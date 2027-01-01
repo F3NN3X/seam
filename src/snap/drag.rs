@@ -79,6 +79,7 @@ impl Engine {
             old_zone,
             was_snapped,
             button,
+            button_up: None,
             geometry,
             anchor: None,
             shown: None,
@@ -129,11 +130,17 @@ impl Engine {
             self.drag = Some(drag);
             return;
         }
-        // The end of the drag never arrived, so don't let a drop snap by surprise.
         if drag.button.is_some_and(|b| !held(b)) {
-            self.finish(drag, false);
+            // The button is up before the app says so. When the end of the drag never arrives,
+            // don't let a drop snap by surprise.
+            if drag.button_up.get_or_insert_with(Instant::now).elapsed() < DROP_WAIT {
+                self.drag = Some(drag);
+            } else {
+                self.finish(drag, false);
+            }
             return;
         }
+        drag.button_up = None;
         if drag.phase == Phase::Waiting {
             let hwnd = hwnd_of(drag.hwnd);
             let Some(now) = winutil::window_rect(hwnd) else {

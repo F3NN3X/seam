@@ -15,6 +15,7 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 - **A closed window no longer leaves a hole.** When Windows was quick to close a tiled window, the others sometimes stayed as they were until the next window opened or closed
 - **A window that opens as you resize another no longer upsets the tiles.** Two windows could end up with the same tile and leave another empty. And a window minimized right after it opened, or while it was in a stack, is tiled once you bring it back
 - **A tile dropped on another no longer leaves its old place empty.** Drop a tiled window on another's edge, or stack it with S, and the others fill the space it left. **Undo** puts every window back
+- **A drop no longer misses its zone now and then.** When an app was a moment late to say the drag was over, Seam took it as cancelled and left the window where you let go
 - **A stack in a tile moves and resizes with it.** When the window the tile was made for was behind another in its stack, the stack stayed where it was after a close, a rotation or a new window
 
 ## [0.18.0] - 2026-12-27

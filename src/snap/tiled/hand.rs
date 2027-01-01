@@ -114,7 +114,7 @@ impl Engine {
         if self.tiling.trees.is_empty() && !self.tiling.config.values().any(|c| c.on(&self.tiling.desktop)) {
             return;
         }
-        if self.drag.is_some() || self.pending.is_some() || !self.queued.is_empty() || !self.tiling.known {
+        if self.drag.is_some() || !self.pending.is_empty() || !self.queued.is_empty() || !self.tiling.known {
             return;
         }
         let screens: Vec<(String, Node)> = self
@@ -424,6 +424,7 @@ impl Engine {
     pub(in crate::snap) fn tiling_free_for_quit(&mut self, until: Instant) -> (Vec<(isize, Rect)>, Vec<Freed>) {
         let freed: Vec<Freed> = self.tiling.trees.iter().map(|t| (t.screen.clone(), t.desktop.clone())).collect();
         let landing = freed.iter().flat_map(|(s, d)| self.free_screen(s, d, Some(until)).1).collect();
+        self.finish_placing();
         (landing, freed)
     }
 

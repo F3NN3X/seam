@@ -302,7 +302,7 @@ impl Engine {
 
     /// One window at a time: the next starts when the placement before it is over.
     pub(super) fn refit_pump(&mut self) {
-        while self.pending.is_none() && self.drag.is_none() {
+        while self.pending.is_empty() && self.drag.is_none() {
             let Some(key) = self.refit.queue.pop_front() else { break };
             let moved = self.refit_one(hwnd_of(key));
             if let Some(run) = self.refit.run.as_mut() {
@@ -313,7 +313,7 @@ impl Engine {
                 }
             }
         }
-        if self.pending.is_none() && self.drag.is_none() && self.refit.queue.is_empty() {
+        if self.pending.is_empty() && self.drag.is_none() && self.refit.queue.is_empty() {
             if let Some(run) = self.refit.run.take() {
                 if run.regap {
                     log::info!("zones gap: moved {} of {} windows to the new gap", run.moved, run.found);

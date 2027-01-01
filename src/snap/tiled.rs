@@ -625,10 +625,11 @@ impl Engine {
     }
 
     /// Whether a tiled window isn't where tiling put it. A maximized or minimized one is
-    /// left alone, and so is one the snapping has no record of.
+    /// left alone, and so is one the snapping has no record of. One whose app hangs hasn't
+    /// taken its move yet, and will once the app answers.
     fn tiled_moved(&self, key: isize) -> bool {
         let h = hwnd_of(key);
-        let away = winutil::is_minimized(h) || winutil::is_maximized(h);
+        let away = winutil::is_minimized(h) || winutil::is_maximized(h) || winutil::is_hung(h);
         let (Some(s), Some(now), false) = (self.snapped.get(&key), winutil::visible_rect(h), away) else {
             return false;
         };
@@ -764,6 +765,10 @@ impl Engine {
                 |hwnd| Placement { hwnd, target, zone: Some((screen.clone(), zone, zone)), dpi, maximize: false };
             moves.extend(going.into_iter().map(place));
         }
+        // The ones that shrink go first, so the others grow into room that is free.
+        moves.sort_by_cached_key(|p| {
+            winutil::visible_rect(hwnd_of(p.hwnd)).map_or(0, |now| tiling::growth(now, p.target))
+        });
         // Scrolling: the columns out of view park first, so none is ever over another.
         let parks = self.scroll_parks(i, &movable);
         self.sync_dividers();

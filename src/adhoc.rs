@@ -189,7 +189,7 @@ impl Engine {
 
     /// A window on its way somewhere counts as being there.
     pub(super) fn moving(&self, key: isize) -> bool {
-        self.pending.as_ref().is_some_and(|p| p.hwnd == key) || self.queued.iter().any(|q| q.hwnd == key)
+        self.on_its_way(key) || self.queued.iter().any(|q| q.hwnd == key)
     }
 
     /// The ad-hoc group a window is in, and its zone there.

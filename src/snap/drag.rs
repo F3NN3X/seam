@@ -10,24 +10,20 @@ impl Engine {
         self.prune_adhoc(true);
         let key = hwnd.0 as isize;
         // A placement still waiting would yank the window back under the pointer.
-        if self.pending.as_ref().is_some_and(|p| p.hwnd == key)
-            && let Some(p) = self.pending.take()
-        {
-            unsafe {
-                let _ = KillTimer(None, p.timer);
-            }
-        }
+        self.stop_placing(|k| k == key);
         // Moves still waiting land now, where they were going, and are recorded there:
         // dropping them left a swap half done, its other window still in its old zone
         // under the dropped one, and the snapping's records no longer what is on screen.
         // The dragged window's own is dropped, as the drag takes it. Each is only
         // posted, so a slow app can't hold up the drag.
         self.saw.clear();
-        let landed: Vec<(isize, Rect)> = std::mem::take(&mut self.queued)
+        let mut landed: Vec<(isize, Rect)> = std::mem::take(&mut self.queued)
             .into_iter()
             .filter(|p| p.hwnd != key)
             .filter_map(|p| self.land_now(p))
             .collect();
+        // Those under way go on, and count as being where they're going.
+        landed.extend(self.pending.iter().map(|p| (p.hwnd, p.target)));
         let wanted = self.active() || self.drags_sized();
         if !wanted || !winutil::is_snappable(hwnd, std::process::id(), &self.exclude) {
             return;

@@ -49,6 +49,8 @@ pub enum Event {
     Arrived(Arrival),
     /// The windows tiled before a restart, or before their screen went, all at once.
     Back(Vec<Arrival>),
+    /// Windows a pin took out of their tile before a restart, still pinned.
+    Pinned(Vec<isize>),
     /// Closed or minimized.
     Left {
         hwnd: isize,
@@ -348,6 +350,9 @@ fn work(jobs: Receiver<Job>) {
                 }
                 Job::Retile => {
                     events.push(Event::Back(stamped(&mut desktops)));
+                    let pinned = |h: &HWND| winutil::tile_stamp(*h) != 0 && winutil::pinned_on_top(*h);
+                    let pinned = winutil::top_level_windows().into_iter().filter(pinned).map(|h| h.0 as isize);
+                    events.push(Event::Pinned(pinned.collect()));
                     front = desktops.front(unsafe { GetForegroundWindow() });
                     events.push(Event::Desktop(front.clone()));
                     said = true;

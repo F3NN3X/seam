@@ -108,8 +108,8 @@ pub(super) struct Tiling {
     dropped: Option<Dropped>,
     /// A drop past the strip's column cap floated a window, for the tray's notice.
     capped: bool,
-    /// The mark each tiled window carries now.
-    marks: HashMap<isize, u64>,
+    /// The mark each tiled window carries now, and where tiling puts it.
+    marks: HashMap<isize, (u64, Option<Rect>)>,
     /// Windows whose tree ended with its screen or desk, until it is back.
     away: HashMap<isize, keep::Away>,
     /// The screens are changing in this update, so a tree that ends is put away.
@@ -153,6 +153,7 @@ pub fn tiling_events() -> bool {
             match event {
                 Event::Arrived(a) => e.tile_arrived(a),
                 Event::Back(list) => e.tiles_back(list),
+                Event::Pinned(list) => e.tiling.pinned_out.extend(list),
                 Event::Left { hwnd, minimized } => e.tile_left(hwnd, minimized),
                 Event::Desktop(id) => e.tiled_desktop(id),
                 Event::Focused(hwnd) => e.tiled_focused(hwnd),
@@ -481,6 +482,7 @@ impl Engine {
         }
         self.scroll_focus_waited();
         self.tiled_await_settle();
+        self.tiled_pins();
     }
 
     /// The work area changed under the trees of the desktop in front: each puts its windows in
@@ -709,6 +711,10 @@ impl Engine {
             }
             self.tiled_apply(i);
         }
+        // While nothing may be tiled they wait, and this runs again once it may.
+        if !self.active() {
+            return;
+        }
         let out = std::mem::take(&mut self.tiling.pinned_out);
         let (still, free): (Vec<isize>, Vec<isize>) =
             out.into_iter().partition(|k| winutil::pinned_on_top(hwnd_of(*k)));
@@ -728,11 +734,12 @@ impl Engine {
         t.before.remove(&key);
         t.offscreen.remove(&key);
         let h = hwnd_of(key);
-        winutil::set_tile_stamp(h, 0);
-        // A pin isn't a float by hand: unpinned, the window is tiled again.
+        // A pin isn't a float by hand: unpinned, the window is tiled again. Its stamp says so
+        // to the next start.
         if winutil::pinned_on_top(h) && !winutil::is_floated(h) {
             self.tiling.pinned_out.push(key);
         } else {
+            winutil::set_tile_stamp(h, 0);
             winutil::set_floated(h, true);
         }
         if self.snapped.contains_key(&key) {

@@ -380,6 +380,27 @@ pub fn set_tile_mark(h: HWND, bits: u64) {
     }
 }
 
+/// Where tiling put the window's frame, so the next start knows one that was moved since.
+const TILE_AT: PCWSTR = w!("Seam_tile_at");
+
+pub fn tile_at(h: HWND) -> Option<Rect> {
+    crate::tilemark::unpack_rect(unsafe { GetPropW(h, TILE_AT).0 as usize as u64 })
+}
+
+/// Replace it. None removes it.
+pub fn set_tile_at(h: HWND, at: Option<Rect>) {
+    unsafe {
+        match at.map(crate::tilemark::pack_rect) {
+            Some(bits) => {
+                let _ = SetPropW(h, TILE_AT, Some(HANDLE(bits as usize as *mut _)));
+            }
+            None => {
+                let _ = RemovePropW(h, TILE_AT);
+            }
+        }
+    }
+}
+
 pub fn is_floated(h: HWND) -> bool {
     unsafe { !GetPropW(h, FLOAT).0.is_null() }
 }

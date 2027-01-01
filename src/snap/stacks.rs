@@ -549,7 +549,8 @@ impl Engine {
                 (to < g.zones.len()).then_some((g, from, to))
             });
             // Smart tiling brings its own stacks back, with the tiles they are in.
-            if self.stacks.of(key).is_some() || winutil::tile_mark(h) != 0 {
+            let in_tile = winutil::tile_mark(h) != 0 && zoned.is_none_or(|(g, ..)| self.tiles_windows(&g.id));
+            if self.stacks.of(key).is_some() || in_tile {
                 continue;
             }
             let Some((g, from, to)) = zoned else {

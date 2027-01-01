@@ -8,7 +8,7 @@
 
 use crate::strip::Width;
 use crate::tiling::Family;
-use crate::zones::{Dir, LeafTag, Node};
+use crate::zones::{Dir, LeafTag, Node, Rect};
 
 /// The most tiles a mark can number. An arrangement past it isn't kept.
 pub const MAX_TILES: usize = 15;
@@ -58,6 +58,19 @@ pub struct Mark {
     pub tree: u16,
     pub hold: Hold,
     pub place: Place,
+}
+
+/// A rect in one number, for a window property. Windows' own coordinates are 16 bits wide.
+pub fn pack_rect(r: Rect) -> u64 {
+    let part = |v: i32, at: u32| u64::from(v.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16 as u16) << at;
+    part(r.x, 0) | part(r.y, 16) | part(r.w, 32) | part(r.h, 48)
+}
+
+/// None for a number that is no rect, as 0 is.
+pub fn unpack_rect(bits: u64) -> Option<Rect> {
+    let part = |at: u32| i32::from((bits >> at) as u16 as i16);
+    let r = Rect { x: part(0), y: part(16), w: part(32), h: part(48) };
+    (r.w > 0 && r.h > 0).then_some(r)
 }
 
 /// A short number for a screen on a virtual desktop, the same on every run.
@@ -196,7 +209,7 @@ impl Mark {
 mod tests {
     use super::*;
     use crate::tiling::{Put, Tree};
-    use crate::zones::{self, Rect};
+    use crate::zones;
 
     const AREA: Rect = Rect { x: 0, y: 0, w: 3840, h: 2160 };
 
@@ -286,6 +299,13 @@ mod tests {
             b: Box::new(b),
         });
         assert_eq!(tile(&cuts(&node), 0, 16), None);
+    }
+
+    #[test]
+    fn a_rect_left_of_the_main_screen_comes_back() {
+        let r = Rect { x: -3840, y: -120, w: 1912, h: 2144 };
+        assert_eq!(unpack_rect(pack_rect(r)), Some(r));
+        assert_eq!(unpack_rect(0), None);
     }
 
     #[test]

@@ -61,7 +61,12 @@ impl Engine {
             Some((t, *zone))
         });
         if a.restored && rested.is_none() {
-            return;
+            // One Windows minimized as its screen went: once the screen is back and settled it
+            // takes a share, when it wasn't there for the arrangement to come back with it.
+            let back = self.tiling.away.contains_key(&a.hwnd) && self.tiling.return_timer == 0;
+            if !back || !self.marked_for(a.mark, &screen) {
+                return;
+            }
         }
         if self.tiling.trees[i].strip.as_ref().is_some_and(Strip::is_full) {
             log::info!("scrolling: the strip holds {} columns already, so a window floats", seam::strip::MAX_COLUMNS);

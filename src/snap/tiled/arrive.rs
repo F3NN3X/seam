@@ -143,6 +143,9 @@ impl Engine {
         let t = &mut self.tiling.trees[i];
         if let Some(at) = t.overflow.iter().position(|(k, _)| *k == key) {
             t.overflow.remove(at);
+            if minimized {
+                t.resting.push((key, usize::MAX, Instant::now(), false));
+            }
             self.tiled_sync();
             return;
         }
@@ -150,6 +153,10 @@ impl Engine {
             self.snapped.remove(&key);
         }
         if self.tiled_heir(i, key) {
+            // Its tile is the other's now, so it takes a share or a stack when it is back.
+            if minimized {
+                self.tiling.trees[i].resting.push((key, usize::MAX, Instant::now(), false));
+            }
             self.tiled_sync();
             return;
         }

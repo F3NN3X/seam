@@ -8,7 +8,7 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 - **Seam's license is now GPL-3.0.** It was MIT before. Seam is still free to use, change and share. If you share a changed version, it has to be under GPL-3.0 too, with its source. Versions up to 0.18.0 stay under MIT
 - **Tiled windows make room for a big one.** A window that couldn't shrink to an even share went into a stack, even when the screen had room for it at its smallest size. The windows beside it now get smaller first, and it stacks only when they can't all fit. Another layout that has no room for it stacks it too, and it takes a tile again when there is room. Each window is asked how small it can get, so one big window of an app no longer counts for its others
-- **Tiled windows move all at once.** Opening, closing or swapping a window moved the others one after another, so six windows took most of a second. They now go together, and an app that is slow to answer or hangs no longer holds up the rest. The same goes for zones, groups and Undo
+- **Tiled windows move all at once.** Opening, closing or swapping a window moved the others one after another, so six windows took most of a second. They now go together, and an app that is slow to answer or hangs no longer holds up the rest. It keeps its tile and goes there once it answers. The same goes for zones, groups and Undo
 
 ### Fixed
 

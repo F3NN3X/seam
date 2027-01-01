@@ -249,7 +249,7 @@ impl Engine {
                         p.steps.extend([Step::Fit, Step::Verify]);
                     }
                     Settled::Stuck => {
-                        if !p.quiet && !winutil::is_hung(hwnd) {
+                        if !self.tiled_busy(p.hwnd, p.before) && !p.quiet && !winutil::is_hung(hwnd) {
                             self.blocked(hwnd);
                         }
                         return;

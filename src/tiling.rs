@@ -287,7 +287,8 @@ pub fn after_pause<T>(pending: Vec<(isize, T)>, by_switch: impl Fn(isize) -> boo
 }
 
 /// Whether the worker may tile a window that has a workspace stamp: a capture, Update,
-/// Quick save or a switch put it there. Only when the Float or tile key asks for it, or
+/// Quick save or a switch put it there. Only when the Float or tile key asks for it, when
+/// tiling had it before a restart (`asked` for both), or
 /// when it was tiled and comes back from minimized (`resting`), but not while a switch
 /// runs or ended a moment ago (`settling`): that restore may be the switch's own, late
 /// from a slow app. The switch's pause and `moved` keep the rest of what a switch placed

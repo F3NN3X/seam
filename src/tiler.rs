@@ -312,7 +312,7 @@ fn work(jobs: Receiver<Job>) {
         let mut said = false;
         for job in batch {
             match job {
-                Job::Arrived { hwnd, restored, asked } => match arrival(&mut desktops, hwnd, restored, asked) {
+                Job::Arrived { hwnd, restored, asked } => match arrival(&mut desktops, hwnd, restored, asked, false) {
                     Ok(a) => events.push(Event::Arrived(a)),
                     Err(why) if asked => events.push(Event::Refused(why)),
                     Err(why) => {
@@ -385,7 +385,13 @@ fn hwnd_of(key: isize) -> HWND {
 /// dialogs, owned and tool windows, fixed-size windows, apps under Left alone, windows
 /// floated by hand, ones pinned on top, maximized ones, administrator windows, and windows a workspace or
 /// app rule placed, unless the key asked for it.
-fn arrival(desktops: &mut Desktops, hwnd: isize, restored: bool, asked: bool) -> Result<Arrival, &'static str> {
+fn arrival(
+    desktops: &mut Desktops,
+    hwnd: isize,
+    restored: bool,
+    asked: bool,
+    held: bool,
+) -> Result<Arrival, &'static str> {
     let h = hwnd_of(hwnd);
     if !unsafe { IsWindow(Some(h)) }.as_bool() {
         return Err("closed");
@@ -397,9 +403,10 @@ fn arrival(desktops: &mut Desktops, hwnd: isize, restored: bool, asked: bool) ->
         return Err("pinned on top");
     }
     // A restore too: a window a workspace switch placed is the workspace's (D564). One
-    // tiling held before it was minimized is tiling's still, captured or not.
+    // tiling held before it was minimized, or before a restart (`held`), is tiling's still,
+    // captured or not.
     if winutil::ws_stamp(h).is_some()
-        && !seam::tiling::stamped_may_tile(asked, restored, is_resting(hwnd), switch_settling())
+        && !seam::tiling::stamped_may_tile(asked || held, restored, is_resting(hwnd), switch_settling())
     {
         return Err("placed by a workspace or an app rule");
     }
@@ -440,7 +447,7 @@ fn stamped(desktops: &mut Desktops) -> Vec<Arrival> {
     let mut found: Vec<Arrival> = winutil::top_level_windows()
         .into_iter()
         .filter(|h| winutil::tile_stamp(*h) != 0)
-        .filter_map(|h| arrival(desktops, h.0 as isize, false, false).ok())
+        .filter_map(|h| arrival(desktops, h.0 as isize, false, false, true).ok())
         .collect();
     found.sort_by_key(|a| a.order);
     found

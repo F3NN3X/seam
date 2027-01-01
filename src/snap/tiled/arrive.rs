@@ -95,6 +95,7 @@ impl Engine {
         let order = if a.order > 0 { a.order } else { self.tiling.seq + 1 };
         self.tiling.seq = self.tiling.seq.max(order);
         winutil::set_tile_stamp(h, order);
+        self.tiling.away.remove(&a.hwnd);
         winutil::set_floated(h, false);
         // Its place before tiling: a parked window's stamp keeps it, and a frame off every
         // screen (a window a crash left parked) is never one.
@@ -116,7 +117,7 @@ impl Engine {
             }
             Put::Stack(onto) => {
                 log::info!("tiling: {app} can't shrink to a share, so it joins a stack");
-                self.tiled_stack(i, a.hwnd, a.min, onto);
+                self.tiled_stack(i, a.hwnd, a.min, onto, true);
             }
         }
         // A window back from minimize all: the tiles of those still minimized close soon.
@@ -227,8 +228,9 @@ impl Engine {
         })
     }
 
-    /// A window that can't shrink to a share joins `onto`'s stack, in its zone.
-    pub(super) fn tiled_stack(&mut self, i: usize, key: isize, min: tiling::Min, onto: isize) {
+    /// A window that can't shrink to a share joins `onto`'s stack, in its zone, and `waits`
+    /// there for room. One stacked by hand before a restart only joins it.
+    pub(super) fn tiled_stack(&mut self, i: usize, key: isize, min: tiling::Min, onto: isize, waits: bool) {
         let t = &self.tiling.trees[i];
         let Some((work, dpi, gap)) = self.tile_area(&t.screen) else { return };
         let Some(zone) = t.tree.zone_of(onto) else { return };
@@ -239,7 +241,9 @@ impl Engine {
         self.snapped.insert(key, Snapped { old, screen: screen.clone(), from: zone, to: zone, at: target });
         let (out, id) = self.stacks.join(onto, key);
         self.stack_stamps(&out, Some(id));
-        self.tiling.trees[i].overflow.push((key, min));
+        if waits {
+            self.tiling.trees[i].overflow.push((key, min));
+        }
         self.stacks_changed();
         self.tiled_sync();
         self.queued.push_back(Placement { hwnd: key, target, zone: Some((screen, zone, zone)), dpi, maximize: false });

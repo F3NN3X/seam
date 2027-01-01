@@ -15,9 +15,8 @@ pub fn tiling_switch_ended() {
         e.tiled_rest_after_switch();
         let kept = std::mem::take(&mut e.tiling.paused).into_iter().map(|a| (a.hwnd, a)).collect();
         let placed = |h: isize| winutil::ws_stamp(hwnd_of(h)).is_some();
-        for (_, a) in tiling::after_pause(kept, placed) {
-            e.tile_arrived(a);
-        }
+        let kept = tiling::after_pause(kept, placed).into_iter().map(|(_, a)| a).collect();
+        e.tiles_back(kept);
         e.scroll_focus_waited();
         // A slow app's minimize may land inside the grace, which ignores it: look again once it ends.
         if e.tiling.grace_timer != 0 {
@@ -47,7 +46,7 @@ unsafe extern "system" fn on_grace(_: HWND, _: u32, id: usize, _: u32) {
 
 /// A timer callback that ran kills its timer; one that found the engine busy tries again
 /// soon, whatever the timer's own delay was.
-fn retry_or_kill(ran: bool, id: usize, callback: unsafe extern "system" fn(HWND, u32, usize, u32)) {
+pub(super) fn retry_or_kill(ran: bool, id: usize, callback: unsafe extern "system" fn(HWND, u32, usize, u32)) {
     unsafe {
         if ran {
             let _ = KillTimer(None, id);

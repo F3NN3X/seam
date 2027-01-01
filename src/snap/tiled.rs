@@ -23,6 +23,7 @@ use std::time::Duration;
 mod arrive;
 mod gaps;
 mod hand;
+mod keep;
 mod scroll;
 mod trade;
 mod turn;
@@ -107,6 +108,14 @@ pub(super) struct Tiling {
     dropped: Option<Dropped>,
     /// A drop past the strip's column cap floated a window, for the tray's notice.
     capped: bool,
+    /// The mark each tiled window carries now.
+    marks: HashMap<isize, u64>,
+    /// Windows whose tree ended with its screen or desk, until it is back.
+    away: HashMap<isize, keep::Away>,
+    /// The screens are changing in this update, so a tree that ends is put away.
+    screens_moved: bool,
+    /// Wakes once Windows is done moving windows after screens changed.
+    return_timer: usize,
     /// Windows a pin took out of their tile, which get one again once unpinned.
     pinned_out: Vec<isize>,
 }
@@ -143,6 +152,7 @@ pub fn tiling_events() -> bool {
         for event in events {
             match event {
                 Event::Arrived(a) => e.tile_arrived(a),
+                Event::Back(list) => e.tiles_back(list),
                 Event::Left { hwnd, minimized } => e.tile_left(hwnd, minimized),
                 Event::Desktop(id) => e.tiled_desktop(id),
                 Event::Focused(hwnd) => e.tiled_focused(hwnd),
@@ -407,6 +417,7 @@ impl Engine {
             self.sync_hook();
             self.sync_overlay();
         }
+        self.tiled_marks();
         self.sync_dividers();
         let resting: HashSet<isize> =
             self.tiling.trees.iter().flat_map(|t| t.resting.iter().map(|(h, ..)| *h)).collect();
@@ -469,6 +480,7 @@ impl Engine {
             }
         }
         self.scroll_focus_waited();
+        self.tiled_await_settle();
     }
 
     /// The work area changed under the trees of the desktop in front: each puts its windows in
@@ -502,8 +514,14 @@ impl Engine {
         let screens = self.screens_now();
         self.unpark(&t, None, &[], &screens);
         self.tiling.unsplit.take_if(|(s, ..)| *s == t.screen);
+        let away = self.tiling.screens_moved;
+        if away {
+            self.tiled_put_away(&t);
+        }
         for k in t.all() {
-            winutil::set_tile_stamp(hwnd_of(k), 0);
+            if !away {
+                winutil::set_tile_stamp(hwnd_of(k), 0);
+            }
             if t.desktop == self.tiling.desktop {
                 self.unsnap(hwnd_of(k), true);
             } else {

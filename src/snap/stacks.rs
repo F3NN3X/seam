@@ -537,9 +537,6 @@ impl Engine {
         // A switch may have made a stack first: its ids must not meet the stamps' later.
         let last = list.iter().filter_map(|(_, bits)| stack::unstamp(*bits)).map(|(id, _)| id).max();
         self.stacks.seed(last.unwrap_or(0));
-        if list.is_empty() || !self.stacks.is_empty() {
-            return;
-        }
         let geometry = self.geometry();
         let mut keep: Vec<(isize, u64)> = Vec::new();
         for (key, bits) in list {
@@ -551,6 +548,10 @@ impl Engine {
                 let (from, to) = (*set.iter().min()?, *set.iter().max()?);
                 (to < g.zones.len()).then_some((g, from, to))
             });
+            // Smart tiling brings its own stacks back, with the tiles they are in.
+            if self.stacks.of(key).is_some() || winutil::tile_mark(h) != 0 {
+                continue;
+            }
             let Some((g, from, to)) = zoned else {
                 winutil::set_stack_stamp(h, 0);
                 continue;
@@ -561,16 +562,13 @@ impl Engine {
             }
             keep.push((key, bits));
         }
-        let mut rebuilt = Stacks::rebuild(&keep);
-        rebuilt.seed(last.unwrap_or(0));
-        self.stacks = rebuilt;
-        let ids: Vec<u32> = self.stacks.iter().map(|s| s.id).collect();
+        for s in Stacks::rebuild(&keep).iter() {
+            let (out, id) = self.stacks.make(s.members.clone(), s.position(s.top()).unwrap_or(0));
+            self.stack_stamps(&out, id);
+        }
         // A stamp whose stack came back with one window means nothing now.
         let alone: Vec<isize> = keep.iter().map(|(k, _)| *k).filter(|k| self.stacks.of(*k).is_none()).collect();
         self.stack_stamps(&alone, None);
-        for id in ids {
-            self.stack_stamps(&[], Some(id));
-        }
         #[expect(clippy::needless_collect, reason = "stack_order needs self mutably")]
         for top in self.stacks.iter().map(|s| s.top()).collect::<Vec<_>>() {
             self.stack_order(top);

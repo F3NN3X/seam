@@ -37,12 +37,18 @@ pub struct Arrival {
     pub min: (i32, i32),
     /// Its `Seam_tile` order when a restart tiles it again, else 0.
     pub order: u32,
+    /// Its place in the arrangement it was in (`winutil::tile_mark`), or 0.
+    pub mark: u64,
     /// It came back from minimized: only a window tiled before it was minimized counts.
     pub restored: bool,
+    /// The Float or tile key asked for it.
+    pub asked: bool,
 }
 
 pub enum Event {
     Arrived(Arrival),
+    /// The windows tiled before a restart, or before their screen went, all at once.
+    Back(Vec<Arrival>),
     /// Closed or minimized.
     Left {
         hwnd: isize,
@@ -341,7 +347,7 @@ fn work(jobs: Receiver<Job>) {
                     }
                 }
                 Job::Retile => {
-                    events.extend(stamped(&mut desktops).into_iter().map(Event::Arrived));
+                    events.push(Event::Back(stamped(&mut desktops)));
                     front = desktops.front(unsafe { GetForegroundWindow() });
                     events.push(Event::Desktop(front.clone()));
                     said = true;
@@ -412,7 +418,16 @@ fn arrival(desktops: &mut Desktops, hwnd: isize, restored: bool, asked: bool) ->
     let frame = winutil::visible_rect(h).ok_or("no frame")?;
     let min = minsize::of(h, winutil::monitor_dpi(h));
     let desktop = desktops.of(h).unwrap_or_default();
-    Ok(Arrival { hwnd, frame, desktop, min, order: winutil::tile_stamp(h), restored })
+    Ok(Arrival {
+        hwnd,
+        frame,
+        desktop,
+        min,
+        order: winutil::tile_stamp(h),
+        mark: winutil::tile_mark(h),
+        restored,
+        asked,
+    })
 }
 
 /// The windows a tray that ran before tiled, oldest first, as arrivals.

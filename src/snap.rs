@@ -359,6 +359,9 @@ pub fn update(owner: HWND, cfg: &Config, sig: &str, mons: &[Mon], aside: Option<
     let paused = matches!(crate::standby::reason(), Some(crate::standby::Standby::Paused));
     let stood_down = !cfg.zones.enabled || aside.is_some() || paused;
     with_engine(|e| {
+        // A screen that came, went or moved takes its trees along, and they come back with it.
+        let moved = e.screens.iter().map(|s| (&s.id, s.bounds)).ne(screens.iter().map(|s| (&s.id, s.bounds)));
+        e.tiling_screens_moving(moved);
         // A tiled screen's zones are its tree, in place of its own layout.
         e.tiling_config(tiling);
         e.scroll_standing(stood_down);
@@ -382,7 +385,6 @@ pub fn update(owner: HWND, cfg: &Config, sig: &str, mons: &[Mon], aside: Option<
         let first = e.owner == 0;
         let old_gap = e.settings.gap;
         let gap_changed = !first && refit::gap_changed(old_gap, cfg.zones.gap);
-        let moved = e.screens.iter().map(|s| (&s.id, s.bounds)).ne(screens.iter().map(|s| (&s.id, s.bounds)));
         e.owner = owner.0 as isize;
         e.enabled = cfg.zones.enabled;
         e.aside = aside.map(String::from);
@@ -396,6 +398,7 @@ pub fn update(owner: HWND, cfg: &Config, sig: &str, mons: &[Mon], aside: Option<
         if moved {
             e.scroll_screens_changed();
         }
+        e.tiling_screens_moving(false);
         // An ad-hoc group is for a screen with no zones, as it was when it was made.
         e.adhoc_screens_changed();
         if e.refit_unwanted() {

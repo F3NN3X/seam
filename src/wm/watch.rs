@@ -282,7 +282,8 @@ impl Wm {
                 // A tiled window leaves its tile as it minimizes, and takes a share again once
                 // restored and settled. Not during a workspace switch, which minimizes and
                 // restores windows of its own (D564).
-                if self.tiling && crate::tiler::is_tiled(key) {
+                let missed = || event == EVENT_SYSTEM_MINIMIZEEND && crate::tiler::is_missed(key);
+                if self.tiling && (crate::tiler::is_tiled(key) || missed()) {
                     // A switch's minimizes, and its late ones, never reflow; a restore is kept for after it.
                     if event == EVENT_SYSTEM_MINIMIZESTART {
                         if !crate::tiler::switch_settling() {

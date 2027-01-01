@@ -125,6 +125,11 @@ pub fn missed(hwnd: isize) {
     missed.push(hwnd);
 }
 
+/// Whether a restore of this window tiles it for the first time.
+pub fn is_missed(hwnd: isize) -> bool {
+    MISSED.lock().unwrap_or_else(|e| e.into_inner()).contains(&hwnd)
+}
+
 fn take_missed(hwnd: isize) -> bool {
     let mut missed = MISSED.lock().unwrap_or_else(|e| e.into_inner());
     missed.extract_if(.., |h| *h == hwnd).count() > 0

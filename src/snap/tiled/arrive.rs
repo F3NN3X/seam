@@ -158,6 +158,10 @@ impl Engine {
             if minimized {
                 t.resting.push((key, usize::MAX, Instant::now(), false));
             }
+            // Or it would look moved off that place when it is back.
+            if self.here(i) {
+                self.snapped.remove(&key);
+            }
             self.tiled_sync();
             return;
         }

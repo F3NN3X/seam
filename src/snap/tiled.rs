@@ -770,9 +770,9 @@ impl Engine {
             // Those that wait in its stack go along, and wait there.
             let waiting: Vec<(isize, tiling::Min)> = self.waiting_with(i, key);
             self.tiling.trees[i].overflow.retain(|w| !waiting.contains(w));
-            self.tiled_stack(i, key, min, onto);
+            self.tiled_stack(i, key, min, onto, true);
             for (k, min) in waiting {
-                self.tiled_stack(i, k, min, onto);
+                self.tiled_stack(i, k, min, onto, true);
             }
         }
     }
@@ -850,9 +850,18 @@ impl Engine {
                 continue;
             }
             // In the zone before it lands, so none is taken for a stray and leaves the stack.
+            let stacked = members.len() > 1;
             for m in members {
-                if let Some(s) = self.snapped.get_mut(&m).filter(|s| s.screen == screen) {
-                    (s.from, s.to) = (zone, zone);
+                match self.snapped.get_mut(&m) {
+                    Some(s) if s.screen == screen => (s.from, s.to) = (zone, zone),
+                    // A stack that is back after a restart has no record of its windows yet.
+                    None if stacked => {
+                        let h = hwnd_of(m);
+                        let old = winutil::window_rect(h).map(|r| (r.w, r.h, winutil::monitor_dpi(h)));
+                        self.snapped
+                            .insert(m, Snapped { old, screen: screen.clone(), from: zone, to: zone, at: target });
+                    }
+                    _ => {}
                 }
             }
             let place =

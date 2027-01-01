@@ -2,7 +2,7 @@
 //! tree (`zones::Node`) and the window in each zone. Pure, so every family is
 //! tested here, and the snapping only carries out what it decides. Smart splits
 //! the largest tile along its longer side for a new window (dwindle by size);
-//! Columns, Main + stack and Grid lay every window out again by count. Scrolling keeps
+//! Columns, Rows, Main + stack, Three columns and Grid lay every window out again by count. Scrolling keeps
 //! its windows as columns on a strip (`crate::strip`), and its tree is the view.
 
 use crate::groups;
@@ -20,10 +20,27 @@ pub enum Family {
     MainStack,
     Grid,
     Scrolling,
+    Rows,
+    ThreeColumns,
 }
 
 impl Family {
-    pub const ALL: [Family; 5] = [Family::Smart, Family::Columns, Family::MainStack, Family::Grid, Family::Scrolling];
+    /// In the order the Windows page lists them and Next layout steps through them.
+    pub const ALL: [Family; 7] = [
+        Family::Smart,
+        Family::Columns,
+        Family::Rows,
+        Family::MainStack,
+        Family::ThreeColumns,
+        Family::Grid,
+        Family::Scrolling,
+    ];
+
+    /// The family after this one, as Next layout steps them, round to the first.
+    pub fn next(self) -> Family {
+        let at = Family::ALL.iter().position(|f| *f == self).unwrap_or(0);
+        Family::ALL[(at + 1) % Family::ALL.len()]
+    }
 
     pub fn title(self) -> &'static str {
         match self {
@@ -32,6 +49,8 @@ impl Family {
             Family::MainStack => "Main + stack",
             Family::Grid => "Grid",
             Family::Scrolling => "Scrolling",
+            Family::Rows => "Rows",
+            Family::ThreeColumns => "Three columns",
         }
     }
 
@@ -43,6 +62,8 @@ impl Family {
             Family::MainStack => "main_stack",
             Family::Grid => "grid",
             Family::Scrolling => "scrolling",
+            Family::Rows => "rows",
+            Family::ThreeColumns => "three_columns",
         }
     }
 
@@ -118,19 +139,80 @@ fn grid(n: usize) -> Node {
     chain(&rows)
 }
 
+/// The way Main + stack cuts a screen: the main window on top on a portrait one, beside
+/// the others on any other.
+fn main_side(area: Rect) -> Dir {
+    if area.h > area.w { Dir::Horizontal } else { Dir::Vertical }
+}
+
+fn across(dir: Dir) -> Dir {
+    if dir == Dir::Vertical { Dir::Horizontal } else { Dir::Vertical }
+}
+
 /// A fixed family's tree for `n` windows. Main + stack keeps the main share a handle
-/// gave `before`; Columns and Grid are even by count, which is what they promise (D565).
-fn fixed(family: Family, n: usize, before: Option<&Node>) -> Node {
-    let main = match before {
-        Some(Node::Split { split: Dir::Vertical, ratio, .. }) => *ratio,
-        _ => MAIN_SHARE,
-    };
+/// gave `before`, and the way it cuts unless `side` says; Columns, Rows and Grid are even by
+/// count, which is what they promise (D565). `left` is how many of Three columns' windows
+/// are left of the main one.
+fn fixed(family: Family, n: usize, before: Option<&Node>, side: Option<Dir>, left: usize) -> Node {
     match family {
         // Scrolling's own tree is its view (`Strip::tree`); this is only its windows in a row.
         Family::Columns | Family::Smart | Family::Scrolling => even(Dir::Vertical, n),
-        Family::MainStack if n > 1 => split(Dir::Vertical, main, leaf(), even(Dir::Horizontal, n - 1)),
+        Family::Rows => even(Dir::Horizontal, n),
+        Family::MainStack if n > 1 => {
+            let (was, main) = match before {
+                Some(Node::Split { split: dir, ratio, .. }) => (*dir, *ratio),
+                _ => (Dir::Vertical, MAIN_SHARE),
+            };
+            let dir = side.unwrap_or(was);
+            split(dir, main, leaf(), even(across(dir), n - 1))
+        }
         Family::MainStack => leaf(),
+        Family::ThreeColumns => three(left, n.saturating_sub(left + 1), before),
         Family::Grid => grid(n),
+    }
+}
+
+/// The main window between `left` windows and `right` windows, each side one above the
+/// other. With a side empty the main window has the rest of the screen, as Main + stack.
+/// Widths a handle gave `before` stay while it has the same columns.
+fn three(left: usize, right: usize, before: Option<&Node>) -> Node {
+    let column = |n| even(Dir::Horizontal, n);
+    let was = before.map(columns_of).filter(|w| (w.left > 0) == (left > 0) && (w.right > 0) == (right > 0));
+    match (left, right) {
+        (0, 0) => leaf(),
+        (0, _) => split(Dir::Vertical, was.map_or(MAIN_SHARE, |w| w.outer), leaf(), column(right)),
+        (_, 0) => split(Dir::Vertical, was.map_or(1.0 - MAIN_SHARE, |w| w.outer), column(left), leaf()),
+        _ => {
+            let (outer, inner) = was.map_or((0.25, 2.0 / 3.0), |w| (w.outer, w.inner));
+            split(Dir::Vertical, outer, column(left), split(Dir::Vertical, inner, leaf(), column(right)))
+        }
+    }
+}
+
+/// Three columns as its tree has them: the windows beside the main one, and the shares of
+/// its first split and of the one after it.
+struct Columns {
+    left: usize,
+    right: usize,
+    outer: f32,
+    inner: f32,
+}
+
+fn columns_of(node: &Node) -> Columns {
+    let n = zones::leaf_count(node);
+    let even = |left: usize| Columns { left, right: n - 1 - left, outer: 0.25, inner: 2.0 / 3.0 };
+    let Node::Split { split: Dir::Vertical, ratio, a, b } = node else { return even(0) };
+    let one = |x: &Node| matches!(x, Node::Leaf(_));
+    match (a.as_ref(), b.as_ref()) {
+        (_, Node::Split { split: Dir::Vertical, ratio: inner, a: main, .. }) if one(main) => {
+            Columns { inner: *inner, outer: *ratio, ..even(zones::leaf_count(a)) }
+        }
+        // Of two windows the wider one is the main one.
+        (x, y) if one(x) && one(y) => Columns { outer: *ratio, ..even(usize::from(*ratio < 0.5)) },
+        (x, _) if one(x) => Columns { outer: *ratio, ..even(0) },
+        (_, y) if one(y) => Columns { outer: *ratio, ..even(n - 1) },
+        // A drop split the main window or nested a column: as when it was laid out.
+        _ => even((n - 1) / 2),
     }
 }
 
@@ -489,10 +571,22 @@ impl Tree {
                 };
                 cut(longer).or_else(|| cut(shorter))
             }
-            (Some(_), family) => {
+            (Some(node), family) => {
                 let mut tiles = self.tiles.clone();
-                tiles.push(tile);
-                Tree { family, node: Some(fixed(family, tiles.len(), self.node.as_ref())), tiles }.fitted(area, gap)
+                let mut left = 0;
+                let mut at = tiles.len();
+                if family == Family::ThreeColumns {
+                    // The side with fewer windows, the right one first, so the main one stays between.
+                    let was = columns_of(node);
+                    left = was.left;
+                    if was.left < was.right {
+                        at = was.left;
+                        left += 1;
+                    }
+                }
+                tiles.insert(at, tile);
+                let node = fixed(family, tiles.len(), self.node.as_ref(), Some(main_side(area)), left);
+                Tree { family, node: Some(node), tiles }.fitted(area, gap)
             }
         };
         match grown {
@@ -524,7 +618,13 @@ impl Tree {
         }
         let node = match self.family {
             Family::Smart => zones::remove_leaf(self.node.as_ref()?, at)?,
-            family => fixed(family, tiles.len(), self.node.as_ref()),
+            Family::ThreeColumns => {
+                let was = self.node.as_ref().map(columns_of)?;
+                // The first window on the right takes over for the main one, or else the last on the left.
+                let left = if at < was.left || at == was.left && was.right == 0 { was.left - 1 } else { was.left };
+                fixed(self.family, tiles.len(), self.node.as_ref(), None, left)
+            }
+            family => fixed(family, tiles.len(), self.node.as_ref(), None, 0),
         };
         Some(Tree { family: self.family, node: Some(node), tiles })
     }
@@ -551,12 +651,21 @@ impl Tree {
 
     /// The same windows, in the same order, laid out by another family. Empty tiles go.
     pub fn with_family(&self, family: Family, area: Rect, gap: i32) -> Tree {
-        let tiles: Vec<Tile> = self.tiles.iter().copied().filter(|t| t.hwnd.is_some()).collect();
+        let mut tiles = self.tiles.clone();
+        // The main window comes first in every other family.
+        if self.family == Family::ThreeColumns
+            && let Some(was) = self.node.as_ref().map(columns_of).filter(|w| w.left < tiles.len())
+        {
+            tiles[..=was.left].rotate_right(1);
+        }
+        tiles.retain(|t| t.hwnd.is_some());
         if tiles.is_empty() {
             return Tree::new(family);
         }
         if family != Family::Smart {
-            return Tree { family, node: Some(fixed(family, tiles.len(), None)), tiles };
+            let left = if family == Family::ThreeColumns { (tiles.len() - 1) / 2 } else { 0 };
+            tiles[..=left].rotate_left(1);
+            return Tree { family, node: Some(fixed(family, tiles.len(), None, Some(main_side(area)), left)), tiles };
         }
         let mut tree = Tree::new(family);
         for t in &tiles {
@@ -568,7 +677,7 @@ impl Tree {
                     tree = next;
                 }
                 // Past what Smart can split, it is laid out as columns rather than lost.
-                _ => return Tree { family, node: Some(fixed(Family::Columns, tiles.len(), None)), tiles },
+                _ => return Tree { family, node: Some(fixed(Family::Columns, tiles.len(), None, None, 0)), tiles },
             }
         }
         tree
@@ -587,7 +696,12 @@ impl Tree {
         }
         let node = match self.family {
             Family::Smart => halved(node),
-            family => fixed(family, self.tiles.len(), None),
+            Family::ThreeColumns => fixed(self.family, self.tiles.len(), None, None, columns_of(node).left),
+            Family::MainStack => {
+                let side = if let Node::Split { split: dir, .. } = node { Some(*dir) } else { None };
+                fixed(self.family, self.tiles.len(), None, side, 0)
+            }
+            family => fixed(family, self.tiles.len(), None, None, 0),
         };
         Tree { node: Some(node), ..self.clone() }
     }
@@ -596,6 +710,97 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const TALL: Rect = Rect { x: 0, y: 0, w: 1080, h: 1920 };
+
+    #[test]
+    fn rows_share_the_height() {
+        let tree = grow(Family::Rows, 3);
+        covers(&tree);
+        assert!(tree.rects(AREA, 0).iter().all(|r| r.w == 1920 && r.h == 360));
+        assert_eq!(tree.windows().collect::<Vec<_>>(), [1, 2, 3], "top to bottom as they opened");
+    }
+
+    #[test]
+    fn main_and_stack_puts_the_main_window_on_top_on_a_portrait_screen() {
+        let tree = (1..=3).fold(Tree::new(Family::MainStack), |t, h| t.insert(TALL, 0, h, NONE).unwrap().0);
+        let rects = tree.rects(TALL, 0);
+        assert_eq!(rects[0], Rect { x: 0, y: 0, w: 1080, h: 1152 });
+        assert!(rects[1].y == 1152 && rects[2].y == 1152 && rects[2].x == 540, "the others share the rest");
+        // It stays that way when one closes, when it is evened and from another family.
+        assert_eq!(tree.remove(3).unwrap().rects(TALL, 0)[0], rects[0]);
+        assert_eq!(tree.evened().rects(TALL, 0), rects);
+        assert_eq!(grow(Family::Columns, 3).with_family(Family::MainStack, TALL, 0).rects(TALL, 0), rects);
+    }
+
+    /// The window in the middle column, and how many are on each side of it.
+    fn middle(tree: &Tree) -> (isize, usize, usize) {
+        let c = columns_of(tree.node.as_ref().unwrap());
+        (tree.tiles[c.left].hwnd.unwrap(), c.left, c.right)
+    }
+
+    #[test]
+    fn three_columns_keeps_the_first_window_in_the_middle() {
+        for n in 1..=9 {
+            let tree = grow(Family::ThreeColumns, n);
+            covers(&tree);
+            let beside = n as usize - 1;
+            assert_eq!(middle(&tree), (1, beside / 2, beside.div_ceil(2)), "{n} windows");
+        }
+        let rects = grow(Family::ThreeColumns, 5).rects(AREA, 0);
+        assert_eq!(rects[2], Rect { x: 480, y: 0, w: 960, h: 1080 });
+    }
+
+    #[test]
+    fn three_columns_closes_up_without_moving_the_main_window() {
+        let tree = grow(Family::ThreeColumns, 6);
+        for h in 2..=6 {
+            let less = tree.remove(h).unwrap();
+            covers(&less);
+            assert_eq!(middle(&less).0, 1, "without {h}");
+        }
+        // Both on the right close: the main window stays the main one, and the next goes right.
+        let less = grow(Family::ThreeColumns, 3).remove(2).unwrap();
+        assert_eq!(middle(&less), (1, 1, 0));
+        assert_eq!(middle(&less.insert(AREA, 0, 9, NONE).unwrap().0), (1, 1, 1));
+        // The main window closes, and another takes the middle.
+        let next = tree.remove(1).unwrap();
+        covers(&next);
+        assert_ne!(middle(&next).0, 1);
+    }
+
+    #[test]
+    fn the_main_window_stays_the_main_one_across_families() {
+        for n in 1..=6 {
+            let main = grow(Family::MainStack, n);
+            let three = main.with_family(Family::ThreeColumns, AREA, 0);
+            covers(&three);
+            assert_eq!(middle(&three).0, 1, "{n} windows");
+            let back = three.with_family(Family::MainStack, AREA, 0);
+            assert_eq!(back.windows().next(), Some(1), "{n} windows");
+        }
+    }
+
+    #[test]
+    fn three_columns_keeps_dragged_widths() {
+        let mut tree = grow(Family::ThreeColumns, 5);
+        tree.node = Some(zones::set_ratio(tree.node.as_ref().unwrap(), &[], 0.35));
+        let wide = tree.rects(AREA, 0)[0].w;
+        assert_eq!(tree.insert(AREA, 0, 6, NONE).unwrap().0.rects(AREA, 0)[0].w, wide);
+        assert_eq!(tree.remove(5).unwrap().rects(AREA, 0)[0].w, wide);
+        assert_eq!(tree.evened().rects(AREA, 0)[0].w, 480);
+    }
+
+    #[test]
+    fn next_layout_goes_round_every_family() {
+        let mut seen = vec![Family::Smart];
+        while let next = seen[seen.len() - 1].next()
+            && next != Family::Smart
+        {
+            seen.push(next);
+        }
+        assert_eq!(seen, Family::ALL);
+    }
 
     #[test]
     fn windows_that_shrink_come_before_those_that_grow() {

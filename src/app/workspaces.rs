@@ -144,6 +144,8 @@ pub(super) fn wanted_hotkeys(app: &App) -> Vec<(i32, String, Option<String>)> {
         (HOTKEY_STACK_PREV, "stack_prev".to_string(), keys.stack_prev.clone()),
         (HOTKEY_FLOAT_TILE, "float_tile".to_string(), keys.float_tile.clone()),
         (HOTKEY_FREE_TILING, "free_tiling".to_string(), keys.free_tiling.clone()),
+        (HOTKEY_NEXT_LAYOUT, "next_layout".to_string(), keys.next_layout.clone()),
+        (HOTKEY_FILL_SCREEN, "fill_screen".to_string(), keys.fill_screen.clone()),
         (HOTKEY_OVERVIEW, "overview".to_string(), keys.overview.clone()),
         (HOTKEY_ROTATE, "rotate".to_string(), keys.rotate.clone()),
         (HOTKEY_RESET_SIZES, "reset_sizes".to_string(), keys.reset_sizes.clone()),

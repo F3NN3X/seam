@@ -717,6 +717,10 @@ unsafe fn on_hotkey(id: i32) {
                 with_app(|a| cycle::press(a, id == HOTKEY_CYCLE_PREV));
             }
             HOTKEY_FLOAT_TILE => tiling::float_or_tile(),
+            HOTKEY_NEXT_LAYOUT => {
+                with_app(tiling::next_layout);
+            }
+            HOTKEY_FILL_SCREEN => tiling::fill_screen(),
             HOTKEY_SHOW_SHORTCUTS => {
                 with_app(|a| sheet::open_sheet(a, true, false));
             }

@@ -283,6 +283,9 @@ const HOTKEY_STACK_PREV: i32 = 71;
 /// Smart tiling: float or tile the focused window, and Free all windows on the screen under the pointer.
 const HOTKEY_FLOAT_TILE: i32 = 72;
 const HOTKEY_FREE_TILING: i32 = 73;
+/// Smart tiling: the next layout on the screen under the pointer, and fill the screen with the focused window.
+const HOTKEY_NEXT_LAYOUT: i32 = 43;
+const HOTKEY_FILL_SCREEN: i32 = 44;
 /// The overview of every window.
 const HOTKEY_OVERVIEW: i32 = 74;
 /// Rotate windows and Reset sizes on the screen under the pointer. Rotate windows

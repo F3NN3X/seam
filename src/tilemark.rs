@@ -147,6 +147,8 @@ fn family_code(family: Family) -> u64 {
         Family::MainStack => 3,
         Family::Grid => 4,
         Family::Scrolling => 5,
+        Family::Rows => 6,
+        Family::ThreeColumns => 7,
     }
 }
 

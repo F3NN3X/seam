@@ -501,8 +501,8 @@ const ENTRIES: &[Entry] = &[
     entry(
         Page::Windows,
         "How windows are arranged",
-        "Smart, Columns, Main + stack, Grid or Scrolling, while smart tiling is on",
-        "smart tiling family columns main stack grid scrolling dwindle layout shape",
+        "Smart, Columns, Rows, Main + stack, Three columns, Grid or Scrolling, while smart tiling is on",
+        "smart tiling family columns rows main stack three centre center grid scrolling dwindle layout shape",
     ),
     entry(
         Page::Windows,
@@ -925,6 +925,18 @@ const ENTRIES: &[Entry] = &[
         "Float or tile this window",
         "Take the focused window out of smart tiling, or put it back in",
         "hotkey keyboard smart tiling float tile toggle",
+    ),
+    entry(
+        Page::Shortcuts,
+        "Next layout",
+        "Arrange the tiled windows on the screen under the pointer the next way",
+        "hotkey keyboard smart tiling layout family cycle columns rows grid",
+    ),
+    entry(
+        Page::Shortcuts,
+        "Fill the screen with this window",
+        "Let the focused tiled window fill its screen, and press again to put it back in its tile",
+        "hotkey keyboard smart tiling fill full maximize monocle zoom tile",
     ),
     entry(
         Page::Shortcuts,

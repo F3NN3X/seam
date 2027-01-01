@@ -233,6 +233,7 @@ impl Engine {
             let t = &mut self.tiling.trees[i];
             t.overflow.retain(|(k, _)| stacked.contains(k));
             t.tree = tree;
+            t.full = None;
             // Scrolling: the view's columns follow the drag, and the strip settles around them.
             // A swap can put a big window in a small tile, which the others then make room for.
             if close || t.strip.is_some() || self.tiled_tight(i) {
@@ -348,6 +349,7 @@ impl Engine {
         }
         let desktop = self.tiling.desktop.clone();
         let i = self.tree_index(screen, &desktop);
+        self.tiling.trees[i].full = None;
         if self.tiling.trees[i].strip.is_some() {
             // A column takes the width nearest the one the handle gave it.
             self.scroll_dragged(i, tree);

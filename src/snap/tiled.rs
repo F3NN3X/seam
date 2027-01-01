@@ -21,6 +21,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 mod arrive;
+mod fill;
 mod gaps;
 mod hand;
 mod keep;
@@ -28,6 +29,7 @@ mod scroll;
 mod trade;
 mod turn;
 
+pub use fill::tiling_fill;
 pub use gaps::tiling_switch_ended;
 pub use hand::FreeUndo;
 pub use scroll::{tiling_column, tiling_display_changed, tiling_scroll, tiling_unpark_for_quit, tiling_unstrand};
@@ -64,6 +66,8 @@ pub(super) struct Tiled {
     strip: Option<Strip>,
     /// Scrolling only: where each parked window was sent, off every screen.
     offscreen: HashMap<isize, Rect>,
+    /// The tile's window that fills the screen, over the others.
+    full: Option<isize>,
 }
 
 #[derive(Default)]
@@ -554,6 +558,7 @@ impl Engine {
             back: None,
             strip,
             offscreen: HashMap::new(),
+            full: None,
         });
         self.tiling.trees.len() - 1
     }
@@ -822,6 +827,7 @@ impl Engine {
         self.tiling.trees[i].dirty = false;
         self.tiled_fit(i);
         self.tiled_sync();
+        let full = self.tiled_full(i);
         let t = &self.tiling.trees[i];
         let Some((work, dpi, gap)) = self.tile_area(&t.screen) else { return };
         let (screen, rects) = (t.screen.clone(), t.tree.rects(work, gap));
@@ -836,7 +842,7 @@ impl Engine {
         let hidden = self.stack_hidden();
         let mut moves = Vec::new();
         for (zone, key) in tiles {
-            let target = rects[zone];
+            let target = if full == Some(key) { fill::filled_rect(work, gap) } else { rects[zone] };
             let there = |m: isize| {
                 let at = |s: &Snapped| s.screen == screen && (s.from, s.to) == (zone, zone) && s.at == target;
                 self.snapped.get(&m).is_some_and(at) && self.current(hwnd_of(m)).is_some()
@@ -886,6 +892,7 @@ impl Engine {
     /// first, so the new shape never pulls it back.
     fn tiled_family(&mut self, i: usize, family: Family) {
         let Some((work, _, gap)) = self.tile_area(&self.tiling.trees[i].screen) else { return };
+        self.tiling.trees[i].full = None;
         self.tiled_check(i);
         if family == Family::Scrolling || self.tiling.trees[i].strip.is_some() {
             return self.scroll_family(i, family);

@@ -92,7 +92,7 @@ impl Group {
                 "Swap with the window to the left, right, above or below, Focus on this window, Spotlight"
             }
             Group::Zones => "Move window to next zone, Move window to previous zone",
-            Group::Sizes => "Grow, Shrink, Tile this screen's windows, Quick layout, Rotate windows and 7 more",
+            Group::Sizes => "Grow, Shrink, Tile this screen's windows, Quick layout, Rotate windows and 9 more",
             Group::Stacks => "Next and previous window in stack, Show overview, Show Seam's shortcuts",
             Group::Scrolling => "Scroll left and right, Move column left and right, Column width",
             Group::Pins => "Pin window on top, Keep window out of workspace switches, Release pinned windows",
@@ -250,6 +250,8 @@ fn windows(keys: &Hotkeys, add: &mut impl FnMut(&str, &str, Option<&String>, usi
     add(title("cycle_prev"), "cycle_prev", keys.cycle_prev.as_ref(), 973, stacks);
     add(title("float_tile"), "float_tile", keys.float_tile.as_ref(), 980, sizes);
     add(title("free_tiling"), "free_tiling", keys.free_tiling.as_ref(), 981, sizes);
+    add(title("next_layout"), "next_layout", keys.next_layout.as_ref(), 982, sizes);
+    add(title("fill_screen"), "fill_screen", keys.fill_screen.as_ref(), 983, sizes);
     add(title("overview"), "overview", keys.overview.as_ref(), 990, stacks);
     add(title("show_shortcuts"), "show_shortcuts", keys.show_shortcuts.as_ref(), 999, stacks);
     add(title("rotate"), "rotate", keys.rotate.as_ref(), 991, sizes);

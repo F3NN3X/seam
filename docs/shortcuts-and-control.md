@@ -106,6 +106,8 @@ A new install has the keys under **Default** and no key for everything else. Set
 | Previous window of this app | None | Ctrl+Shift+Alt+M | Goes round the other way |
 | Float or tile this window | None | A free Ctrl+Shift+Alt key | Takes the focused window out of tiling, or puts it back |
 | Free all windows | None | A free Ctrl+Shift+Alt key | Turns tiling off on the screen and puts every window back |
+| Next layout | None | A free Ctrl+Shift+Alt key | Arranges the tiled screen under the pointer the next way |
+| Fill the screen with this window | None | A free Ctrl+Shift+Alt key | Lets a tiled window fill its screen, and puts it back |
 | Show overview | None | Ctrl+Shift+Alt+O | Opens the overview of every window |
 | Show Seam's shortcuts | None | Ctrl+Shift+Alt+K | A sheet of the shortcuts that are set, over the screen the pointer is on |
 | Rotate windows | None | Ctrl+Shift+Alt+R | Moves every snapped window on the screen to the next zone. Add Shift to go the other way |

@@ -118,6 +118,8 @@ impl Engine {
             Put::Tile(zone) => {
                 log::info!("tiling: {app} takes zone {} of {}", zone + 1, tree.tiles.len());
                 self.tiling.trees[i].tree = tree;
+                // It would open behind a window that fills the screen.
+                self.tiling.trees[i].full = None;
                 self.tiled_apply(i);
             }
             Put::Stack(onto) => {

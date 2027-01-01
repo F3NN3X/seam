@@ -11,7 +11,8 @@ yanked = "deny"
 
 [licenses]
 # Permissive licences, plus MPL-2.0 (file-level copyleft, fine to link).
-# GPL and LGPL appear only as one choice in dual-licensed crates.
+# Each can go into a GPL-3.0 program. A dependency under the GPL is looked at
+# by hand first, so only Seam's own crates are let through.
 allow = [
     "0BSD",
     "Apache-2.0",
@@ -30,6 +31,11 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
+exceptions = [
+    { crate = "seam", allow = ["GPL-3.0-only"] },
+    { crate = "seam-settings", allow = ["GPL-3.0-only"] },
+    { crate = "seam-mcp", allow = ["GPL-3.0-only"] },
+]
 
 [bans]
 # gpui-kit's tree pulls in several versions of some crates; this is reported

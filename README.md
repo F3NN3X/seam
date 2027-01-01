@@ -10,7 +10,7 @@ Screens of different sizes and positions never meet the way they stand on your d
 
 [![Latest release](https://img.shields.io/github/v/release/F3NN3X/seam?style=flat-square&cacheSeconds=3600)](https://github.com/F3NN3X/seam/releases/latest)
 [![CI](https://github.com/F3NN3X/seam/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/F3NN3X/seam/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![License](https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/F3NN3X/seam/total?style=flat-square&cacheSeconds=3600)](https://github.com/F3NN3X/seam/releases)
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat-square)
 
@@ -151,4 +151,6 @@ More in [Getting started](docs/getting-started.md)
 
 ## License
 
-[MIT](LICENSE).
+Copyright (C) 2026 F3NN3X
+
+Seam is free software under the [GNU General Public License, version 3](LICENSE) only. It comes with no warranty. Versions up to 0.18.0 were released under the MIT license and stay under it.

@@ -159,9 +159,9 @@ impl Engine {
             return;
         }
         self.tiled_check(i);
-        if !self.tiling.trees[i].remove(key) {
-            return;
-        }
+        // The check has taken it out already when Windows was quick to destroy it. The
+        // others close up either way.
+        self.tiling.trees[i].remove(key);
         self.tiled_unstack(i);
         self.tiled_apply(i);
     }

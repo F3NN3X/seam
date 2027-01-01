@@ -12,6 +12,7 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 ### Fixed
 
 - **The window keys work on a tiled screen.** Move, Swap, Grow, Shrink and Give window two thirds of its group went by the layout saved for the screen and not by its tiles, so they did nothing or took the window out of tiling. Move and Swap now trade places with the window in the nearest tile that way
+- **A closed window no longer leaves a hole.** When Windows was quick to close a tiled window, the others sometimes stayed as they were until the next window opened or closed
 - **A stack in a tile moves and resizes with it.** When the window the tile was made for was behind another in its stack, the stack stayed where it was after a close, a rotation or a new window
 
 ## [0.18.0] - 2026-12-27

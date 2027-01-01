@@ -47,6 +47,14 @@ fn comes_back(away: Option<(bool, Option<Rect>)>, now: Rect, on_screen: bool, th
     }
 }
 
+/// Whether a window is where tiling put it: on its tile `at`, or as near as its smallest
+/// size let it. That size is known by app, so a window that fits its tile may have a
+/// bigger one on file from another window of the same app.
+fn left_there(now: Rect, at: Rect, min: tiling::Min) -> bool {
+    let side = |now: i32, at: i32, min: i32| if now > at + tiling::MOVED_PX { at.max(min) } else { at };
+    !tiling::moved(now, Rect { w: side(now.w, at.w, min.0), h: side(now.h, at.h, min.1), ..at }, true)
+}
+
 /// Whether two rects are the same but for the pixel a share is rounded by.
 fn same_rect(a: Rect, b: Rect) -> bool {
     [a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h].iter().all(|d| d.abs() <= tiling::MOVED_PX)
@@ -270,11 +278,7 @@ impl Engine {
             Place::Column { .. } => columns.zone_of(a.hwnd).and_then(|z| columns_at.get(z).copied()),
         };
         // Where tiling put it, or as near as its smallest size let it.
-        let there = |a: &Arrival| {
-            winutil::tile_at(hwnd_of(a.hwnd)).is_none_or(|at| {
-                !tiling::moved(a.frame, Rect { w: at.w.max(a.min.0), h: at.h.max(a.min.1), ..at }, true)
-            })
-        };
+        let there = |a: &Arrival| winutil::tile_at(hwnd_of(a.hwnd)).is_none_or(|at| left_there(a.frame, at, a.min));
         // No tile is where it was: the screen's size or its margins changed.
         let stayed = |a: &Arrival, m: &Mark| {
             winutil::tile_at(hwnd_of(a.hwnd)).zip(tile_now(a, m)).is_some_and(|(was, now)| same_rect(was, now))
@@ -432,6 +436,17 @@ mod tests {
         assert!(!comes_back(None, TILE, true, false, false), "moved while Seam was closed");
         assert!(comes_back(None, TILE, true, false, true), "the screen changed, so no tile is where it was");
         assert!(!comes_back(None, OTHER, false, false, true), "moved to another screen");
+    }
+
+    #[test]
+    fn a_window_on_its_tile_or_at_its_smallest_size_was_left_there() {
+        let big = Rect { w: 1500, h: 900, ..TILE };
+        assert!(left_there(TILE, TILE, (1, 1)));
+        assert!(left_there(TILE, TILE, (1500, 900)), "another window of the app can't go this small");
+        assert!(left_there(big, TILE, (1500, 900)), "this one couldn't go smaller");
+        assert!(!left_there(big, TILE, (1, 1)), "made bigger by hand");
+        assert!(!left_there(Rect { w: 1100, ..TILE }, TILE, (1500, 900)), "made bigger by hand, but not to that size");
+        assert!(!left_there(Rect { x: 90, ..TILE }, TILE, (1500, 900)), "moved by hand");
     }
 
     #[test]

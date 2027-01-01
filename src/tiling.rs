@@ -402,8 +402,19 @@ impl Tree {
         Some(Tree { node: Some(node), ..self.clone() }).filter(|t| t.fits(area, gap))
     }
 
+    /// The window to stack when the smallest sizes don't all fit: the last one too small in
+    /// its tile, of those that `may`. None when they do fit, or for the only window.
+    pub fn crowded(&self, area: Rect, gap: i32, may: impl Fn(isize) -> bool) -> Option<(isize, Min)> {
+        if self.windows().count() < 2 || self.fitted(area, gap).is_some() {
+            return None;
+        }
+        let rects = self.rects(area, gap);
+        let small = |(t, r): (&Tile, &Rect)| t.hwnd.filter(|_| r.w < t.min.0 || r.h < t.min.1).map(|h| (h, t.min));
+        self.tiles.iter().zip(&rects).filter_map(small).rfind(|(h, _)| may(*h))
+    }
+
     /// The window of the largest tile that has one: where a window that fits nowhere stacks.
-    fn largest_window(&self, area: Rect) -> Option<isize> {
+    pub fn largest_window(&self, area: Rect) -> Option<isize> {
         let rects = self.rects(area, 0);
         let filled = self.tiles.iter().zip(&rects).filter_map(|(t, r)| Some((t.hwnd?, area_of(r))));
         // The first of equals, so the choice doesn't depend on the order of a sort.
@@ -590,6 +601,27 @@ mod tests {
 
     fn rect_of(tree: &Tree, h: isize) -> Rect {
         tree.rects(AREA, 0)[tree.zone_of(h).unwrap()]
+    }
+
+    #[test]
+    fn a_layout_without_room_for_all_stacks_the_last_that_does_not_fit() {
+        let grid = Tree { family: Family::Grid, ..grow(Family::Grid, 6) };
+        let mut rows = grid.with_family(Family::MainStack, AREA, 0);
+        assert_eq!(rows.crowded(AREA, 0, |_| true), None, "no window has a smallest size");
+        for z in [2, 4] {
+            rows.tiles[z].min = (300, 500);
+        }
+        // Two of 500 and three of `MIN_ZONE_PX` are more than 1080.
+        assert_eq!(rows.crowded(AREA, 0, |_| true), Some((rows.tiles[4].hwnd.unwrap(), (300, 500))));
+        assert_eq!(
+            rows.crowded(AREA, 0, |h| Some(h) != rows.tiles[4].hwnd).map(|c| Some(c.0)),
+            Some(rows.tiles[2].hwnd)
+        );
+        let rest = rows.remove(rows.tiles[4].hwnd.unwrap()).unwrap();
+        assert_eq!(rest.crowded(AREA, 0, |_| true), None, "the other one has room then");
+        let mut alone = grow(Family::Smart, 1);
+        alone.tiles[0].min = (5000, 5000);
+        assert_eq!(alone.crowded(AREA, 0, |_| true), None);
     }
 
     #[test]

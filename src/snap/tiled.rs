@@ -629,10 +629,47 @@ impl Engine {
 
     /// Tree `i`'s tiles make room for a window below its smallest size, as after a close laid
     /// them out again or a swap put a big window in a small tile. A strip sizes its own columns.
+    /// Without room for all, as in a layout that cuts the screen another way, the last that
+    /// doesn't fit goes in a stack until there is.
     fn tiled_fit(&mut self, i: usize) {
+        let mut stacked = Vec::new();
+        while let Some((key, min)) = self.tiled_crowded(i) {
+            if !self.tiling.trees[i].remove(key) {
+                break;
+            }
+            stacked.push((key, min));
+        }
         if let Some(tree) = self.tiled_roomier(i) {
             self.tiling.trees[i].tree = tree;
         }
+        for (key, min) in stacked {
+            let t = &self.tiling.trees[i];
+            let Some((work, ..)) = self.tile_area(&t.screen) else { return };
+            let Some(onto) = t.tree.largest_window(work) else { return };
+            log::info!("tiling: no room for every window in this layout, so one joins a stack");
+            // Those that wait in its stack go along, and wait there.
+            let waiting: Vec<(isize, tiling::Min)> = self.waiting_with(i, key);
+            self.tiling.trees[i].overflow.retain(|w| !waiting.contains(w));
+            self.tiled_stack(i, key, min, onto);
+            for (k, min) in waiting {
+                self.tiled_stack(i, k, min, onto);
+            }
+        }
+    }
+
+    /// The windows tiling stacked in `key`'s tile, which wait there for room.
+    fn waiting_with(&self, i: usize, key: isize) -> Vec<(isize, tiling::Min)> {
+        let Some(s) = self.stacks.of(key) else { return Vec::new() };
+        self.tiling.trees[i].overflow.iter().copied().filter(|(k, _)| *k != key && s.members.contains(k)).collect()
+    }
+
+    /// The next window of tree `i` to stack because this layout has no room for all. Not one
+    /// with others stacked on it by hand.
+    fn tiled_crowded(&self, i: usize) -> Option<(isize, tiling::Min)> {
+        let t = &self.tiling.trees[i];
+        let (work, _, gap) = self.tile_area(&t.screen).filter(|_| t.strip.is_none())?;
+        let may = |k| self.stacks.of(k).is_none_or(|s| s.members.len() == self.waiting_with(i, k).len() + 1);
+        t.tree.crowded(work, gap, may)
     }
 
     /// Whether `tiled_fit` would change tree `i`.
@@ -723,6 +760,8 @@ impl Engine {
         for r in &mut t.resting {
             r.1 = usize::MAX;
         }
+        // The new shape may have room for those that wait in a stack.
+        self.tiled_unstack(i);
         self.tiled_apply(i);
     }
 }

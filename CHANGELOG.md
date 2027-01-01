@@ -6,8 +6,9 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ### Added
 
-- **Three more ways to tile a screen.** **Rows** stacks the windows top to bottom, and **Three columns** keeps the first window in the middle with the others on both sides. **Main + stack** now puts the main window on top on a portrait screen. The choice on the Windows page is a list now
-- **Change the layout with a key.** **Next layout** steps the tiled screen under the pointer through the layouts and shows the name. No key until you set one
+- **Three more ways to tile a screen.** **Rows** stacks the windows top to bottom, and **Three columns** keeps the first window in the middle with the others on both sides. The choice on the Windows page is a list now
+- **Tall screens get rows.** On a screen that is taller than wide, **Smart**, **Grid** and **Main + stack** put windows one above the other at full width, and two share a row only when they would get too low. Main + stack has its main window on top
+- **Change the layout with a key.** **Next layout** steps the tiled screen under the pointer through the layouts and shows the name, passing over Columns and Three columns on a tall screen. No key until you set one
 - **Let one tiled window fill the screen.** **Fill the screen with this window** puts the focused one in front of the others at full size, and the second press puts it back in its tile. No key until you set one
 
 ### Changed

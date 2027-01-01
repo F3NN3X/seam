@@ -264,11 +264,13 @@ pub(super) fn next_layout(app: &mut App) {
         return log::info!("next layout: smart tiling is off on that screen");
     };
     let now = app.cfg.desks.get(&app.sig).and_then(|d| d.tiling.get(&screen)).map(|t| t.family).unwrap_or_default();
-    let next = now.next();
     let Some(at) = app.mons.iter().position(|m| m.id == screen) else { return };
+    let rect = app.mons[at].rect;
+    let tall = rect.bottom - rect.top > rect.right - rect.left;
+    let (next, round) = (now.next(tall), Family::round(tall));
     set_tiling(app, Some(at as u32 + 1), None, Some(next), None);
-    let place = Family::ALL.iter().position(|f| *f == next).unwrap_or(0) + 1;
-    switch_label::show(next.title(), &switch_label::place_text(place, Family::ALL.len()), &[app.mons[at].rect]);
+    let place = round.iter().position(|f| *f == next).unwrap_or(0) + 1;
+    switch_label::show(next.title(), &switch_label::place_text(place, round.len()), &[rect]);
 }
 
 /// "Fill the screen with this window", for the focused window.

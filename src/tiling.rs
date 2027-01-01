@@ -36,10 +36,19 @@ impl Family {
         Family::Scrolling,
     ];
 
-    /// The family after this one, as Next layout steps them, round to the first.
-    pub fn next(self) -> Family {
+    /// The families Next layout steps through on a screen, in order. One taller than wide
+    /// has no room for columns side by side, so it passes over those.
+    pub fn round(tall: bool) -> Vec<Family> {
+        let wide = |f: &Family| matches!(f, Family::Columns | Family::ThreeColumns);
+        Family::ALL.into_iter().filter(|f| !tall || !wide(f)).collect()
+    }
+
+    /// The family after this one in that round, and round to the first.
+    pub fn next(self, tall: bool) -> Family {
         let at = Family::ALL.iter().position(|f| *f == self).unwrap_or(0);
-        Family::ALL[(at + 1) % Family::ALL.len()]
+        let rest = Family::ALL.into_iter().cycle().skip(at + 1).take(Family::ALL.len());
+        let round = Family::round(tall);
+        rest.into_iter().find(|f| round.contains(f)).unwrap_or_default()
     }
 
     pub fn title(self) -> &'static str {
@@ -123,6 +132,21 @@ fn even(dir: Dir, n: usize) -> Node {
     }
 }
 
+/// The height a window on a tall screen has at least, as a share of its width, before two go
+/// side by side.
+const ROW_SHARE: f32 = 0.4;
+
+/// `n` windows on a screen taller than wide: one above the other up to `alone` of them, then
+/// two to a row, an odd one having the first row for itself.
+fn rows(n: usize, alone: usize) -> Node {
+    if n <= alone {
+        return even(Dir::Horizontal, n);
+    }
+    let (first, rest) = if n.is_multiple_of(2) { (2, n - 2) } else { (1, n - 1) };
+    let row = even(Dir::Vertical, first);
+    if rest == 0 { row } else { split(Dir::Horizontal, 1.0 / n.div_ceil(2) as f32, row, rows(rest, 0)) }
+}
+
 /// Columns of rows, as square as `n` allows, filled column by column.
 fn grid(n: usize) -> Node {
     let cols = (1..=n).find(|c| c * c >= n).unwrap_or(1);
@@ -145,13 +169,10 @@ fn main_side(area: Rect) -> Dir {
     if area.h > area.w { Dir::Horizontal } else { Dir::Vertical }
 }
 
-fn across(dir: Dir) -> Dir {
-    if dir == Dir::Vertical { Dir::Horizontal } else { Dir::Vertical }
-}
-
 /// A fixed family's tree for `n` windows. Main + stack keeps the main share a handle
-/// gave `before`, and the way it cuts unless `side` says; Columns, Rows and Grid are even by
-/// count, which is what they promise (D565). `left` is how many of Three columns' windows
+/// gave `before`; Columns, Rows and Grid are even by count, which is what they promise
+/// (D565). Main + stack and Grid go one above the other on a tall screen, which `side` says,
+/// or else the way `before` cuts. `left` is how many of Three columns' windows
 /// are left of the main one.
 fn fixed(family: Family, n: usize, before: Option<&Node>, side: Option<Dir>, left: usize) -> Node {
     match family {
@@ -164,11 +185,15 @@ fn fixed(family: Family, n: usize, before: Option<&Node>, side: Option<Dir>, lef
                 _ => (Dir::Vertical, MAIN_SHARE),
             };
             let dir = side.unwrap_or(was);
-            split(dir, main, leaf(), even(across(dir), n - 1))
+            let rest = if dir == Dir::Horizontal { rows(n - 1, 3) } else { even(Dir::Horizontal, n - 1) };
+            split(dir, main, leaf(), rest)
         }
         Family::MainStack => leaf(),
         Family::ThreeColumns => three(left, n.saturating_sub(left + 1), before),
-        Family::Grid => grid(n),
+        Family::Grid => {
+            let was = before.and_then(|b| if let Node::Split { split: dir, .. } = b { Some(*dir) } else { None });
+            if side.or(was) == Some(Dir::Horizontal) { rows(n, 4) } else { grid(n) }
+        }
     }
 }
 
@@ -527,7 +552,8 @@ impl Tree {
     }
 
     /// Where `hwnd` goes, and the tree after. The largest empty tile it fits first;
-    /// then Smart splits the largest tile along its longer side and gives it the
+    /// then Smart splits the largest tile along its longer side, or into rows on a tall screen
+    /// while they are high enough, and gives it the
     /// second half, and a fixed family lays every window out again with it last. A window
     /// that leaves below its smallest size gets room from the tiles beside it (`fitted`),
     /// and Smart tries the shorter side too. When the smallest sizes still don't fit, or
@@ -558,7 +584,10 @@ impl Tree {
                 let cells = zones::rects(node, area, 0);
                 let at = (0..cells.len())
                     .fold(0, |best, i| if area_of(&cells[i]) > area_of(&cells[best]) { i } else { best });
-                let (longer, shorter) = if cells[at].w >= cells[at].h {
+                // A tall screen's windows go one above the other for as long as that leaves a fair height.
+                let cell = cells[at];
+                let low = main_side(area) == Dir::Horizontal && cell.h as f32 >= 2.0 * ROW_SHARE * cell.w as f32;
+                let (longer, shorter) = if cell.w >= cell.h && !low {
                     (Dir::Vertical, Dir::Horizontal)
                 } else {
                     (Dir::Horizontal, Dir::Vertical)
@@ -697,7 +726,7 @@ impl Tree {
         let node = match self.family {
             Family::Smart => halved(node),
             Family::ThreeColumns => fixed(self.family, self.tiles.len(), None, None, columns_of(node).left),
-            Family::MainStack => {
+            Family::MainStack | Family::Grid => {
                 let side = if let Node::Split { split: dir, .. } = node { Some(*dir) } else { None };
                 fixed(self.family, self.tiles.len(), None, side, 0)
             }
@@ -726,11 +755,36 @@ mod tests {
         let tree = (1..=3).fold(Tree::new(Family::MainStack), |t, h| t.insert(TALL, 0, h, NONE).unwrap().0);
         let rects = tree.rects(TALL, 0);
         assert_eq!(rects[0], Rect { x: 0, y: 0, w: 1080, h: 1152 });
-        assert!(rects[1].y == 1152 && rects[2].y == 1152 && rects[2].x == 540, "the others share the rest");
+        assert!(rects[1..].iter().all(|r| r.w == 1080 && r.h == 384), "the others are one above the other");
         // It stays that way when one closes, when it is evened and from another family.
         assert_eq!(tree.remove(3).unwrap().rects(TALL, 0)[0], rects[0]);
         assert_eq!(tree.evened().rects(TALL, 0), rects);
         assert_eq!(grow(Family::Columns, 3).with_family(Family::MainStack, TALL, 0).rects(TALL, 0), rects);
+    }
+
+    #[test]
+    fn a_tall_screen_puts_windows_one_above_the_other() {
+        let tall = Rect { x: 0, y: 0, w: 1440, h: 3440 };
+        let on = |family, n: isize| (1..=n).fold(Tree::new(family), |t, h| t.insert(tall, 0, h, NONE).unwrap().0);
+        let widths = |t: &Tree| t.rects(tall, 0).iter().map(|r| r.w).collect::<Vec<_>>();
+        for family in [Family::Smart, Family::Grid, Family::MainStack] {
+            for n in 1..=4 {
+                assert!(widths(&on(family, n)).iter().all(|w| *w == 1440), "{family:?} {n}");
+            }
+            // None is ever narrower than half the screen, and none is lost or overlaps.
+            for n in 5..=MAX_TILES as isize {
+                let tree = on(family, n);
+                let rects = tree.rects(tall, 0);
+                assert!(rects.iter().all(|r| r.w >= 720), "{family:?} {n}");
+                assert_eq!(rects.iter().map(area_of).sum::<i64>(), area_of(&tall), "{family:?} {n}");
+                assert!(zones::within_limits(&tree.layout()), "{family:?} {n}");
+            }
+        }
+        // An odd one has a row for itself, and it stays so when one closes or it is evened.
+        let five = on(Family::Grid, 5);
+        assert_eq!(widths(&five), [1440, 720, 720, 720, 720]);
+        assert_eq!(five.remove(5), Some(Tree { tiles: five.tiles[..4].to_vec(), ..on(Family::Grid, 4) }));
+        assert_eq!(five.evened(), five);
     }
 
     /// The window in the middle column, and how many are on each side of it.
@@ -793,13 +847,19 @@ mod tests {
 
     #[test]
     fn next_layout_goes_round_every_family() {
-        let mut seen = vec![Family::Smart];
-        while let next = seen[seen.len() - 1].next()
-            && next != Family::Smart
-        {
-            seen.push(next);
+        for tall in [false, true] {
+            let mut seen = vec![Family::Smart];
+            while let next = seen[seen.len() - 1].next(tall)
+                && next != Family::Smart
+            {
+                seen.push(next);
+            }
+            assert_eq!(seen, Family::round(tall));
         }
-        assert_eq!(seen, Family::ALL);
+        assert_eq!(Family::round(false), Family::ALL);
+        // From one that a tall screen passes over, to the next it has.
+        assert_eq!(Family::Columns.next(true), Family::Rows);
+        assert_eq!(Family::ThreeColumns.next(true), Family::Grid);
     }
 
     #[test]

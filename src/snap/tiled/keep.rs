@@ -364,6 +364,14 @@ impl Engine {
         rest
     }
 
+    /// Whether a window tiling stacked because it has no room is where it was put, though the
+    /// tile is smaller than it can get, so it sticks out.
+    pub(in crate::snap) fn waits_in_tile(&self, key: isize) -> bool {
+        let min = self.tiling.trees.iter().flat_map(|t| &t.overflow).find(|(k, _)| *k == key).map(|(_, min)| *min);
+        min.zip(self.snapped.get(&key))
+            .is_some_and(|(min, s)| winutil::visible_rect(hwnd_of(key)).is_some_and(|now| left_there(now, s.at, min)))
+    }
+
     /// These windows are tiling's no more.
     pub(super) fn tiled_forget(&mut self, keys: &[isize]) {
         for k in keys {

@@ -206,7 +206,7 @@ impl Engine {
             stack::Seen {
                 hwnd: *m,
                 live: self.same_window(*m, false) && !winutil::is_minimized(h) && !winutil::is_maximized(h),
-                in_place: self.current(h).is_some(),
+                in_place: self.current(h).is_some() || self.waits_in_tile(*m),
                 place: record.map(|x| ((x.screen.clone(), x.from, x.to), x.at)),
             }
         };

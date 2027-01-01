@@ -327,6 +327,18 @@ pub fn holders(
         .collect()
 }
 
+/// The zones of `tree` a drag left empty: a window that had that place in `old` is in another
+/// tile now, or `stacked` in one. Last first, for `remove_zone`.
+pub fn left_empty(old: &Tree, tree: &Tree, area: Rect, stacked: impl Fn(isize) -> bool) -> Vec<usize> {
+    let (was, now) = (old.rects(area, 0), tree.rects(area, 0));
+    let from = |at: &Rect| {
+        let holder = old.tiles.iter().zip(&was).find(|(_, r)| *r == at).and_then(|(t, _)| t.hwnd);
+        holder.is_some_and(|h| tree.zone_of(h).is_some() || stacked(h))
+    };
+    let empty = |z: &usize| tree.tiles[*z].hwnd.is_none() && from(&now[*z]);
+    (0..tree.tiles.len().min(now.len())).rev().filter(empty).collect()
+}
+
 /// A tiled window this far off its tile, or this much bigger, was moved since. One that
 /// came out a little smaller, as a terminal that sizes itself by whole characters does,
 /// wasn't, and neither was one that can't be resized.
@@ -601,6 +613,25 @@ mod tests {
 
     fn rect_of(tree: &Tree, h: isize) -> Rect {
         tree.rects(AREA, 0)[tree.zone_of(h).unwrap()]
+    }
+
+    #[test]
+    fn a_drop_on_another_tile_closes_the_one_it_left() {
+        let old = grow(Family::Smart, 3);
+        // 1 is dropped on an edge of 2, which splits that tile.
+        let at = old.zone_of(2).unwrap();
+        let mut split = old.clone();
+        split.node = zones::split_leaf(old.node.as_ref().unwrap(), at, Dir::Horizontal);
+        split.tiles.insert(at, Tile { hwnd: Some(1), min: NONE });
+        split.tiles[0].hwnd = None;
+        assert_eq!(left_empty(&old, &split, AREA, |_| false), vec![0]);
+        covers(&split.remove_zone(0).unwrap());
+        // Or stacked on it with S.
+        let stacked = old.vacate(1).unwrap();
+        assert_eq!(left_empty(&old, &stacked, AREA, |h| h == 1), vec![0]);
+        // One that closed or floats is not this rule's, and a tile empty before stays.
+        assert!(left_empty(&old, &stacked, AREA, |_| false).is_empty());
+        assert!(left_empty(&stacked, &stacked, AREA, |_| true).is_empty());
     }
 
     #[test]

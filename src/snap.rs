@@ -53,7 +53,7 @@ pub use tiled::{
     FreeUndo, Turned, is_tiled, on_strip, take_tiling_capped, take_tiling_refused, tiled, tiled_dragged, tiled_layout,
     tiling_can_unfree, tiling_column, tiling_desktop, tiling_events, tiling_float, tiling_free, tiling_free_for_quit,
     tiling_from_now_on, tiling_reset, tiling_restore, tiling_resync, tiling_rotate, tiling_scroll, tiling_switch_ended,
-    tiling_trade, tiling_unfree, tiling_unpark_for_quit, tiling_unsplit, tiling_unstrand,
+    tiling_trade, tiling_undrop, tiling_unfree, tiling_unpark_for_quit, tiling_unsplit, tiling_unstrand,
 };
 
 /// A window the tray couldn't move, probably because it runs as administrator.

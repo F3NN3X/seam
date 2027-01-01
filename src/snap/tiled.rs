@@ -99,6 +99,9 @@ pub(super) struct Tiling {
     /// A screen whose split was undone, its splits before it, and when, for the next
     /// resync within `UNSPLIT_FOR`.
     unsplit: Option<(String, Node, Instant)>,
+    /// A screen's tiles before a drop whose old place closed, those after it, and when, for
+    /// Undo within `UNSPLIT_FOR`.
+    dropped: Option<(String, Tree, Tree, Instant)>,
     /// A drop past the strip's column cap floated a window, for the tray's notice.
     capped: bool,
 }
@@ -194,6 +197,12 @@ pub fn tiling_restore(screen: &str, before: Node, after: Node) -> bool {
 /// Undo's windows land (`tiling_resync`). False when they aren't the split's any more.
 pub fn tiling_unsplit(screen: &str, before: Node, after: &Node) -> bool {
     with_engine(|e| e.tiled_unsplit(screen, before, after)).unwrap_or(false)
+}
+
+/// Undo of a drop that closed the tile it came from: every window goes back to the tile it
+/// had before. False when there was none on the screen, or its tiles changed since.
+pub fn tiling_undrop(screen: &str) -> bool {
+    with_engine(|e| e.tiled_undrop(screen)).unwrap_or(false)
 }
 
 /// The tiled screens follow where the windows are, now or once the moves under way land.

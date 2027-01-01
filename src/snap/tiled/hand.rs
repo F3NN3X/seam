@@ -185,6 +185,19 @@ impl Engine {
                 }
             }
             self.capped_drop(i, &mut tree, &out);
+            // Dropped on another tile, its own closes.
+            let mut dropped = false;
+            if self.tiling.trees[i].strip.is_none()
+                && let Some((work, ..)) = self.tile_area(&screen)
+            {
+                for zone in tiling::left_empty(&old, &tree, work, |k| stacked.contains(&k)) {
+                    if let Some(less) = tree.remove_zone(zone) {
+                        tree = less;
+                        self.tiling.trees[i].closed_zone(zone);
+                        (close, dropped) = (true, true);
+                    }
+                }
+            }
             if tree == old {
                 continue;
             }
@@ -206,6 +219,10 @@ impl Engine {
             if close || t.strip.is_some() || self.tiled_tight(i) {
                 self.tiled_unstack(i);
                 self.tiled_apply(i);
+            }
+            if dropped {
+                let after = self.tiling.trees[i].tree.clone();
+                self.tiling.dropped = Some((screen, old, after, Instant::now()));
             }
         }
         if changed {
@@ -269,6 +286,19 @@ impl Engine {
             return false;
         }
         self.tiling.unsplit = Some((screen.to_string(), before, Instant::now()));
+        true
+    }
+
+    pub(in crate::snap) fn tiled_undrop(&mut self, screen: &str) -> bool {
+        let here = |t: &Tiled| t.screen == screen && t.desktop == self.tiling.desktop;
+        let Some(i) = self.tiling.trees.iter().position(here).filter(|_| self.tiling_on(screen)) else { return false };
+        let tree = &self.tiling.trees[i].tree;
+        let ours = |(s, _, after, at): &mut (String, Tree, Tree, Instant)| {
+            *s == screen && after == tree && at.elapsed() < UNSPLIT_FOR
+        };
+        let Some((_, before, ..)) = self.tiling.dropped.take_if(ours) else { return false };
+        self.tiling.trees[i].tree = before;
+        self.tiled_apply(i);
         true
     }
 

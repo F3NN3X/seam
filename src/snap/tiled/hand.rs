@@ -218,6 +218,15 @@ impl Engine {
                 }
             }
             if tree == old {
+                // The window that filled the screen was dropped on its own tile.
+                let rects = self.tile_area(&screen).map(|(work, _, gap)| old.rects(work, gap)).unwrap_or_default();
+                let dropped = |k: &mut isize| {
+                    let tile = old.zone_of(*k).and_then(|z| rects.get(z));
+                    tile.is_some() && self.snapped.get(k).map(|s| &s.at) == tile
+                };
+                if self.tiling.trees[i].full.take_if(dropped).is_some() {
+                    self.tiled_apply(i);
+                }
                 continue;
             }
             changed = true;
@@ -233,10 +242,11 @@ impl Engine {
             let t = &mut self.tiling.trees[i];
             t.overflow.retain(|(k, _)| stacked.contains(k));
             t.tree = tree;
-            t.full = None;
+            // A window that filled the screen goes back to its tile.
+            let filled = t.full.take().is_some();
             // Scrolling: the view's columns follow the drag, and the strip settles around them.
             // A swap can put a big window in a small tile, which the others then make room for.
-            if close || t.strip.is_some() || self.tiled_tight(i) {
+            if close || filled || t.strip.is_some() || self.tiled_tight(i) {
                 self.tiled_unstack(i);
                 self.tiled_apply(i);
             }

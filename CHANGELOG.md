@@ -4,6 +4,10 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+### Changed
+
+- **Seam's license is now GPL-3.0.** It was MIT before. Seam is still free to use, change and share. If you share a changed version, it has to be under GPL-3.0 too, with its source. Versions up to 0.18.0 stay under MIT
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

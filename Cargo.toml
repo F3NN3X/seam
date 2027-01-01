@@ -15,7 +15,7 @@ version = "0.18.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Line up your screens on Windows 11 so the pointer crosses where they physically meet."
-license = "MIT"
+license = "GPL-3.0-only"
 
 [lints]
 workspace = true

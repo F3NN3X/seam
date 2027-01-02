@@ -360,6 +360,47 @@ pub fn set_tile_stamp(h: HWND, order: u32) {
     }
 }
 
+/// The window's place in its arrangement, as `tilemark::Mark` packs it, beside the tile
+/// stamp, so its tile and its size come back too.
+const TILE_MARK: PCWSTR = w!("Seam_tile_mark");
+
+/// The window's `Seam_tile_mark` bits, or 0 for none.
+pub fn tile_mark(h: HWND) -> u64 {
+    unsafe { GetPropW(h, TILE_MARK).0 as usize as u64 }
+}
+
+/// Replace the mark. 0 removes it.
+pub fn set_tile_mark(h: HWND, bits: u64) {
+    unsafe {
+        if bits == 0 {
+            let _ = RemovePropW(h, TILE_MARK);
+        } else {
+            let _ = SetPropW(h, TILE_MARK, Some(HANDLE(bits as usize as *mut _)));
+        }
+    }
+}
+
+/// Where tiling put the window's frame, so the next start knows one that was moved since.
+const TILE_AT: PCWSTR = w!("Seam_tile_at");
+
+pub fn tile_at(h: HWND) -> Option<Rect> {
+    crate::tilemark::unpack_rect(unsafe { GetPropW(h, TILE_AT).0 as usize as u64 })
+}
+
+/// Replace it. None removes it.
+pub fn set_tile_at(h: HWND, at: Option<Rect>) {
+    unsafe {
+        match at.map(crate::tilemark::pack_rect) {
+            Some(bits) => {
+                let _ = SetPropW(h, TILE_AT, Some(HANDLE(bits as usize as *mut _)));
+            }
+            None => {
+                let _ = RemovePropW(h, TILE_AT);
+            }
+        }
+    }
+}
+
 pub fn is_floated(h: HWND) -> bool {
     unsafe { !GetPropW(h, FLOAT).0.is_null() }
 }

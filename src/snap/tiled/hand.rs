@@ -45,6 +45,7 @@ impl Engine {
         if now == self.tiling.desktop && !first {
             if !was_known {
                 self.tiled_sync();
+                self.tiled_await_settle();
             }
             return;
         }
@@ -88,6 +89,8 @@ impl Engine {
         }
         // A parked window gone to on this desktop, by Alt+Tab or the taskbar, scrolls into view now.
         self.scroll_focus_waited();
+        // Windows here may belong to a screen that is back.
+        self.tiled_await_settle();
     }
 
     /// The desktop in front changed, as it does when one is deleted and Windows moves its
@@ -330,7 +333,7 @@ impl Engine {
             let t = &self.tiling.trees[i];
             let onto = self.tile_area(screen).and_then(|(work, ..)| t.tree.largest_window(work));
             if let Some(onto) = onto {
-                self.tiled_stack(i, k, min, onto);
+                self.tiled_stack(i, k, min, onto, true);
             }
         }
         Some(true)
@@ -365,9 +368,8 @@ impl Engine {
     /// The drag ended: the tiled screens follow it, then the arrivals that waited for it.
     pub(in crate::snap) fn tiled_after_drag(&mut self, dragged: isize) {
         self.tiled_resync(Some(dragged));
-        for a in std::mem::take(&mut self.tiling.waiting) {
-            self.tile_arrived(a);
-        }
+        let waited = std::mem::take(&mut self.tiling.waiting);
+        self.tiles_back(waited);
         self.scroll_focus_waited();
     }
 
@@ -436,6 +438,9 @@ impl Engine {
         let freed: Vec<Freed> = self.tiling.trees.iter().map(|t| (t.screen.clone(), t.desktop.clone())).collect();
         let landing = freed.iter().flat_map(|(s, d)| self.free_screen(s, d, Some(until)).1).collect();
         self.finish_placing();
+        // Nothing of a screen that is away is tiled by the next start either.
+        let away: Vec<isize> = self.tiling.away.keys().copied().collect();
+        self.tiled_forget(&away);
         (landing, freed)
     }
 

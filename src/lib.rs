@@ -26,6 +26,7 @@ pub mod shortcuts_sheet;
 pub mod stack;
 pub mod state;
 pub mod strip;
+pub mod tilemark;
 pub mod tiling;
 pub mod turn;
 pub mod updates;

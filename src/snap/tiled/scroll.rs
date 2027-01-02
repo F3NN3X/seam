@@ -471,6 +471,7 @@ impl Engine {
         self.tiling.trees = trees;
         self.window_pump();
         self.tiled_sync();
+        self.tiled_await_settle();
     }
 
     /// Every parked window on every strip comes back onto `screens` at once, as a display

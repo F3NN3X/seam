@@ -23,6 +23,7 @@ use std::time::Duration;
 mod arrive;
 mod gaps;
 mod hand;
+mod keep;
 mod scroll;
 mod trade;
 mod turn;
@@ -107,6 +108,14 @@ pub(super) struct Tiling {
     dropped: Option<Dropped>,
     /// A drop past the strip's column cap floated a window, for the tray's notice.
     capped: bool,
+    /// The mark each tiled window carries now, and where tiling puts it.
+    marks: HashMap<isize, (u64, Option<Rect>)>,
+    /// Windows whose tree ended with its screen or desk, until it is back.
+    away: HashMap<isize, keep::Away>,
+    /// The screens are changing in this update, so a tree that ends is put away.
+    screens_moved: bool,
+    /// Wakes once Windows is done moving windows after screens changed.
+    return_timer: usize,
     /// Windows a pin took out of their tile, which get one again once unpinned.
     pinned_out: Vec<isize>,
 }
@@ -143,6 +152,8 @@ pub fn tiling_events() -> bool {
         for event in events {
             match event {
                 Event::Arrived(a) => e.tile_arrived(a),
+                Event::Back(list) => e.tiles_back(list),
+                Event::Pinned(list) => e.tiling.pinned_out.extend(list),
                 Event::Left { hwnd, minimized } => e.tile_left(hwnd, minimized),
                 Event::Desktop(id) => e.tiled_desktop(id),
                 Event::Focused(hwnd) => e.tiled_focused(hwnd),
@@ -407,6 +418,7 @@ impl Engine {
             self.sync_hook();
             self.sync_overlay();
         }
+        self.tiled_marks();
         self.sync_dividers();
         let resting: HashSet<isize> =
             self.tiling.trees.iter().flat_map(|t| t.resting.iter().map(|(h, ..)| *h)).collect();
@@ -469,6 +481,8 @@ impl Engine {
             }
         }
         self.scroll_focus_waited();
+        self.tiled_await_settle();
+        self.tiled_pins();
     }
 
     /// The work area changed under the trees of the desktop in front: each puts its windows in
@@ -502,8 +516,14 @@ impl Engine {
         let screens = self.screens_now();
         self.unpark(&t, None, &[], &screens);
         self.tiling.unsplit.take_if(|(s, ..)| *s == t.screen);
+        let away = self.tiling.screens_moved;
+        if away {
+            self.tiled_put_away(&t);
+        }
         for k in t.all() {
-            winutil::set_tile_stamp(hwnd_of(k), 0);
+            if !away {
+                winutil::set_tile_stamp(hwnd_of(k), 0);
+            }
             if t.desktop == self.tiling.desktop {
                 self.unsnap(hwnd_of(k), true);
             } else {
@@ -657,7 +677,7 @@ impl Engine {
             let (stood, when) = self.tiling.busy.get(&key)?;
             Some(still_busy(*stood, when.elapsed(), winutil::window_rect(h)?))
         };
-        tiling::moved(now, s.at, winutil::is_resizable(h)) && busy() != Some(true)
+        tiling::moved(now, s.at, winutil::is_resizable(h)) && busy() != Some(true) && !self.at_its_smallest(key)
     }
 
     /// A window stood at `stood` through every retry of its move. Whether it is a tiled one:
@@ -691,6 +711,10 @@ impl Engine {
             }
             self.tiled_apply(i);
         }
+        // While nothing may be tiled they wait, and this runs again once it may.
+        if !self.active() {
+            return;
+        }
         let out = std::mem::take(&mut self.tiling.pinned_out);
         let (still, free): (Vec<isize>, Vec<isize>) =
             out.into_iter().partition(|k| winutil::pinned_on_top(hwnd_of(*k)));
@@ -710,11 +734,12 @@ impl Engine {
         t.before.remove(&key);
         t.offscreen.remove(&key);
         let h = hwnd_of(key);
-        winutil::set_tile_stamp(h, 0);
-        // A pin isn't a float by hand: unpinned, the window is tiled again.
+        // A pin isn't a float by hand: unpinned, the window is tiled again. Its stamp says so
+        // to the next start.
         if winutil::pinned_on_top(h) && !winutil::is_floated(h) {
             self.tiling.pinned_out.push(key);
         } else {
+            winutil::set_tile_stamp(h, 0);
             winutil::set_floated(h, true);
         }
         if self.snapped.contains_key(&key) {
@@ -745,9 +770,9 @@ impl Engine {
             // Those that wait in its stack go along, and wait there.
             let waiting: Vec<(isize, tiling::Min)> = self.waiting_with(i, key);
             self.tiling.trees[i].overflow.retain(|w| !waiting.contains(w));
-            self.tiled_stack(i, key, min, onto);
+            self.tiled_stack(i, key, min, onto, true);
             for (k, min) in waiting {
-                self.tiled_stack(i, k, min, onto);
+                self.tiled_stack(i, k, min, onto, true);
             }
         }
     }
@@ -825,9 +850,18 @@ impl Engine {
                 continue;
             }
             // In the zone before it lands, so none is taken for a stray and leaves the stack.
+            let stacked = members.len() > 1;
             for m in members {
-                if let Some(s) = self.snapped.get_mut(&m).filter(|s| s.screen == screen) {
-                    (s.from, s.to) = (zone, zone);
+                match self.snapped.get_mut(&m) {
+                    Some(s) if s.screen == screen => (s.from, s.to) = (zone, zone),
+                    // A stack that is back after a restart has no record of its windows yet.
+                    None if stacked => {
+                        let h = hwnd_of(m);
+                        let old = winutil::window_rect(h).map(|r| (r.w, r.h, winutil::monitor_dpi(h)));
+                        self.snapped
+                            .insert(m, Snapped { old, screen: screen.clone(), from: zone, to: zone, at: target });
+                    }
+                    _ => {}
                 }
             }
             let place =

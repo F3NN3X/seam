@@ -37,12 +37,20 @@ pub struct Arrival {
     pub min: (i32, i32),
     /// Its `Seam_tile` order when a restart tiles it again, else 0.
     pub order: u32,
+    /// Its place in the arrangement it was in (`winutil::tile_mark`), or 0.
+    pub mark: u64,
     /// It came back from minimized: only a window tiled before it was minimized counts.
     pub restored: bool,
+    /// The Float or tile key asked for it.
+    pub asked: bool,
 }
 
 pub enum Event {
     Arrived(Arrival),
+    /// The windows tiled before a restart, or before their screen went, all at once.
+    Back(Vec<Arrival>),
+    /// Windows a pin took out of their tile before a restart, still pinned.
+    Pinned(Vec<isize>),
     /// Closed or minimized.
     Left {
         hwnd: isize,
@@ -304,7 +312,7 @@ fn work(jobs: Receiver<Job>) {
         let mut said = false;
         for job in batch {
             match job {
-                Job::Arrived { hwnd, restored, asked } => match arrival(&mut desktops, hwnd, restored, asked) {
+                Job::Arrived { hwnd, restored, asked } => match arrival(&mut desktops, hwnd, restored, asked, false) {
                     Ok(a) => events.push(Event::Arrived(a)),
                     Err(why) if asked => events.push(Event::Refused(why)),
                     Err(why) => {
@@ -341,7 +349,10 @@ fn work(jobs: Receiver<Job>) {
                     }
                 }
                 Job::Retile => {
-                    events.extend(stamped(&mut desktops).into_iter().map(Event::Arrived));
+                    events.push(Event::Back(stamped(&mut desktops)));
+                    let pinned = |h: &HWND| winutil::tile_stamp(*h) != 0 && winutil::pinned_on_top(*h);
+                    let pinned = winutil::top_level_windows().into_iter().filter(pinned).map(|h| h.0 as isize);
+                    events.push(Event::Pinned(pinned.collect()));
                     front = desktops.front(unsafe { GetForegroundWindow() });
                     events.push(Event::Desktop(front.clone()));
                     said = true;
@@ -374,7 +385,13 @@ fn hwnd_of(key: isize) -> HWND {
 /// dialogs, owned and tool windows, fixed-size windows, apps under Left alone, windows
 /// floated by hand, ones pinned on top, maximized ones, administrator windows, and windows a workspace or
 /// app rule placed, unless the key asked for it.
-fn arrival(desktops: &mut Desktops, hwnd: isize, restored: bool, asked: bool) -> Result<Arrival, &'static str> {
+fn arrival(
+    desktops: &mut Desktops,
+    hwnd: isize,
+    restored: bool,
+    asked: bool,
+    held: bool,
+) -> Result<Arrival, &'static str> {
     let h = hwnd_of(hwnd);
     if !unsafe { IsWindow(Some(h)) }.as_bool() {
         return Err("closed");
@@ -386,9 +403,10 @@ fn arrival(desktops: &mut Desktops, hwnd: isize, restored: bool, asked: bool) ->
         return Err("pinned on top");
     }
     // A restore too: a window a workspace switch placed is the workspace's (D564). One
-    // tiling held before it was minimized is tiling's still, captured or not.
+    // tiling held before it was minimized, or before a restart (`held`), is tiling's still,
+    // captured or not.
     if winutil::ws_stamp(h).is_some()
-        && !seam::tiling::stamped_may_tile(asked, restored, is_resting(hwnd), switch_settling())
+        && !seam::tiling::stamped_may_tile(asked || held, restored, is_resting(hwnd), switch_settling())
     {
         return Err("placed by a workspace or an app rule");
     }
@@ -412,7 +430,16 @@ fn arrival(desktops: &mut Desktops, hwnd: isize, restored: bool, asked: bool) ->
     let frame = winutil::visible_rect(h).ok_or("no frame")?;
     let min = minsize::of(h, winutil::monitor_dpi(h));
     let desktop = desktops.of(h).unwrap_or_default();
-    Ok(Arrival { hwnd, frame, desktop, min, order: winutil::tile_stamp(h), restored })
+    Ok(Arrival {
+        hwnd,
+        frame,
+        desktop,
+        min,
+        order: winutil::tile_stamp(h),
+        mark: winutil::tile_mark(h),
+        restored,
+        asked,
+    })
 }
 
 /// The windows a tray that ran before tiled, oldest first, as arrivals.
@@ -420,7 +447,7 @@ fn stamped(desktops: &mut Desktops) -> Vec<Arrival> {
     let mut found: Vec<Arrival> = winutil::top_level_windows()
         .into_iter()
         .filter(|h| winutil::tile_stamp(*h) != 0)
-        .filter_map(|h| arrival(desktops, h.0 as isize, false, false).ok())
+        .filter_map(|h| arrival(desktops, h.0 as isize, false, false, true).ok())
         .collect();
     found.sort_by_key(|a| a.order);
     found

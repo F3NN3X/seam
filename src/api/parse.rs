@@ -707,7 +707,10 @@ fn tiling_set(p: &Value) -> Result<Command, RpcError> {
     let family = match str_param(p, "family")? {
         None => None,
         Some(name) => Some(crate::tiling::Family::parse(&name).ok_or_else(|| {
-            RpcError::new(INVALID_PARAMS, "family must be smart, columns, main_stack, grid or scrolling")
+            RpcError::new(
+                INVALID_PARAMS,
+                "family must be smart, columns, rows, main_stack, three_columns, grid or scrolling",
+            )
         })?),
     };
     if on.is_none() && family.is_none() {

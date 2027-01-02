@@ -3,7 +3,7 @@
 use super::toggle;
 use crate::panel::Panel;
 use crate::theme::Palette;
-use crate::ui::{self, card, row, section, switch};
+use crate::ui::{self, Choice, card, row, section, switch};
 use gpui_kit::*;
 use seam::tiling::Family;
 use serde_json::json;
@@ -52,18 +52,16 @@ pub(super) fn tiling_section(
     };
     rows.push(row(title, Some(about.into()), arrange, p));
     if on {
-        let titles: Vec<&'static str> = Family::ALL.iter().map(|f| f.title()).collect();
-        let at = Family::ALL.iter().position(|f| *f == family).unwrap_or(0);
-        let choice = ui::segmented("zone-tiling-family", "How windows are arranged", &titles, at, window, cx, {
+        let choices = Family::ALL.iter().map(|f| Choice::new(f.name(), f.title())).collect();
+        let choice = ui::select("zone-tiling-family", "How windows are arranged", choices, family.name(), 160., cx, {
             let view = view.clone();
-            move |i, window, cx| {
+            move |family, window, cx| {
                 view.update(cx, |panel, cx| {
-                    let family = Family::ALL[i].name();
                     panel.command("tiling.set", json!({ "number": number, "family": family }), window, cx);
                 })
             }
         });
-        let about = "Smart splits the largest window's space. Scrolling puts windows side by side on a strip you scroll. The others share the screen evenly";
+        let about = "Smart splits the largest window's space. Main + stack and Three columns keep the first window the biggest. Scrolling puts windows side by side on a strip you scroll. The others share the screen evenly";
         rows.push(row("How windows are arranged", Some(about.into()), choice, p));
     }
     rows.push(toggle(

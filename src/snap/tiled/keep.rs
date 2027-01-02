@@ -4,6 +4,7 @@
 //! back and Windows has settled, they are read the same way. A window someone moved
 //! meanwhile isn't pulled back (D562).
 
+use super::fill::filled_rect;
 use super::gaps::retry_or_kill;
 use super::*;
 use seam::strip::Column;
@@ -91,10 +92,11 @@ impl Engine {
             for (key, place) in places {
                 // A column out of view goes back to where it was before when Seam quits.
                 let tile = || t.tree.zone_of(key).and_then(|z| rects.get(z).copied());
+                let filling = || area.filter(|_| t.full == Some(key)).map(|(work, _, gap)| filled_rect(work, gap));
                 // While the tree waits to be carried out, the windows are where they were.
                 let at = match self.tiling.marks.get(&key) {
                     Some((_, was)) if !here || t.dirty => *was,
-                    _ => tile().or_else(|| self.home_of(t, key)),
+                    _ => filling().or_else(tile).or_else(|| self.home_of(t, key)),
                 };
                 let mark = |hold| (Mark { family: t.tree.family, tree, hold, place }.pack(), at);
                 marks.insert(key, mark(Hold::Tile));

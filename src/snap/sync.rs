@@ -105,7 +105,8 @@ impl Engine {
             let gap = (self.settings.gap.min(MAX_GAP) as f32 * g.dpi as f32 / 96.0).round() as i32;
             Some(dividers::Screen { id: g.id, bounds: g.bounds, work: g.work, dpi: g.dpi, gap, layout })
         };
-        let mut screens: Vec<dividers::Screen> = self.geometry().into_iter().filter_map(screen).collect();
+        let mut screens: Vec<dividers::Screen> =
+            self.geometry().into_iter().filter(|g| !self.filled(&g.id)).filter_map(screen).collect();
         let mut known = self.zoned();
         self.adhoc_scene(&mut screens, &mut known);
         let hidden = self.stack_hidden();

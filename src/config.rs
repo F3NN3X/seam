@@ -129,6 +129,12 @@ pub struct Hotkeys {
     /// "Free all windows": smart tiling stops on the screen under the pointer, and its
     /// windows go back to where they were before.
     pub free_tiling: Option<String>,
+    /// "Next layout": smart tiling on the screen under the pointer arranges its windows the next way.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next_layout: Option<String>,
+    /// "Fill the screen with this window": the focused tiled window fills its screen, or goes back to its tile.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fill_screen: Option<String>,
     /// "Show overview": every window on every screen and virtual desktop, to search and go to.
     pub overview: Option<String>,
     /// "Rotate windows": every snapped window on the screen under the pointer moves to the
@@ -256,6 +262,8 @@ impl Default for Hotkeys {
             stack_prev: None,
             float_tile: None,
             free_tiling: None,
+            next_layout: None,
+            fill_screen: None,
             overview: None,
             rotate: None,
             reset_sizes: None,
@@ -822,28 +830,50 @@ pub struct TileScreen {
 }
 
 /// `TileScreen` as the file has it. Scrolling is saved as Smart with `scrolling` set, so
-/// an older Seam, which knows no Scrolling, reads Smart rather than failing on the file.
+/// an older Seam, which knows no Scrolling, reads Smart rather than failing on the file. Rows
+/// and Three columns are saved the same way, as the nearest family it knows.
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct TileScreenFile {
     family: crate::tiling::Family,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     scrolling: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    rows: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    three_columns: bool,
     desktops: Vec<String>,
 }
 
 impl From<TileScreenFile> for TileScreen {
     fn from(f: TileScreenFile) -> TileScreen {
-        let family = if f.scrolling { crate::tiling::Family::Scrolling } else { f.family };
+        use crate::tiling::Family;
+        let family = match f {
+            _ if f.scrolling => Family::Scrolling,
+            _ if f.rows => Family::Rows,
+            _ if f.three_columns => Family::ThreeColumns,
+            _ => f.family,
+        };
         TileScreen { family, desktops: f.desktops }
     }
 }
 
 impl From<TileScreen> for TileScreenFile {
     fn from(t: TileScreen) -> TileScreenFile {
-        let scrolling = t.family == crate::tiling::Family::Scrolling;
-        let family = if scrolling { crate::tiling::Family::Smart } else { t.family };
-        TileScreenFile { family, scrolling, desktops: t.desktops }
+        use crate::tiling::Family;
+        let family = match t.family {
+            Family::Scrolling => Family::Smart,
+            Family::Rows => Family::Columns,
+            Family::ThreeColumns => Family::MainStack,
+            other => other,
+        };
+        TileScreenFile {
+            family,
+            scrolling: t.family == Family::Scrolling,
+            rows: t.family == Family::Rows,
+            three_columns: t.family == Family::ThreeColumns,
+            desktops: t.desktops,
+        }
     }
 }
 

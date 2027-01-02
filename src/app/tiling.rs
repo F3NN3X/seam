@@ -257,6 +257,29 @@ pub(super) fn float_or_tile() {
     }
 }
 
+/// "Next layout": the tiled screen under the pointer arranges its windows the next way, and
+/// says which one for a moment.
+pub(super) fn next_layout(app: &mut App) {
+    let Some(screen) = screen_of(app, None).filter(|s| snap::is_tiled(s)) else {
+        return log::info!("next layout: smart tiling is off on that screen");
+    };
+    let now = app.cfg.desks.get(&app.sig).and_then(|d| d.tiling.get(&screen)).map(|t| t.family).unwrap_or_default();
+    let Some(at) = app.mons.iter().position(|m| m.id == screen) else { return };
+    let rect = app.mons[at].rect;
+    let tall = rect.bottom - rect.top > rect.right - rect.left;
+    let (next, round) = (now.next(tall), Family::round(tall));
+    set_tiling(app, Some(at as u32 + 1), None, Some(next), None);
+    let place = round.iter().position(|f| *f == next).unwrap_or(0) + 1;
+    switch_label::show(next.title(), &switch_label::place_text(place, round.len()), &[rect]);
+}
+
+/// "Fill the screen with this window", for the focused window.
+pub(super) fn fill_screen() {
+    if let Err(why) = snap::tiling_fill(unsafe { GetForegroundWindow() }) {
+        log::info!("fill screen key: {why}");
+    }
+}
+
 /// Each screen's tiling for the state, for the desktop in front.
 pub(super) fn tiling_state(app: &App) -> Vec<TilingRef> {
     let desktop = snap::tiling_desktop();

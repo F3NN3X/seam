@@ -117,12 +117,22 @@ impl Engine {
         match put {
             Put::Tile(zone) => {
                 log::info!("tiling: {app} takes zone {} of {}", zone + 1, tree.tiles.len());
-                self.tiling.trees[i].tree = tree;
+                let t = &mut self.tiling.trees[i];
+                if t.strip.is_none() && tree.tiles.len() > t.tree.tiles.len() {
+                    t.opened_zone(zone);
+                }
+                t.tree = tree;
+                // It would open behind a window that fills the screen.
+                self.tiling.trees[i].full = None;
                 self.tiled_apply(i);
             }
             Put::Stack(onto) => {
                 log::info!("tiling: {app} can't shrink to a share, so it joins a stack");
+                let filled = self.tiling.trees[i].full.take().is_some();
                 self.tiled_stack(i, a.hwnd, a.min, onto, true);
+                if filled {
+                    self.tiled_apply(i);
+                }
             }
         }
         // A window back from minimize all: the tiles of those still minimized close soon.
@@ -206,6 +216,10 @@ impl Engine {
         let t = &mut self.tiling.trees[i];
         t.overflow.retain(|(k, _)| *k != heir);
         t.tree.tiles[zone] = tiling::Tile { hwnd: Some(heir), min };
+        // The rest of a stack that filled the screen still does.
+        if t.full == Some(key) {
+            t.full = Some(heir);
+        }
         true
     }
 

@@ -70,6 +70,7 @@ fn an_older_file_tiles_nothing_and_an_empty_tiling_isnt_written() {
     let c: Config = serde_json::from_str(r#"{"desks": {"d": {"name": "Desk"}}}"#).unwrap();
     assert!(c.desks["d"].tiling.is_empty());
     assert_eq!((c.hotkeys.float_tile, c.hotkeys.free_tiling, c.hotkeys.overview), (None, None, None));
+    assert_eq!((c.hotkeys.next_layout, c.hotkeys.fill_screen), (None, None));
     assert!(serde_json::to_value(&c.desks["d"]).unwrap().get("tiling").is_none());
     let on: Desk = serde_json::from_str(r#"{"tiling": {"screen-a": {"desktops": ["x"]}}}"#).unwrap();
     let screen = &on.tiling["screen-a"];
@@ -91,6 +92,14 @@ fn scrolling_is_saved_so_an_older_seam_reads_smart() {
     }
     let older: Older = serde_json::from_value(saved).unwrap();
     assert_eq!(older.family, "smart");
+    // So are the families added later, as the nearest one it knows.
+    use crate::tiling::Family;
+    for (family, older) in [(Family::Rows, "columns"), (Family::ThreeColumns, "main_stack")] {
+        let screen = TileScreen { family, desktops: vec!["x".into()] };
+        let saved = serde_json::to_value(&screen).unwrap();
+        assert_eq!((saved["family"].as_str(), saved[family.name()].as_bool()), (Some(older), Some(true)));
+        assert_eq!(serde_json::from_value::<TileScreen>(saved).unwrap(), screen);
+    }
     // Another family writes no `scrolling`, and the keys and hooks of Scrolling are unset in an older file.
     let grid = TileScreen { family: crate::tiling::Family::Grid, desktops: Vec::new() };
     assert!(serde_json::to_value(&grid).unwrap().get("scrolling").is_none());

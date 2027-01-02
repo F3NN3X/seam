@@ -66,6 +66,8 @@ const NAMED: &[(&str, &str, Section)] = &[
     ("cycle_prev", "Previous window of this app", Windows),
     ("float_tile", "Float or tile this window", Windows),
     ("free_tiling", "Free all windows", Windows),
+    ("next_layout", "Next layout", Windows),
+    ("fill_screen", "Fill the screen with this window", Windows),
     ("overview", "Show overview", Windows),
     ("show_shortcuts", "Show Seam's shortcuts", Windows),
     ("rotate", "Rotate windows", Windows),

@@ -231,11 +231,12 @@ struct Engine {
     hook: Option<HWINEVENTHOOK>,
     drag: Option<Drag>,
     snapped: HashMap<isize, Snapped>,
-    pending: Option<Pending>,
+    /// The placements under way, one for each window at most.
+    pending: Vec<Pending>,
     /// Exe paths already told about this run.
     warned: HashSet<String>,
     refit: refit::Refit,
-    /// Window control's moves, one at a time through the same steps.
+    /// Window control's moves that wait for a drag to end, before they go through the same steps.
     queued: VecDeque<Placement>,
     /// For a swap's moves still waiting: the window, its target, and where the plan saw it.
     saw: Vec<swap::Saw>,
@@ -515,7 +516,7 @@ pub fn zone_of(hwnd: HWND) -> Option<(String, usize, usize)> {
         if let Some(q) = e.queued.iter().rev().find(|q| q.hwnd == key) {
             return q.zone.clone();
         }
-        let moving = e.pending.as_ref().is_some_and(|p| p.hwnd == key);
+        let moving = e.on_its_way(key);
         let s = if moving { e.snapped.get(&key) } else { e.current(hwnd) };
         s.map(|s| (s.screen.clone(), s.from, s.to))
     })
@@ -539,7 +540,7 @@ pub fn zoned() -> Vec<Zoned> {
     with_engine(|e| e.zoned()).unwrap_or_default()
 }
 
-/// Put windows where window control worked out, one after another. A newer
+/// Put windows where window control worked out, all at once. A newer
 /// list replaces what is still waiting. With `together`, a stack whose windows are all
 /// in the list, for the same zones, keeps its stack there.
 pub fn place_all(list: Vec<Placement>, together: bool) {
@@ -587,8 +588,8 @@ unsafe extern "system" fn on_tick(_: HWND, _: u32, _: usize, _: u32) {
 unsafe extern "system" fn on_settle(_: HWND, _: u32, id: usize, _: u32) {
     unsafe {
         with_engine(|e| {
-            if e.pending.as_ref().is_some_and(|p| p.timer == id) {
-                e.advance();
+            if e.pending.iter().any(|p| p.timer == id) {
+                e.advance(id);
             } else {
                 let _ = KillTimer(None, id);
             }

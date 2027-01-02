@@ -220,7 +220,7 @@ impl Engine {
     /// on another desktop is left as it is. A carried stack's top shows again, and the
     /// marks follow.
     pub(super) fn stacks_settle(&mut self) {
-        if self.stacks.is_empty() || self.pending.is_some() || !self.queued.is_empty() || self.drag.is_some() {
+        if self.stacks.is_empty() || !self.pending.is_empty() || !self.queued.is_empty() || self.drag.is_some() {
             return;
         }
         self.carried.clear();
@@ -253,7 +253,7 @@ impl Engine {
             self.window_pump();
         }
         // A carried top shows once its windows have landed; until then it waits.
-        if self.pending.is_none() && self.queued.is_empty() {
+        if self.pending.is_empty() && self.queued.is_empty() {
             for top in std::mem::take(&mut self.restack) {
                 if self.stacks.of(top).is_some_and(|s| s.top() == top) {
                     winutil::raise(hwnd_of(top));

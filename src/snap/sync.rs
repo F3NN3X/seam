@@ -82,12 +82,11 @@ impl Engine {
     }
 
     pub(super) fn zoned(&self) -> Vec<Zoned> {
-        let moving = |key: isize| self.pending.as_ref().is_some_and(|p| p.hwnd == key);
         let entry = |(key, s): (&isize, &Snapped)| Zoned {
             hwnd: *key,
             zone: (s.screen.clone(), s.from, s.to),
             at: s.at,
-            moving: moving(*key),
+            moving: self.on_its_way(*key),
         };
         self.snapped.iter().map(entry).collect()
     }

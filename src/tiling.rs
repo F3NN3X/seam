@@ -368,6 +368,11 @@ pub fn untouched(
     still && !away && !floated && !tiled
 }
 
+/// How much area a window gains going from `now` to `target`, below zero when it shrinks.
+pub fn growth(now: Rect, target: Rect) -> i64 {
+    area_of(&target) - area_of(&now)
+}
+
 fn area_of(r: &Rect) -> i64 {
     i64::from(r.w) * i64::from(r.h)
 }
@@ -590,6 +595,14 @@ impl Tree {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn windows_that_shrink_come_before_those_that_grow() {
+        let r = |w, h| Rect { x: 0, y: 0, w, h };
+        let mut moves = [(r(100, 100), r(200, 100)), (r(300, 100), r(300, 100)), (r(300, 100), r(100, 100))];
+        moves.sort_by_key(|(now, target)| growth(*now, *target));
+        assert_eq!(moves.map(|(now, to)| growth(now, to)), [-20_000, 0, 10_000]);
+    }
 
     const AREA: Rect = Rect { x: 0, y: 0, w: 1920, h: 1080 };
     const NONE: Min = (0, 0);

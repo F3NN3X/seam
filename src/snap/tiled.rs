@@ -70,6 +70,8 @@ pub(super) struct Tiling {
     /// This desk's settings, by screen.
     config: BTreeMap<String, TileScreen>,
     trees: Vec<Tiled>,
+    /// Tiled windows that hadn't taken their move after every retry: where each stood, and when.
+    busy: HashMap<isize, (Rect, Instant)>,
     /// The virtual desktop in front, as the worker last said.
     desktop: String,
     /// The worker has confirmed the desktop in front. Not while it can't tell, as on an
@@ -338,6 +340,16 @@ impl Tiled {
         self.closed_zone(zone);
         true
     }
+}
+
+/// How long a window that hasn't taken its move may still stand where it stood (`busy`).
+/// Windows itself says that an app hangs after five seconds.
+const BUSY_FOR: Duration = Duration::from_secs(10);
+
+/// Whether a window off its tile only hasn't taken its move yet: it stands where it stood
+/// when the move was given up on, a short while ago.
+fn still_busy(stood: Rect, ago: Duration, now: Rect) -> bool {
+    now == stood && ago < BUSY_FOR
 }
 
 /// Whether a window is gone from where its tree is: closed, or moved to another desktop.
@@ -625,14 +637,31 @@ impl Engine {
     }
 
     /// Whether a tiled window isn't where tiling put it. A maximized or minimized one is
-    /// left alone, and so is one the snapping has no record of.
+    /// left alone, and so is one the snapping has no record of. One whose app hangs or is
+    /// busy hasn't taken its move yet, and will once the app answers.
     fn tiled_moved(&self, key: isize) -> bool {
         let h = hwnd_of(key);
-        let away = winutil::is_minimized(h) || winutil::is_maximized(h);
+        let away = winutil::is_minimized(h) || winutil::is_maximized(h) || winutil::is_hung(h);
         let (Some(s), Some(now), false) = (self.snapped.get(&key), winutil::visible_rect(h), away) else {
             return false;
         };
-        tiling::moved(now, s.at, winutil::is_resizable(h))
+        let busy = || {
+            let (stood, when) = self.tiling.busy.get(&key)?;
+            Some(still_busy(*stood, when.elapsed(), winutil::window_rect(h)?))
+        };
+        tiling::moved(now, s.at, winutil::is_resizable(h)) && busy() != Some(true)
+    }
+
+    /// A window stood at `stood` through every retry of its move. Whether it is a tiled one:
+    /// its app is busy then, as none that runs as administrator is ever tiled.
+    pub(super) fn tiled_busy(&mut self, key: isize, stood: Rect) -> bool {
+        self.tiling.busy.retain(|_, (_, when)| when.elapsed() < BUSY_FOR);
+        let tiled = self.tree_of(key).is_some();
+        if tiled {
+            log::info!("tiling: an app is busy, so its window hasn't moved yet");
+            self.tiling.busy.insert(key, (stood, Instant::now()));
+        }
+        tiled
     }
 
     /// A window out of tree `i`, its tile gone to a window stacked in it or closed so the
@@ -764,6 +793,10 @@ impl Engine {
                 |hwnd| Placement { hwnd, target, zone: Some((screen.clone(), zone, zone)), dpi, maximize: false };
             moves.extend(going.into_iter().map(place));
         }
+        // The ones that shrink go first, so the others grow into room that is free.
+        moves.sort_by_cached_key(|p| {
+            winutil::visible_rect(hwnd_of(p.hwnd)).map_or(0, |now| tiling::growth(now, p.target))
+        });
         // Scrolling: the columns out of view park first, so none is ever over another.
         let parks = self.scroll_parks(i, &movable);
         self.sync_dividers();
@@ -791,5 +824,19 @@ impl Engine {
         // The new shape may have room for those that wait in a stack.
         self.tiled_unstack(i);
         self.tiled_apply(i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_window_that_has_not_moved_yet_is_busy_only_for_a_while() {
+        let stood = Rect { x: 0, y: 0, w: 800, h: 600 };
+        let moved = Rect { x: 300, ..stood };
+        assert!(still_busy(stood, Duration::from_secs(1), stood));
+        assert!(!still_busy(stood, Duration::from_secs(1), moved), "it was moved since");
+        assert!(!still_busy(stood, BUSY_FOR, stood), "it won't move at all");
     }
 }

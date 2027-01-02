@@ -39,6 +39,7 @@ pub fn tiling_unpark_for_quit(until: Instant) {
         }
         e.tiling.trees = trees;
         e.window_pump();
+        e.finish_placing();
     });
 }
 
@@ -301,7 +302,7 @@ impl Engine {
     pub(super) fn parked_moved(&self, key: isize) -> bool {
         let h = hwnd_of(key);
         let Some(at) = self.tiling.trees.iter().find_map(|t| t.offscreen.get(&key)) else { return false };
-        if winutil::is_minimized(h) || winutil::is_maximized(h) {
+        if winutil::is_minimized(h) || winutil::is_maximized(h) || winutil::is_hung(h) {
             return false;
         }
         winutil::visible_rect(h).is_some_and(|now| tiling::moved(now, *at, winutil::is_resizable(h)))
@@ -395,11 +396,7 @@ impl Engine {
     /// so no queued move runs against trees taken out.
     fn cancel_moves(&mut self, keys: &[isize]) {
         self.queued.retain(|p| !keys.contains(&p.hwnd));
-        if let Some(p) = self.pending.take_if(|p| keys.contains(&p.hwnd)) {
-            unsafe {
-                let _ = KillTimer(None, p.timer);
-            }
-        }
+        self.stop_placing(|k| keys.contains(&k));
     }
 
     /// Every window `t` holds or parked that is off every screen of `screens` lands on one

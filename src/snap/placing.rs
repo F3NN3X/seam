@@ -27,7 +27,7 @@ impl Engine {
     ) {
         let key = hwnd.0 as isize;
         // A window put in a zone a moment ago isn't there yet, but its old size still counts.
-        let known = self.current(hwnd).is_some() || self.pending.as_ref().is_some_and(|p| p.hwnd == key);
+        let known = self.current(hwnd).is_some() || self.on_its_way(key);
         let old = match was {
             Some(old) => old,
             None => match self.snapped.get(&key).filter(|_| known) {
@@ -58,10 +58,13 @@ impl Engine {
     }
 
     /// Put the window's visible frame on `target`, a step at a time with the
-    /// app's own reactions in between (D8).
+    /// app's own reactions in between (D8). Each window has its own steps and timer, so
+    /// several move at once and a slow app holds up no other.
     pub(super) fn place(&mut self, hwnd: HWND, target: Rect, crosses_dpi: bool, quiet: bool) -> bool {
         let Some(before) = winutil::window_rect(hwnd) else { return false };
-        if winutil::visible_rect(hwnd) == Some(target) {
+        let key = hwnd.0 as isize;
+        // One on its way elsewhere only looks like it's there, and would still leave.
+        if winutil::visible_rect(hwnd) == Some(target) && !self.on_its_way(key) {
             return false;
         }
         let mut steps = VecDeque::new();
@@ -73,41 +76,52 @@ impl Engine {
         }
         steps.push_back(Step::Fit);
         steps.push_back(Step::Verify);
-        if let Some(earlier) = self.pending.take() {
-            unsafe {
-                let _ = KillTimer(None, earlier.timer);
-                // Another window's placement is cut short, so land it where it was going.
-                let other = hwnd_of(earlier.hwnd);
-                let unfinished = earlier.steps.iter().any(|s| matches!(s, Step::Fit));
-                if earlier.hwnd != hwnd.0 as isize && unfinished && IsWindow(Some(other)).as_bool() {
-                    winutil::fit(other, earlier.target);
-                }
-            }
-        }
-        self.pending = Some(Pending {
-            hwnd: hwnd.0 as isize,
-            target,
-            before,
-            steps,
-            retries: 0,
-            quiet,
-            maximize: false,
-            timer: 0,
-        });
-        self.advance_step();
+        self.stop_placing(|k| k == key);
+        self.advance_step(Pending { hwnd: key, target, before, steps, retries: 0, quiet, maximize: false, timer: 0 });
         unsafe {
             let _ = PostMessageW(Some(hwnd_of(self.owner)), WM_APP_WINDOWS_CHANGED, WPARAM(0), LPARAM(0));
         }
         true
     }
 
-    /// The settle timer fired. When the placement is over, the next re-fit can start.
-    pub(super) fn advance(&mut self) {
-        self.advance_step();
-        if self.pending.is_none() {
-            self.window_pump();
+    /// Whether a window's placement is under way.
+    pub(super) fn on_its_way(&self, key: isize) -> bool {
+        self.pending.iter().any(|p| p.hwnd == key)
+    }
+
+    /// Drop the placements under way for the windows `which` picks. They stay where they are.
+    pub(super) fn stop_placing(&mut self, which: impl Fn(isize) -> bool) {
+        for p in self.pending.extract_if(.., |p| which(p.hwnd)) {
+            unsafe {
+                let _ = KillTimer(None, p.timer);
+            }
         }
-        if self.pending.is_none() {
+    }
+
+    /// Seam is quitting, and no timer fires after that: every placement under way is sent
+    /// the rest of its steps at once.
+    pub(super) fn finish_placing(&mut self) {
+        for p in std::mem::take(&mut self.pending) {
+            let hwnd = hwnd_of(p.hwnd);
+            unsafe {
+                let _ = KillTimer(None, p.timer);
+            }
+            if p.steps.iter().any(|s| matches!(s, Step::Fit)) {
+                winutil::fit(hwnd, p.target);
+            }
+            if p.maximize {
+                winutil::maximize(hwnd);
+            }
+        }
+    }
+
+    /// A placement's settle timer fired. When every placement is over, the next re-fit can start.
+    pub(super) fn advance(&mut self, timer: usize) {
+        let Some(i) = self.pending.iter().position(|p| p.timer == timer) else { return };
+        let p = self.pending.swap_remove(i);
+        self.advance_step(p);
+        if self.pending.is_empty() {
+            self.window_pump();
             self.refit_pump();
         }
         // Every move is over, so the stacks are looked at, and their hidden windows follow.
@@ -116,9 +130,9 @@ impl Engine {
         self.tiled_resync(None);
     }
 
-    /// Start window control's next move once the one before is over.
+    /// Start every move that waits, all at once. During a drag they wait for its end.
     pub(super) fn window_pump(&mut self) {
-        while self.pending.is_none() && self.drag.is_none() {
+        while self.drag.is_none() {
             let Some(p) = self.queued.pop_front() else { break };
             if !self.moved_since_plan(&p) {
                 self.place_queued(p);
@@ -139,6 +153,8 @@ impl Engine {
             self.place_queued(p);
             return Some(at);
         }
+        // A placement under way would take it back to where it was going.
+        self.stop_placing(|k| k == p.hwnd);
         let window = winutil::window_rect(h)?;
         let visible = winutil::visible_rect(h).unwrap_or(window);
         let r = zones::frame_adjust(p.target, window, visible);
@@ -198,15 +214,16 @@ impl Engine {
         }
         if p.maximize {
             // After its steps if it has some, else now.
-            match self.pending.as_mut().filter(|x| x.hwnd == p.hwnd) {
+            match self.pending.iter_mut().find(|x| x.hwnd == p.hwnd) {
                 Some(pending) => pending.maximize = true,
                 None => winutil::maximize(hwnd),
             }
         }
     }
 
-    fn advance_step(&mut self) {
-        let Some(mut p) = self.pending.take() else { return };
+    /// The placement's next step. Until its last one it goes back among those under way,
+    /// with a timer for the step after.
+    fn advance_step(&mut self, mut p: Pending) {
         if p.timer != 0 {
             unsafe {
                 let _ = KillTimer(None, p.timer);
@@ -222,37 +239,42 @@ impl Engine {
             Some(Step::Move) => winutil::move_to(hwnd, p.target),
             Some(Step::Fit) => winutil::fit(hwnd, p.target),
             Some(Step::Verify) => {
-                if winutil::window_rect(hwnd) == Some(p.before) {
-                    if !p.quiet {
-                        self.blocked(hwnd);
-                    }
-                    return;
-                }
                 // It moved, but an app that answered a DPI change late can leave it off by its margins.
                 let (visible, sized) = (winutil::visible_rect(hwnd), winutil::is_resizable(hwnd));
                 let landed = visible.is_some_and(|v| close(v, p.target, sized));
-                if landed || p.retries >= MAX_RETRIES {
-                    // Still bigger than its place after the retries: that's as small as the app goes.
-                    if let (false, true, Some(v)) = (landed, sized, visible) {
-                        minsize::observed(hwnd, v, p.target, CLOSE_ENOUGH);
+                let stayed = winutil::window_rect(hwnd) == Some(p.before);
+                match settled(landed, stayed, p.retries) {
+                    Settled::Again => {
+                        p.retries += 1;
+                        p.steps.extend([Step::Fit, Step::Verify]);
                     }
-                    if let (false, Some(v)) = (landed, visible) {
-                        let t = p.target;
-                        let (dx, dy, dw, dh) = (v.x - t.x, v.y - t.y, v.w - t.w, v.h - t.h);
-                        log::info!("zone place: landed {dx},{dy} px off its place, {dw}x{dh} px in size");
+                    Settled::Stuck => {
+                        if !self.tiled_busy(p.hwnd, p.before) && !p.quiet && !winutil::is_hung(hwnd) {
+                            self.blocked(hwnd);
+                        }
+                        return;
                     }
-                    if p.maximize {
-                        winutil::maximize(hwnd);
+                    Settled::Landed | Settled::Off => {
+                        if let (false, Some(v)) = (landed, visible) {
+                            // Still bigger than its place after the retries: that's as small as the app goes.
+                            if sized {
+                                minsize::observed(hwnd, v, p.target, CLOSE_ENOUGH);
+                            }
+                            let t = p.target;
+                            let (dx, dy, dw, dh) = (v.x - t.x, v.y - t.y, v.w - t.w, v.h - t.h);
+                            log::info!("zone place: landed {dx},{dy} px off its place, {dw}x{dh} px in size");
+                        }
+                        if p.maximize {
+                            winutil::maximize(hwnd);
+                        }
+                        return;
                     }
-                    return;
                 }
-                p.retries += 1;
-                p.steps.extend([Step::Fit, Step::Verify]);
             }
             None => return,
         }
         p.timer = unsafe { SetTimer(None, 0, SETTLE_MS, Some(on_settle)) };
-        self.pending = Some(p);
+        self.pending.push(p);
     }
 
     /// Say so once per app per run, because a window that won't move is nearly
@@ -305,5 +327,66 @@ impl Engine {
         let g = &geometry[screen];
         self.snap_to(hwnd, g, (zone, zone), g.zones[zone], None);
         Ok(())
+    }
+}
+
+/// What a look at a window after its settle makes of its placement.
+#[derive(Debug, PartialEq)]
+enum Settled {
+    Landed,
+    /// Not there yet, so it's sent there again.
+    Again,
+    /// It moved, but not to its place, and the retries are used up.
+    Off,
+    /// It never moved.
+    Stuck,
+}
+
+/// Many windows moving at once can keep an app from answering in time, so only one that
+/// `stayed` where it was through every retry is one that can't be moved.
+fn settled(landed: bool, stayed: bool, retries: u8) -> Settled {
+    match (landed, stayed) {
+        (true, _) => Settled::Landed,
+        _ if retries < MAX_RETRIES => Settled::Again,
+        (_, true) => Settled::Stuck,
+        _ => Settled::Off,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn under_way(hwnd: isize, timer: usize) -> Pending {
+        let r = Rect { x: 0, y: 0, w: 100, h: 100 };
+        let steps = VecDeque::from([Step::Verify]);
+        Pending { hwnd, target: r, before: r, steps, retries: 0, quiet: true, maximize: false, timer }
+    }
+
+    #[test]
+    fn a_window_counts_as_stuck_only_after_every_retry() {
+        assert_eq!(settled(false, true, 0), Settled::Again, "a slow app gets its retries");
+        assert_eq!(settled(false, true, MAX_RETRIES), Settled::Stuck);
+        assert_eq!(settled(false, false, 0), Settled::Again);
+        assert_eq!(settled(false, false, MAX_RETRIES), Settled::Off, "as small as the app goes");
+        assert_eq!(settled(true, true, 0), Settled::Landed, "sent back to where it was");
+        assert_eq!(settled(true, false, MAX_RETRIES), Settled::Landed);
+    }
+
+    #[test]
+    fn stopping_one_window_leaves_the_others_on_their_way() {
+        let mut e = Engine { pending: vec![under_way(1, 0), under_way(2, 0), under_way(3, 0)], ..Engine::default() };
+        e.stop_placing(|k| k == 2);
+        assert!(e.moving(1) && !e.moving(2) && e.moving(3));
+    }
+
+    #[test]
+    fn a_timer_takes_only_its_own_window() {
+        // No window has these handles, so the placement the timer is for just ends.
+        let mut e = Engine { pending: vec![under_way(-11, 901), under_way(-12, 902)], ..Engine::default() };
+        e.advance(902);
+        assert!(e.on_its_way(-11) && !e.on_its_way(-12));
+        e.advance(903);
+        assert!(e.on_its_way(-11), "a timer that is no placement's does nothing");
     }
 }

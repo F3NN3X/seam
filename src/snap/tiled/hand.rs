@@ -114,7 +114,14 @@ impl Engine {
         if self.tiling.trees.is_empty() && !self.tiling.config.values().any(|c| c.on(&self.tiling.desktop)) {
             return;
         }
-        if self.drag.is_some() || self.pending.is_some() || !self.queued.is_empty() || !self.tiling.known {
+        if self.pending.is_empty() {
+            self.tiled_follow(dragged);
+        }
+    }
+
+    /// `tiled_resync` without waiting for the moves under way, which are recorded as they start.
+    fn tiled_follow(&mut self, dragged: Option<isize>) {
+        if self.drag.is_some() || !self.queued.is_empty() || !self.tiling.known {
             return;
         }
         let screens: Vec<(String, Node)> = self
@@ -345,8 +352,12 @@ impl Engine {
         }
         if zones::leaf_count(tree) == self.tiling.trees[i].tree.tiles.len() {
             self.tiling.trees[i].tree.node = Some(tree.clone());
+            self.tiled_resync(None);
+        } else {
+            // A drop split a tile, and its windows are numbered by the new ones already: the tree
+            // can't wait for them to land, or the old tiles would be back before then.
+            self.tiled_follow(None);
         }
-        self.tiled_resync(None);
         self.tiled_sync();
         true
     }
@@ -424,6 +435,7 @@ impl Engine {
     pub(in crate::snap) fn tiling_free_for_quit(&mut self, until: Instant) -> (Vec<(isize, Rect)>, Vec<Freed>) {
         let freed: Vec<Freed> = self.tiling.trees.iter().map(|t| (t.screen.clone(), t.desktop.clone())).collect();
         let landing = freed.iter().flat_map(|(s, d)| self.free_screen(s, d, Some(until)).1).collect();
+        self.finish_placing();
         (landing, freed)
     }
 

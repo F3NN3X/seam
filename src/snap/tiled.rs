@@ -35,6 +35,8 @@ pub use turn::Turned;
 
 /// How long Undo of a split waits for its resync before the splits it keeps are dropped.
 const UNSPLIT_FOR: Duration = Duration::from_secs(10);
+/// How far apart a drop's notice and the tiles that followed it can be.
+const DROP_NOTICE: Duration = Duration::from_millis(1500);
 
 /// One screen's tree on one virtual desktop.
 pub(super) struct Tiled {
@@ -99,11 +101,24 @@ pub(super) struct Tiling {
     /// A screen whose split was undone, its splits before it, and when, for the next
     /// resync within `UNSPLIT_FOR`.
     unsplit: Option<(String, Node, Instant)>,
-    /// A screen's tiles before a drop whose old place closed, those after it, and when, for
-    /// Undo within `UNSPLIT_FOR`.
-    dropped: Option<(String, Tree, Tree, Instant)>,
+    /// The last drop whose old place closed, for its Undo.
+    dropped: Option<Dropped>,
     /// A drop past the strip's column cap floated a window, for the tray's notice.
     capped: bool,
+}
+
+/// What Undo of a drop that closed a place puts back.
+struct Dropped {
+    screen: String,
+    /// The tiles before it, with the windows that waited in stacks and the tiles kept for
+    /// minimized ones, and the tiles after it.
+    before: Tree,
+    overflow: Vec<(isize, tiling::Min)>,
+    resting: Vec<(isize, usize, Instant, bool)>,
+    after: Tree,
+    /// The windows that left their places.
+    moved: Vec<isize>,
+    at: Instant,
 }
 
 /// A tiled screen as the state shows it.
@@ -200,9 +215,10 @@ pub fn tiling_unsplit(screen: &str, before: Node, after: &Node) -> bool {
 }
 
 /// Undo of a drop that closed the tile it came from: every window goes back to the tile it
-/// had before. False when there was none on the screen, or its tiles changed since.
-pub fn tiling_undrop(screen: &str) -> bool {
-    with_engine(|e| e.tiled_undrop(screen)).unwrap_or(false)
+/// had before. Whether it did: not when the tiles changed since. None when the drop its
+/// notice came from, at `noticed`, closed no place.
+pub fn tiling_undrop(screen: &str, noticed: Instant) -> Option<bool> {
+    with_engine(|e| e.tiled_undrop(screen, noticed)).flatten()
 }
 
 /// The tiled screens follow where the windows are, now or once the moves under way land.
@@ -677,7 +693,10 @@ impl Engine {
     fn tiled_crowded(&self, i: usize) -> Option<(isize, tiling::Min)> {
         let t = &self.tiling.trees[i];
         let (work, _, gap) = self.tile_area(&t.screen).filter(|_| t.strip.is_none())?;
-        let may = |k| self.stacks.of(k).is_none_or(|s| s.members.len() == self.waiting_with(i, k).len() + 1);
+        let may = |k| {
+            let alone = |s: &seam::stack::Stack| s.members.len() == self.waiting_with(i, k).len() + 1;
+            !winutil::is_maximized(hwnd_of(k)) && self.stacks.of(k).is_none_or(alone)
+        };
         t.tree.crowded(work, gap, may)
     }
 

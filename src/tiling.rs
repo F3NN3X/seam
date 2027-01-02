@@ -327,16 +327,16 @@ pub fn holders(
         .collect()
 }
 
-/// The zones of `tree` a drag left empty: a window that had that place in `old` is in another
-/// tile now, or `stacked` in one. Last first, for `remove_zone`.
-pub fn left_empty(old: &Tree, tree: &Tree, area: Rect, stacked: impl Fn(isize) -> bool) -> Vec<usize> {
+/// The zones of `tree` a drag left empty, each with the window that had that place in `old`
+/// and is in another tile now, or `stacked` in one. Last first, for `remove_zone`.
+pub fn left_empty(old: &Tree, tree: &Tree, area: Rect, stacked: impl Fn(isize) -> bool) -> Vec<(usize, isize)> {
     let (was, now) = (old.rects(area, 0), tree.rects(area, 0));
     let from = |at: &Rect| {
         let holder = old.tiles.iter().zip(&was).find(|(_, r)| *r == at).and_then(|(t, _)| t.hwnd);
-        holder.is_some_and(|h| tree.zone_of(h).is_some() || stacked(h))
+        holder.filter(|h| tree.zone_of(*h).is_some() || stacked(*h))
     };
-    let empty = |z: &usize| tree.tiles[*z].hwnd.is_none() && from(&now[*z]);
-    (0..tree.tiles.len().min(now.len())).rev().filter(empty).collect()
+    let empty = |z: &usize| tree.tiles[*z].hwnd.is_none();
+    (0..tree.tiles.len().min(now.len())).rev().filter(empty).filter_map(|z| Some((z, from(&now[z])?))).collect()
 }
 
 /// A tiled window this far off its tile, or this much bigger, was moved since. One that
@@ -624,11 +624,11 @@ mod tests {
         split.node = zones::split_leaf(old.node.as_ref().unwrap(), at, Dir::Horizontal);
         split.tiles.insert(at, Tile { hwnd: Some(1), min: NONE });
         split.tiles[0].hwnd = None;
-        assert_eq!(left_empty(&old, &split, AREA, |_| false), vec![0]);
+        assert_eq!(left_empty(&old, &split, AREA, |_| false), vec![(0, 1)]);
         covers(&split.remove_zone(0).unwrap());
         // Or stacked on it with S.
         let stacked = old.vacate(1).unwrap();
-        assert_eq!(left_empty(&old, &stacked, AREA, |h| h == 1), vec![0]);
+        assert_eq!(left_empty(&old, &stacked, AREA, |h| h == 1), vec![(0, 1)]);
         // One that closed or floats is not this rule's, and a tile empty before stays.
         assert!(left_empty(&old, &stacked, AREA, |_| false).is_empty());
         assert!(left_empty(&stacked, &stacked, AREA, |_| true).is_empty());

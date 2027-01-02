@@ -189,15 +189,21 @@ impl Engine {
             }
             self.capped_drop(i, &mut tree, &out);
             // Dropped on another tile, its own closes.
-            let mut dropped = false;
+            let mut dropped = None;
             if self.tiling.trees[i].strip.is_none()
                 && let Some((work, ..)) = self.tile_area(&screen)
             {
-                for zone in tiling::left_empty(&old, &tree, work, |k| stacked.contains(&k)) {
+                let left = tiling::left_empty(&old, &tree, work, |k| stacked.contains(&k));
+                let t = &mut self.tiling.trees[i];
+                if !left.is_empty() {
+                    let moved = left.iter().map(|(_, k)| *k).collect();
+                    dropped = Some((moved, t.overflow.clone(), t.resting.clone()));
+                    close = true;
+                }
+                for (zone, _) in left {
                     if let Some(less) = tree.remove_zone(zone) {
                         tree = less;
-                        self.tiling.trees[i].closed_zone(zone);
-                        (close, dropped) = (true, true);
+                        t.closed_zone(zone);
                     }
                 }
             }
@@ -223,9 +229,9 @@ impl Engine {
                 self.tiled_unstack(i);
                 self.tiled_apply(i);
             }
-            if dropped {
-                let after = self.tiling.trees[i].tree.clone();
-                self.tiling.dropped = Some((screen, old, after, Instant::now()));
+            if let Some((moved, overflow, resting)) = dropped {
+                let (after, at) = (self.tiling.trees[i].tree.clone(), Instant::now());
+                self.tiling.dropped = Some(Dropped { screen, before: old, overflow, resting, after, moved, at });
             }
         }
         if changed {
@@ -292,17 +298,35 @@ impl Engine {
         true
     }
 
-    pub(in crate::snap) fn tiled_undrop(&mut self, screen: &str) -> bool {
+    pub(in crate::snap) fn tiled_undrop(&mut self, screen: &str, noticed: Instant) -> Option<bool> {
+        // A later notice, of a rotation or a layout, has its own Undo.
+        let near = |at: Instant| at.max(noticed).duration_since(at.min(noticed)) < DROP_NOTICE;
+        let d = self.tiling.dropped.take_if(|d| d.screen == screen && near(d.at))?;
         let here = |t: &Tiled| t.screen == screen && t.desktop == self.tiling.desktop;
-        let Some(i) = self.tiling.trees.iter().position(here).filter(|_| self.tiling_on(screen)) else { return false };
-        let tree = &self.tiling.trees[i].tree;
-        let ours = |(s, _, after, at): &mut (String, Tree, Tree, Instant)| {
-            *s == screen && after == tree && at.elapsed() < UNSPLIT_FOR
-        };
-        let Some((_, before, ..)) = self.tiling.dropped.take_if(ours) else { return false };
-        self.tiling.trees[i].tree = before;
+        let i = self.tiling.trees.iter().position(here).filter(|_| self.tiling_on(screen));
+        let Some(i) = i.filter(|i| self.tiling.trees[*i].tree == d.after) else { return Some(false) };
+        for k in d.moved {
+            self.stack_leave(k);
+        }
+        let t = &mut self.tiling.trees[i];
+        // Those that waited in a stack and took a tile since wait again.
+        let tiled = |k: isize| d.before.zone_of(k).is_none() && t.tree.zone_of(k).is_some();
+        let waited: Vec<_> = d.overflow.into_iter().filter(|(k, _)| tiled(*k)).collect();
+        t.tree = d.before;
+        for r in &mut t.resting {
+            if let Some((_, zone, ..)) = d.resting.iter().find(|(k, ..)| *k == r.0) {
+                r.1 = *zone;
+            }
+        }
         self.tiled_apply(i);
-        true
+        for (k, min) in waited {
+            let t = &self.tiling.trees[i];
+            let onto = self.tile_area(screen).and_then(|(work, ..)| t.tree.largest_window(work));
+            if let Some(onto) = onto {
+                self.tiled_stack(i, k, min, onto);
+            }
+        }
+        Some(true)
     }
 
     pub(in crate::snap) fn tiled_dragged(&mut self, screen: &str, tree: &Node) -> bool {

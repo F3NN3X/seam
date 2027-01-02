@@ -302,8 +302,10 @@ pub(super) fn undo_tile(app: &mut App) {
         log::info!("tile screen: too late to undo");
         return;
     }
-    if snap::tiling_undrop(&undo.screen) {
-        log::info!("tile screen: undone, every window has its tile back");
+    if let Some(undone) = snap::tiling_undrop(&undo.screen, undo.until - QUICK_UNDO_FOR) {
+        let how =
+            if undone { "undone, every window has its tile back" } else { "the tiles changed since, so they stay" };
+        log::info!("tile screen: {how}");
         return;
     }
     let (mut layout_back, changed, mut unsplit) = (false, undo.changed.is_some(), false);

@@ -12,6 +12,7 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ### Fixed
 
+- **Smart tiling leaves a pinned window where it is.** A window pinned on top was tiled and moved like any other. It now floats where it is when you pin it, the others fill its space, and it gets a tile again when you unpin it
 - **The window keys work on a tiled screen.** Move, Swap, Grow, Shrink and Give window two thirds of its group went by the layout saved for the screen and not by its tiles, so they did nothing or took the window out of tiling. Move and Swap now trade places with the window in the nearest tile that way
 - **A closed window no longer leaves a hole.** When Windows was quick to close a tiled window, the others sometimes stayed as they were until the next window opened or closed. The same went for one you closed while it was minimized
 - **A window that opens as you resize another no longer upsets the tiles.** Two windows could end up with the same tile and leave another empty. And a window minimized right after it opened, or while it was in a stack, is tiled once you bring it back

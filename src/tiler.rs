@@ -372,7 +372,7 @@ fn hwnd_of(key: isize) -> HWND {
 
 /// Whether smart tiling may take this window, and what it needs to know of it. Floats:
 /// dialogs, owned and tool windows, fixed-size windows, apps under Left alone, windows
-/// floated by hand, maximized ones, administrator windows, and windows a workspace or
+/// floated by hand, ones pinned on top, maximized ones, administrator windows, and windows a workspace or
 /// app rule placed, unless the key asked for it.
 fn arrival(desktops: &mut Desktops, hwnd: isize, restored: bool, asked: bool) -> Result<Arrival, &'static str> {
     let h = hwnd_of(hwnd);
@@ -381,6 +381,9 @@ fn arrival(desktops: &mut Desktops, hwnd: isize, restored: bool, asked: bool) ->
     }
     if winutil::is_floated(h) && !asked {
         return Err("floated by hand");
+    }
+    if winutil::pinned_on_top(h) {
+        return Err("pinned on top");
     }
     // A restore too: a window a workspace switch placed is the workspace's (D564). One
     // tiling held before it was minimized is tiling's still, captured or not.

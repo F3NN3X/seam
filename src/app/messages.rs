@@ -107,6 +107,7 @@ pub(super) unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARA
                 LRESULT(0)
             }
             WM_APP_WINDOWS_CHANGED => {
+                snap::tiling_pins();
                 with_app(|a| windows_changed(a));
                 LRESULT(0)
             }

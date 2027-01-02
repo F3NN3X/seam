@@ -734,6 +734,7 @@ fn quitting_clears_tiling_for_every_freed_desktop_and_an_old_config_has_the_swit
     assert!(tiling["b"].desktops.is_empty());
     let old: Config = serde_json::from_value(json!({ "zones": { "gap": 4 } })).unwrap();
     assert!(!old.zones.tiling_free_on_quit);
+    assert!(!old.zones.tiling_glide);
 }
 
 #[test]

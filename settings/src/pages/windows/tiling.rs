@@ -66,6 +66,18 @@ pub(super) fn tiling_section(
     }
     rows.push(toggle(
         (
+            "zone-tiling-glide",
+            "Glide tiled windows into place",
+            "Windows move to their new places over a moment. Off while Windows' Animation effects are off",
+        ),
+        (panel.config.zones.tiling_glide, |on| json!({ "zones": { "tiling_glide": on } })),
+        view,
+        p,
+        window,
+        cx,
+    ));
+    rows.push(toggle(
+        (
             "zone-tiling-quit",
             "Put windows back when Seam quits",
             "Quit from the tray frees every tiled screen first. An update or a restart keeps the arrangement",

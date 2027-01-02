@@ -31,6 +31,7 @@ pub(crate) use edges::Member;
 #[path = "adhoc.rs"]
 mod adhoc;
 mod drag;
+mod glide;
 mod overview;
 mod placing;
 mod stacks;
@@ -195,6 +196,8 @@ enum Step {
     Restore,
     Move,
     Fit,
+    /// To its place over a moment, in place of the first fit.
+    Glide,
     Verify,
 }
 

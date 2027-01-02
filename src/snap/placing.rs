@@ -41,7 +41,8 @@ impl Engine {
         // Into zones, it's out of any ad-hoc group, and out of its stack for other zones.
         self.leave_adhoc(key);
         self.stack_moving(key, (&g.id, from, to));
-        self.place(hwnd, rect, crosses, false);
+        let first = if !crosses && self.glides(hwnd, &g.id) { Step::Glide } else { Step::Fit };
+        self.place_by(first, hwnd, rect, crosses, false);
         self.snapped.insert(key, Snapped { old, screen: g.id.clone(), from, to, at: rect });
         // The zones the window covers, kept on the window so a restart of the tray remembers them.
         winutil::stamp_zones(hwnd, &refit::covered(&g.cells, from, to));
@@ -61,11 +62,40 @@ impl Engine {
     /// app's own reactions in between (D8). Each window has its own steps and timer, so
     /// several move at once and a slow app holds up no other.
     pub(super) fn place(&mut self, hwnd: HWND, target: Rect, crosses_dpi: bool, quiet: bool) -> bool {
+        self.place_by(Step::Fit, hwnd, target, crosses_dpi, quiet)
+    }
+
+    /// Whether a window put in a tile of `screen` glides there: the setting is on, Windows
+    /// shows animations, and the window is in view on that screen. One that comes from
+    /// another screen, or from off every screen, would cross what is between.
+    fn glides(&self, hwnd: HWND, screen: &str) -> bool {
+        let on_screen = || {
+            let s = self.screens.iter().find(|s| s.id == screen)?;
+            let r = winutil::visible_rect(hwnd)?;
+            Some(s.bounds.contains(r.x + r.w / 2, r.y + r.h / 2))
+        };
+        self.settings.tiling_glide
+            && self.tiling_on(screen)
+            && !winutil::is_maximized(hwnd)
+            && !winutil::is_minimized(hwnd)
+            && !winutil::is_hung(hwnd)
+            && winutil::is_resizable(hwnd)
+            && !self.stacks.of(hwnd.0 as isize).is_some_and(|s| s.top() != hwnd.0 as isize)
+            && on_screen() == Some(true)
+            && glide::allowed()
+    }
+
+    /// `place`, with `first` as the step that takes it there.
+    fn place_by(&mut self, first: Step, hwnd: HWND, target: Rect, crosses_dpi: bool, quiet: bool) -> bool {
         let Some(before) = winutil::window_rect(hwnd) else { return false };
         let key = hwnd.0 as isize;
         // One on its way elsewhere only looks like it's there, and would still leave.
         if winutil::visible_rect(hwnd) == Some(target) && !self.on_its_way(key) {
             return false;
+        }
+        // On its way there already: it goes on, rather than start over from where it is.
+        if self.on_its_way(key) && glide::heading(key, target) {
+            return true;
         }
         let mut steps = VecDeque::new();
         if winutil::is_maximized(hwnd) {
@@ -74,7 +104,7 @@ impl Engine {
         if crosses_dpi {
             steps.push_back(Step::Move);
         }
-        steps.push_back(Step::Fit);
+        steps.push_back(first);
         steps.push_back(Step::Verify);
         self.stop_placing(|k| k == key);
         self.advance_step(Pending { hwnd: key, target, before, steps, retries: 0, quiet, maximize: false, timer: 0 });
@@ -95,6 +125,7 @@ impl Engine {
             unsafe {
                 let _ = KillTimer(None, p.timer);
             }
+            glide::stop(p.hwnd);
         }
     }
 
@@ -106,7 +137,7 @@ impl Engine {
             unsafe {
                 let _ = KillTimer(None, p.timer);
             }
-            if p.steps.iter().any(|s| matches!(s, Step::Fit)) {
+            if glide::stop(p.hwnd) || p.steps.iter().any(|s| matches!(s, Step::Fit | Step::Glide)) {
                 winutil::fit(hwnd, p.target);
             }
             if p.maximize {
@@ -234,10 +265,13 @@ impl Engine {
         if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
             return;
         }
+        let mut settle = SETTLE_MS;
         match p.steps.pop_front() {
             Some(Step::Restore) => winutil::restore(hwnd),
             Some(Step::Move) => winutil::move_to(hwnd, p.target),
             Some(Step::Fit) => winutil::fit(hwnd, p.target),
+            Some(Step::Glide) if glide::start(hwnd, p.target) => settle += glide::GLIDE_MS,
+            Some(Step::Glide) => winutil::fit(hwnd, p.target),
             Some(Step::Verify) => {
                 // It moved, but an app that answered a DPI change late can leave it off by its margins.
                 let (visible, sized) = (winutil::visible_rect(hwnd), winutil::is_resizable(hwnd));
@@ -273,7 +307,7 @@ impl Engine {
             }
             None => return,
         }
-        p.timer = unsafe { SetTimer(None, 0, SETTLE_MS, Some(on_settle)) };
+        p.timer = unsafe { SetTimer(None, 0, settle, Some(on_settle)) };
         self.pending.push(p);
     }
 

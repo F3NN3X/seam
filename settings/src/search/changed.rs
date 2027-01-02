@@ -57,6 +57,7 @@ const ROWS: &[(Page, &str, &[&str])] = &[
     (Page::Zones, "Resize neighbours with a window", &["/zones/resize_neighbours"]),
     (Page::Zones, "Handles between snapped windows", &["/zones/divider_handles"]),
     (Page::Zones, "Swap with the window already in a zone", &["/zones/swap_on_drop"]),
+    (Page::Windows, "Glide tiled windows into place", &["/zones/tiling_glide"]),
     (Page::Windows, "Put windows back when Seam quits", &["/zones/tiling_free_on_quit"]),
     (Page::Zones, "Snap beside a window", &["/zones/snap_beside"]),
     (Page::Zones, "Show keys while dragging", &["/zones/drag_hints"]),

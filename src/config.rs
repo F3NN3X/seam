@@ -378,6 +378,8 @@ pub struct ZoneSettings {
     pub snap_beside: bool,
     /// "Put windows back when Seam quits": a quit the user asked for frees every tiled screen first.
     pub tiling_free_on_quit: bool,
+    /// "Glide tiled windows into place": they move there over a moment instead of at once.
+    pub tiling_glide: bool,
     /// Exe file names, case-insensitive.
     pub exclude: Vec<String>,
 }
@@ -399,6 +401,7 @@ impl Default for ZoneSettings {
             drag_hints: false,
             snap_beside: true,
             tiling_free_on_quit: false,
+            tiling_glide: false,
             exclude: Vec::new(),
         }
     }

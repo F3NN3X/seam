@@ -512,6 +512,12 @@ const ENTRIES: &[Entry] = &[
     ),
     entry(
         Page::Windows,
+        "Glide tiled windows into place",
+        "Windows move to their new places over a moment",
+        "smart tiling animation animate motion smooth glide slide transition",
+    ),
+    entry(
+        Page::Windows,
         "Put windows back when Seam quits",
         "Quitting Seam frees every tiled screen first, as Free all windows does",
         "smart tiling quit exit free all windows put back restore arrangement",

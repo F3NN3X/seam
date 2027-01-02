@@ -4,6 +4,8 @@ All notable changes to Seam. The format follows [Keep a Changelog](https://keepa
 
 ## [Unreleased]
 
+## [0.19.0] - 2027-01-02
+
 ### Added
 
 - **Three more ways to tile a screen.** **Rows** stacks the windows top to bottom, and **Three columns** keeps the first window in the middle with the others on both sides. The choice on the Windows page is a list now

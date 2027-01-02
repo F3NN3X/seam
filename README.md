@@ -71,7 +71,7 @@ Screens of different sizes and positions never meet the way they stand on your d
 - [Rotate windows across screens](docs/windows-and-zones.md#rotate-windows-across-screens): Move the windows on each screen to the next screen, and back with Shift
 - [Where apps open](docs/windows-and-zones.md#where-apps-open): Put an app in a place on a screen whenever it opens, with or without a workspace
 - [Stacks](docs/windows-and-zones.md#stacks): Several windows in one zone, one on top, and a key to bring the next one forward
-- [Smart tiling](docs/windows-and-zones.md#smart-tiling): Tile the windows you open on a screen, with Smart, Columns, Main + stack, Grid and Scrolling
+- [Smart tiling](docs/windows-and-zones.md#smart-tiling): Tile the windows you open on a screen, with Smart, Columns, Rows, Main + stack, Three columns, Grid and Scrolling
 - [Overview](docs/windows-and-zones.md#overview): Every window on every screen at once, with search, desktop jumps and drag to a zone
 - [Window control](docs/windows-and-zones.md#window-control): Move, focus, swap and resize windows by direction on your desk, with Focus on this window and Spotlight
 - [Cycling windows](docs/windows-and-zones.md#cycling-windows): Go to the next or previous window of the app that has focus, across every screen

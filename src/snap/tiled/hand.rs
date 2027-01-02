@@ -154,7 +154,10 @@ impl Engine {
                 old.tiles.iter().map(|t| t.hwnd.filter(|h| n == old.tiles.len() && resting(*h))).collect();
             let olds: Vec<Option<isize>> = old.tiles.iter().map(|t| t.hwnd).collect();
             let holders = tiling::holders(n, &olds, &kept, &held);
-            let min_of = |k: isize| old.tiles.iter().find(|t| t.hwnd == Some(k)).map_or((0, 0), |t| t.min);
+            let min_of = |k: isize| {
+                let tile = old.tiles.iter().find(|t| t.hwnd == Some(k)).map(|t| t.min);
+                tile.unwrap_or_else(|| self.min_of(i, k))
+            };
             let tiles: Vec<tiling::Tile> =
                 holders.iter().map(|h| tiling::Tile { hwnd: *h, min: h.map_or((0, 0), min_of) }).collect();
             let stacked: HashSet<isize> =
@@ -185,6 +188,25 @@ impl Engine {
                 }
             }
             self.capped_drop(i, &mut tree, &out);
+            // Dropped on another tile, its own closes.
+            let mut dropped = None;
+            if self.tiling.trees[i].strip.is_none()
+                && let Some((work, ..)) = self.tile_area(&screen)
+            {
+                let left = tiling::left_empty(&old, &tree, work, |k| stacked.contains(&k));
+                let t = &mut self.tiling.trees[i];
+                if !left.is_empty() {
+                    let moved = left.iter().map(|(_, k)| *k).collect();
+                    dropped = Some((moved, t.overflow.clone(), t.resting.clone()));
+                    close = true;
+                }
+                for (zone, _) in left {
+                    if let Some(less) = tree.remove_zone(zone) {
+                        tree = less;
+                        t.closed_zone(zone);
+                    }
+                }
+            }
             if tree == old {
                 continue;
             }
@@ -202,9 +224,14 @@ impl Engine {
             t.overflow.retain(|(k, _)| stacked.contains(k));
             t.tree = tree;
             // Scrolling: the view's columns follow the drag, and the strip settles around them.
-            if close || t.strip.is_some() {
+            // A swap can put a big window in a small tile, which the others then make room for.
+            if close || t.strip.is_some() || self.tiled_tight(i) {
                 self.tiled_unstack(i);
                 self.tiled_apply(i);
+            }
+            if let Some((moved, overflow, resting)) = dropped {
+                let (after, at) = (self.tiling.trees[i].tree.clone(), Instant::now());
+                self.tiling.dropped = Some(Dropped { screen, before: old, overflow, resting, after, moved, at });
             }
         }
         if changed {
@@ -269,6 +296,37 @@ impl Engine {
         }
         self.tiling.unsplit = Some((screen.to_string(), before, Instant::now()));
         true
+    }
+
+    pub(in crate::snap) fn tiled_undrop(&mut self, screen: &str, noticed: Instant) -> Option<bool> {
+        // A later notice, of a rotation or a layout, has its own Undo.
+        let near = |at: Instant| at.max(noticed).duration_since(at.min(noticed)) < DROP_NOTICE;
+        let d = self.tiling.dropped.take_if(|d| d.screen == screen && near(d.at))?;
+        let here = |t: &Tiled| t.screen == screen && t.desktop == self.tiling.desktop;
+        let i = self.tiling.trees.iter().position(here).filter(|_| self.tiling_on(screen));
+        let Some(i) = i.filter(|i| self.tiling.trees[*i].tree == d.after) else { return Some(false) };
+        for k in d.moved {
+            self.stack_leave(k);
+        }
+        let t = &mut self.tiling.trees[i];
+        // Those that waited in a stack and took a tile since wait again.
+        let tiled = |k: isize| d.before.zone_of(k).is_none() && t.tree.zone_of(k).is_some();
+        let waited: Vec<_> = d.overflow.into_iter().filter(|(k, _)| tiled(*k)).collect();
+        t.tree = d.before;
+        for r in &mut t.resting {
+            if let Some((_, zone, ..)) = d.resting.iter().find(|(k, ..)| *k == r.0) {
+                r.1 = *zone;
+            }
+        }
+        self.tiled_apply(i);
+        for (k, min) in waited {
+            let t = &self.tiling.trees[i];
+            let onto = self.tile_area(screen).and_then(|(work, ..)| t.tree.largest_window(work));
+            if let Some(onto) = onto {
+                self.tiled_stack(i, k, min, onto);
+            }
+        }
+        Some(true)
     }
 
     pub(in crate::snap) fn tiled_dragged(&mut self, screen: &str, tree: &Node) -> bool {

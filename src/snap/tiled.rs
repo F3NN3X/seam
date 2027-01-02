@@ -24,15 +24,19 @@ mod arrive;
 mod gaps;
 mod hand;
 mod scroll;
+mod trade;
 mod turn;
 
 pub use gaps::tiling_switch_ended;
 pub use hand::FreeUndo;
 pub use scroll::{tiling_column, tiling_display_changed, tiling_scroll, tiling_unpark_for_quit, tiling_unstrand};
+pub use trade::{on_strip, tiling_trade};
 pub use turn::Turned;
 
 /// How long Undo of a split waits for its resync before the splits it keeps are dropped.
 const UNSPLIT_FOR: Duration = Duration::from_secs(10);
+/// How far apart a drop's notice and the tiles that followed it can be.
+const DROP_NOTICE: Duration = Duration::from_millis(1500);
 
 /// One screen's tree on one virtual desktop.
 pub(super) struct Tiled {
@@ -97,8 +101,24 @@ pub(super) struct Tiling {
     /// A screen whose split was undone, its splits before it, and when, for the next
     /// resync within `UNSPLIT_FOR`.
     unsplit: Option<(String, Node, Instant)>,
+    /// The last drop whose old place closed, for its Undo.
+    dropped: Option<Dropped>,
     /// A drop past the strip's column cap floated a window, for the tray's notice.
     capped: bool,
+}
+
+/// What Undo of a drop that closed a place puts back.
+struct Dropped {
+    screen: String,
+    /// The tiles before it, with the windows that waited in stacks and the tiles kept for
+    /// minimized ones, and the tiles after it.
+    before: Tree,
+    overflow: Vec<(isize, tiling::Min)>,
+    resting: Vec<(isize, usize, Instant, bool)>,
+    after: Tree,
+    /// The windows that left their places.
+    moved: Vec<isize>,
+    at: Instant,
 }
 
 /// A tiled screen as the state shows it.
@@ -194,6 +214,13 @@ pub fn tiling_unsplit(screen: &str, before: Node, after: &Node) -> bool {
     with_engine(|e| e.tiled_unsplit(screen, before, after)).unwrap_or(false)
 }
 
+/// Undo of a drop that closed the tile it came from: every window goes back to the tile it
+/// had before. Whether it did: not when the tiles changed since. None when the drop its
+/// notice came from, at `noticed`, closed no place.
+pub fn tiling_undrop(screen: &str, noticed: Instant) -> Option<bool> {
+    with_engine(|e| e.tiled_undrop(screen, noticed)).flatten()
+}
+
 /// The tiled screens follow where the windows are, now or once the moves under way land.
 pub fn tiling_resync() {
     with_engine(|e| e.tiled_resync(None));
@@ -242,6 +269,12 @@ pub fn take_tiling_capped() -> bool {
 /// Why the Float or tile key's window wasn't tiled, once.
 pub fn take_tiling_refused() -> Option<String> {
     with_engine(|e| e.tiling.refused.take()).flatten()
+}
+
+/// A tiled screen's tiles as its zones, for window control, or None when it isn't tiled on
+/// the desktop in front and its own layout counts.
+pub fn tiled_layout(screen: &str) -> Option<ZoneLayout> {
+    with_engine(|e| e.tiled_layout(screen)).flatten()
 }
 
 /// Whether a screen is tiled on the desktop in front.
@@ -619,6 +652,66 @@ impl Engine {
         }
     }
 
+    /// Tree `i`'s tiles make room for a window below its smallest size, as after a close laid
+    /// them out again or a swap put a big window in a small tile. A strip sizes its own columns.
+    /// Without room for all, as in a layout that cuts the screen another way, the last that
+    /// doesn't fit goes in a stack until there is.
+    fn tiled_fit(&mut self, i: usize) {
+        let mut stacked = Vec::new();
+        while let Some((key, min)) = self.tiled_crowded(i) {
+            if !self.tiling.trees[i].remove(key) {
+                break;
+            }
+            stacked.push((key, min));
+        }
+        if let Some(tree) = self.tiled_roomier(i) {
+            self.tiling.trees[i].tree = tree;
+        }
+        for (key, min) in stacked {
+            let t = &self.tiling.trees[i];
+            let Some((work, ..)) = self.tile_area(&t.screen) else { return };
+            let Some(onto) = t.tree.largest_window(work) else { return };
+            log::info!("tiling: no room for every window in this layout, so one joins a stack");
+            // Those that wait in its stack go along, and wait there.
+            let waiting: Vec<(isize, tiling::Min)> = self.waiting_with(i, key);
+            self.tiling.trees[i].overflow.retain(|w| !waiting.contains(w));
+            self.tiled_stack(i, key, min, onto);
+            for (k, min) in waiting {
+                self.tiled_stack(i, k, min, onto);
+            }
+        }
+    }
+
+    /// The windows tiling stacked in `key`'s tile, which wait there for room.
+    fn waiting_with(&self, i: usize, key: isize) -> Vec<(isize, tiling::Min)> {
+        let Some(s) = self.stacks.of(key) else { return Vec::new() };
+        self.tiling.trees[i].overflow.iter().copied().filter(|(k, _)| *k != key && s.members.contains(k)).collect()
+    }
+
+    /// The next window of tree `i` to stack because this layout has no room for all. Not one
+    /// with others stacked on it by hand.
+    fn tiled_crowded(&self, i: usize) -> Option<(isize, tiling::Min)> {
+        let t = &self.tiling.trees[i];
+        let (work, _, gap) = self.tile_area(&t.screen).filter(|_| t.strip.is_none())?;
+        let may = |k| {
+            let alone = |s: &seam::stack::Stack| s.members.len() == self.waiting_with(i, k).len() + 1;
+            !winutil::is_maximized(hwnd_of(k)) && self.stacks.of(k).is_none_or(alone)
+        };
+        t.tree.crowded(work, gap, may)
+    }
+
+    /// Whether `tiled_fit` would change tree `i`.
+    fn tiled_tight(&self, i: usize) -> bool {
+        self.tiled_roomier(i).is_some()
+    }
+
+    /// Tree `i` with room for every window, when it has too little for one and there is enough.
+    fn tiled_roomier(&self, i: usize) -> Option<Tree> {
+        let t = &self.tiling.trees[i];
+        let (work, _, gap) = self.tile_area(&t.screen).filter(|_| t.strip.is_none())?;
+        t.tree.fitted(work, gap).filter(|fitted| *fitted != t.tree)
+    }
+
     /// Put every window of tree `i` in its zone, and record the zones at once so the
     /// screen's handles and a drag see them before the moves land. Only windows not
     /// there yet move, only on the desktop in front, and only while tiling is active;
@@ -632,6 +725,7 @@ impl Engine {
         // The one rule before any move: whoever else placed a window since, it floats.
         let movable = self.tiled_check(i);
         self.tiling.trees[i].dirty = false;
+        self.tiled_fit(i);
         self.tiled_sync();
         let t = &self.tiling.trees[i];
         let Some((work, dpi, gap)) = self.tile_area(&t.screen) else { return };
@@ -644,24 +738,31 @@ impl Engine {
             .filter_map(|(z, x)| Some((z, x.hwnd?)))
             .filter(|(_, k)| movable.contains(k))
             .collect();
+        let hidden = self.stack_hidden();
         let mut moves = Vec::new();
         for (zone, key) in tiles {
-            let (target, h) = (rects[zone], hwnd_of(key));
-            let there = self
-                .snapped
-                .get(&key)
-                .is_some_and(|s| s.screen == screen && (s.from, s.to) == (zone, zone) && s.at == target);
-            if there && self.current(h).is_some() {
+            let target = rects[zone];
+            let there = |m: isize| {
+                let at = |s: &Snapped| s.screen == screen && (s.from, s.to) == (zone, zone) && s.at == target;
+                self.snapped.get(&m).is_some_and(at) && self.current(hwnd_of(m)).is_some()
+            };
+            // The whole stack goes: the tile's own window may be hidden in it, and the one on
+            // top says where a stack is once the moves are over (`stacks_settle`).
+            let members = self.stacks.of(key).map_or_else(|| vec![key], |s| s.members.clone());
+            let may = |m: isize| m == key || tiling::may_move(&self.tile_seen(m, &hidden));
+            let going: Vec<isize> = members.iter().copied().filter(|m| !there(*m) && may(*m)).collect();
+            if going.is_empty() {
                 continue;
             }
-            // Its stack is in the same zone, so the hidden windows aren't taken for strays.
-            let members = self.stacks.of(key).map_or_else(|| vec![key], |s| s.members.clone());
+            // In the zone before it lands, so none is taken for a stray and leaves the stack.
             for m in members {
                 if let Some(s) = self.snapped.get_mut(&m).filter(|s| s.screen == screen) {
                     (s.from, s.to) = (zone, zone);
                 }
             }
-            moves.push(Placement { hwnd: key, target, zone: Some((screen.clone(), zone, zone)), dpi, maximize: false });
+            let place =
+                |hwnd| Placement { hwnd, target, zone: Some((screen.clone(), zone, zone)), dpi, maximize: false };
+            moves.extend(going.into_iter().map(place));
         }
         // Scrolling: the columns out of view park first, so none is ever over another.
         let parks = self.scroll_parks(i, &movable);
@@ -687,6 +788,8 @@ impl Engine {
         for r in &mut t.resting {
             r.1 = usize::MAX;
         }
+        // The new shape may have room for those that wait in a stack.
+        self.tiled_unstack(i);
         self.tiled_apply(i);
     }
 }

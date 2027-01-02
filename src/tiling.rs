@@ -5,6 +5,7 @@
 //! Columns, Main + stack and Grid lay every window out again by count. Scrolling keeps
 //! its windows as columns on a strip (`crate::strip`), and its tree is the view.
 
+use crate::groups;
 use crate::zones::{self, Dir, LeafTag, Node, Rect};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
@@ -326,6 +327,18 @@ pub fn holders(
         .collect()
 }
 
+/// The zones of `tree` a drag left empty, each with the window that had that place in `old`
+/// and is in another tile now, or `stacked` in one. Last first, for `remove_zone`.
+pub fn left_empty(old: &Tree, tree: &Tree, area: Rect, stacked: impl Fn(isize) -> bool) -> Vec<(usize, isize)> {
+    let (was, now) = (old.rects(area, 0), tree.rects(area, 0));
+    let from = |at: &Rect| {
+        let holder = old.tiles.iter().zip(&was).find(|(_, r)| *r == at).and_then(|(t, _)| t.hwnd);
+        holder.filter(|h| tree.zone_of(*h).is_some() || stacked(*h))
+    };
+    let empty = |z: &usize| tree.tiles[*z].hwnd.is_none();
+    (0..tree.tiles.len().min(now.len())).rev().filter(empty).filter_map(|z| Some((z, from(&now[z])?))).collect()
+}
+
 /// A tiled window this far off its tile, or this much bigger, was moved since. One that
 /// came out a little smaller, as a terminal that sizes itself by whole characters does,
 /// wasn't, and neither was one that can't be resized.
@@ -390,8 +403,30 @@ impl Tree {
         self.tiles.iter().zip(&rects).all(|(t, r)| t.hwnd.is_none() || (r.w >= t.min.0 && r.h >= t.min.1))
     }
 
+    /// The tree with every window at its smallest size or more. One that fits already is the
+    /// same tree, so a handle's sizes stay; otherwise the tiles beside a window that is too
+    /// small give it room. None when the smallest sizes don't all fit.
+    pub fn fitted(&self, area: Rect, gap: i32) -> Option<Tree> {
+        let Some(node) = self.node.as_ref().filter(|_| !self.fits(area, gap)) else { return Some(self.clone()) };
+        let held = self.tiles.iter().enumerate().filter(|(_, t)| t.hwnd.is_some());
+        let windows: Vec<(Vec<usize>, Min)> = held.map(|(i, t)| (vec![i], t.min)).collect();
+        let node = groups::fit(node, area, &groups::leaf_mins(node, area, gap, &windows))?;
+        Some(Tree { node: Some(node), ..self.clone() }).filter(|t| t.fits(area, gap))
+    }
+
+    /// The window to stack when the smallest sizes don't all fit: the last one too small in
+    /// its tile, of those that `may`. None when they do fit, or for the only window.
+    pub fn crowded(&self, area: Rect, gap: i32, may: impl Fn(isize) -> bool) -> Option<(isize, Min)> {
+        if self.windows().count() < 2 || self.fitted(area, gap).is_some() {
+            return None;
+        }
+        let rects = self.rects(area, gap);
+        let small = |(t, r): (&Tile, &Rect)| t.hwnd.filter(|_| r.w < t.min.0 || r.h < t.min.1).map(|h| (h, t.min));
+        self.tiles.iter().zip(&rects).filter_map(small).rfind(|(h, _)| may(*h))
+    }
+
     /// The window of the largest tile that has one: where a window that fits nowhere stacks.
-    fn largest_window(&self, area: Rect) -> Option<isize> {
+    pub fn largest_window(&self, area: Rect) -> Option<isize> {
         let rects = self.rects(area, 0);
         let filled = self.tiles.iter().zip(&rects).filter_map(|(t, r)| Some((t.hwnd?, area_of(r))));
         // The first of equals, so the choice doesn't depend on the order of a sort.
@@ -405,9 +440,10 @@ impl Tree {
 
     /// Where `hwnd` goes, and the tree after. The largest empty tile it fits first;
     /// then Smart splits the largest tile along its longer side and gives it the
-    /// second half, and a fixed family lays every window out again with it last. When
-    /// that leaves any window below its smallest size, or the screen has `MAX_TILES`,
-    /// it stacks on the largest tile's window. None when it is tiled already, or
+    /// second half, and a fixed family lays every window out again with it last. A window
+    /// that leaves below its smallest size gets room from the tiles beside it (`fitted`),
+    /// and Smart tries the shorter side too. When the smallest sizes still don't fit, or
+    /// the screen has `MAX_TILES`, it stacks on the largest tile's window. None when it is tiled already, or
     /// nothing is there to stack on.
     pub fn insert(&self, area: Rect, gap: i32, hwnd: isize, min: Min) -> Option<(Tree, Put)> {
         if self.zone_of(hwnd).is_some() {
@@ -427,27 +463,33 @@ impl Tree {
         }
         let tile = Tile { hwnd: Some(hwnd), min };
         let grown = match (&self.node, self.family) {
+            // The first window takes the screen whatever its size.
             (None, _) => Some(Tree { family: self.family, node: Some(leaf()), tiles: vec![tile] }),
             _ if self.tiles.len() >= MAX_TILES => None,
             (Some(node), Family::Smart) => {
                 let cells = zones::rects(node, area, 0);
                 let at = (0..cells.len())
                     .fold(0, |best, i| if area_of(&cells[i]) > area_of(&cells[best]) { i } else { best });
-                let dir = if cells[at].w >= cells[at].h { Dir::Vertical } else { Dir::Horizontal };
-                zones::split_leaf(node, at, dir).map(|node| {
+                let (longer, shorter) = if cells[at].w >= cells[at].h {
+                    (Dir::Vertical, Dir::Horizontal)
+                } else {
+                    (Dir::Horizontal, Dir::Vertical)
+                };
+                let cut = |dir| {
+                    let node = zones::split_leaf(node, at, dir)?;
                     let mut tiles = self.tiles.clone();
                     tiles.insert(at + 1, tile);
-                    Tree { family: self.family, node: Some(node), tiles }
-                })
+                    Tree { family: self.family, node: Some(node), tiles }.fitted(area, gap)
+                };
+                cut(longer).or_else(|| cut(shorter))
             }
             (Some(_), family) => {
                 let mut tiles = self.tiles.clone();
                 tiles.push(tile);
-                Some(Tree { family, node: Some(fixed(family, tiles.len(), self.node.as_ref())), tiles })
+                Tree { family, node: Some(fixed(family, tiles.len(), self.node.as_ref())), tiles }.fitted(area, gap)
             }
         };
-        // The first window takes the screen whatever its size.
-        match grown.filter(|t| self.node.is_none() || t.fits(area, gap)) {
+        match grown {
             Some(tree) => {
                 let at = tree.zone_of(hwnd)?;
                 Some((tree, Put::Tile(at)))
@@ -574,6 +616,46 @@ mod tests {
     }
 
     #[test]
+    fn a_drop_on_another_tile_closes_the_one_it_left() {
+        let old = grow(Family::Smart, 3);
+        // 1 is dropped on an edge of 2, which splits that tile.
+        let at = old.zone_of(2).unwrap();
+        let mut split = old.clone();
+        split.node = zones::split_leaf(old.node.as_ref().unwrap(), at, Dir::Horizontal);
+        split.tiles.insert(at, Tile { hwnd: Some(1), min: NONE });
+        split.tiles[0].hwnd = None;
+        assert_eq!(left_empty(&old, &split, AREA, |_| false), vec![(0, 1)]);
+        covers(&split.remove_zone(0).unwrap());
+        // Or stacked on it with S.
+        let stacked = old.vacate(1).unwrap();
+        assert_eq!(left_empty(&old, &stacked, AREA, |h| h == 1), vec![(0, 1)]);
+        // One that closed or floats is not this rule's, and a tile empty before stays.
+        assert!(left_empty(&old, &stacked, AREA, |_| false).is_empty());
+        assert!(left_empty(&stacked, &stacked, AREA, |_| true).is_empty());
+    }
+
+    #[test]
+    fn a_layout_without_room_for_all_stacks_the_last_that_does_not_fit() {
+        let grid = Tree { family: Family::Grid, ..grow(Family::Grid, 6) };
+        let mut rows = grid.with_family(Family::MainStack, AREA, 0);
+        assert_eq!(rows.crowded(AREA, 0, |_| true), None, "no window has a smallest size");
+        for z in [2, 4] {
+            rows.tiles[z].min = (300, 500);
+        }
+        // Two of 500 and three of `MIN_ZONE_PX` are more than 1080.
+        assert_eq!(rows.crowded(AREA, 0, |_| true), Some((rows.tiles[4].hwnd.unwrap(), (300, 500))));
+        assert_eq!(
+            rows.crowded(AREA, 0, |h| Some(h) != rows.tiles[4].hwnd).map(|c| Some(c.0)),
+            Some(rows.tiles[2].hwnd)
+        );
+        let rest = rows.remove(rows.tiles[4].hwnd.unwrap()).unwrap();
+        assert_eq!(rest.crowded(AREA, 0, |_| true), None, "the other one has room then");
+        let mut alone = grow(Family::Smart, 1);
+        alone.tiles[0].min = (5000, 5000);
+        assert_eq!(alone.crowded(AREA, 0, |_| true), None);
+    }
+
+    #[test]
     fn smart_splits_the_largest_tile_along_its_longer_side() {
         let one = grow(Family::Smart, 1);
         assert_eq!(rect_of(&one, 1), AREA);
@@ -647,26 +729,64 @@ mod tests {
         assert_eq!(put, Put::Tile(three.zone_of(2).unwrap()));
         assert_eq!(next.rects(AREA, 0), three.rects(AREA, 0));
         // A window too big for the empty tile splits another instead.
-        let (_, put) = left.insert(AREA, 0, 9, (1000, 100)).unwrap();
+        let (next, put) = left.insert(AREA, 0, 9, (1000, 100)).unwrap();
+        assert_eq!((put, next.tiles.len()), (Put::Tile(3), 4));
+        // And one no tile has room for stacks.
+        let (_, put) = left.insert(AREA, 0, 9, (1900, 1000)).unwrap();
         assert_eq!(put, Put::Stack(1));
     }
 
     #[test]
     fn a_window_that_cant_shrink_to_its_share_stacks_on_the_largest() {
         let two = grow(Family::Smart, 2);
-        // A third would get 960 x 540: too small for it.
-        let (same, put) = two.insert(AREA, 0, 3, (1000, 600)).unwrap();
+        // No share is big enough for it, whatever the others give up.
+        let (same, put) = two.insert(AREA, 0, 3, (1900, 1000)).unwrap();
         assert_eq!((same, put), (two.clone(), Put::Stack(1)));
-        // And when a share would be too small for a window already tiled.
+        // And when its own smallest size would leave too little for a window already tiled.
         let mut wide = Tree::new(Family::Columns);
         wide = wide.insert(AREA, 0, 1, (1200, 100)).unwrap().0;
-        assert_eq!(wide.insert(AREA, 0, 2, NONE).unwrap().1, Put::Stack(1));
+        assert_eq!(wide.insert(AREA, 0, 2, (721, 100)).unwrap().1, Put::Stack(1));
         // A full screen stacks too.
         let full = grow(Family::Columns, MAX_TILES as isize);
         assert!(matches!(full.insert(AREA, 0, 99, NONE).unwrap().1, Put::Stack(_)));
         // Tiled already is no insert, and an empty tree takes any window.
         assert_eq!(two.insert(AREA, 0, 2, NONE), None);
         assert!(Tree::new(Family::Grid).insert(AREA, 0, 1, (5000, 5000)).is_some());
+    }
+
+    #[test]
+    fn neighbours_make_room_before_a_window_stacks() {
+        let widths = |t: &Tree| t.rects(AREA, 0).iter().map(|r| r.w).collect::<Vec<_>>();
+        // 1200 and 720 share the screen, though an even half is too small for the first.
+        let wide = Tree::new(Family::Columns).insert(AREA, 0, 1, (1200, 100)).unwrap().0;
+        let (two, put) = wide.insert(AREA, 0, 2, (720, 100)).unwrap();
+        assert_eq!((put, widths(&two)), (Put::Tile(1), vec![1200, 720]));
+        // The others share what is left evenly.
+        let (three, put) = wide.insert(AREA, 0, 2, NONE).unwrap().0.insert(AREA, 0, 3, NONE).unwrap();
+        assert_eq!((put, widths(&three)), (Put::Tile(2), vec![1200, 360, 360]));
+        // Wherever in the row the wide one is.
+        let last = grow(Family::Columns, 2).insert(AREA, 0, 3, (1000, 100)).unwrap().0;
+        assert_eq!(widths(&last), vec![460, 460, 1000]);
+        // Smart splits the other way when side by side can't hold both.
+        let smart = Tree::new(Family::Smart).insert(AREA, 0, 1, (1200, 100)).unwrap().0;
+        let (two, put) = smart.insert(AREA, 0, 2, (1000, 300)).unwrap();
+        assert_eq!(put, Put::Tile(1));
+        assert_eq!(two.rects(AREA, 0), vec![Rect { h: 540, ..AREA }, Rect { y: 540, h: 540, ..AREA }]);
+    }
+
+    #[test]
+    fn a_tree_that_fits_keeps_its_sizes() {
+        let mut tree = grow(Family::MainStack, 3);
+        tree.node = Some(zones::set_ratio(tree.node.as_ref().unwrap(), &[], 0.3));
+        assert_eq!(tree.fitted(AREA, 8), Some(tree.clone()));
+        // The main window's share goes up only as far as its smallest size.
+        tree.tiles[0].min = (1000, 0);
+        let fitted = tree.fitted(AREA, 8).unwrap();
+        assert_eq!(fitted.rects(AREA, 8)[0].w, 1000);
+        // Fitting twice is fitting once, which Undo of a reset relies on.
+        assert_eq!(fitted.fitted(AREA, 8).as_ref(), Some(&fitted));
+        tree.tiles[1].min = (1000, 0);
+        assert_eq!(tree.fitted(AREA, 8), None);
     }
 
     /// No overlap, nothing outside the area, no zero-size zone, one zone per tile.
@@ -738,6 +858,13 @@ mod tests {
                         if let Some((t, put)) = tree.insert(AREA, 8, next, min) {
                             if let Put::Tile(_) = put {
                                 known.push(next);
+                                // One that took an empty tile changed no sizes, so others may be tight still.
+                                let full = tree.tiles.iter().all(|t| t.hwnd.is_some());
+                                assert!(!full || tree.node.is_none() || t.fits(AREA, 8), "{family:?} {step}");
+                            }
+                            if let Some(fitted) = t.fitted(AREA, 8) {
+                                assert!(fitted.fits(AREA, 8));
+                                assert_eq!(fitted.fitted(AREA, 8).as_ref(), Some(&fitted));
                             }
                             tree = t;
                         }

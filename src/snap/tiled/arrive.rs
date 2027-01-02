@@ -23,6 +23,9 @@ impl Engine {
         // It may have closed, minimized or maximized since the worker looked.
         let h = hwnd_of(a.hwnd);
         if !unsafe { IsWindow(Some(h)) }.as_bool() || winutil::is_minimized(h) || winutil::is_maximized(h) {
+            if !a.restored && winutil::is_minimized(h) {
+                crate::tiler::missed(a.hwnd);
+            }
             return;
         }
         // It just showed, so its desktop is the one in front.
@@ -125,9 +128,21 @@ impl Engine {
     /// its stack. A minimized window's tile waits for it a moment first (`GAP_AFTER`).
     pub(super) fn tile_left(&mut self, key: isize, minimized: bool) {
         if !minimized {
-            for t in &mut self.tiling.trees {
-                t.resting.retain(|(k, ..)| *k != key);
+            for i in 0..self.tiling.trees.len() {
+                let t = &mut self.tiling.trees[i];
                 t.before.remove(&key);
+                // Closed while its tile waited for it: nobody comes back to that one now.
+                let kept: Vec<usize> =
+                    t.resting.extract_if(.., |(k, ..)| *k == key).map(|(_, zone, ..)| zone).collect();
+                let empty = |z: &usize| t.tree.tiles.get(*z).is_some_and(|x| x.hwnd.is_none());
+                if let Some(zone) = kept.into_iter().find(empty)
+                    && let Some(tree) = t.tree.remove_zone(zone)
+                {
+                    t.tree = tree;
+                    t.closed_zone(zone);
+                    self.tiled_unstack(i);
+                    self.tiled_apply(i);
+                }
             }
         }
         let Some(i) = self.tree_of(key) else { return };
@@ -140,6 +155,13 @@ impl Engine {
         let t = &mut self.tiling.trees[i];
         if let Some(at) = t.overflow.iter().position(|(k, _)| *k == key) {
             t.overflow.remove(at);
+            if minimized {
+                t.resting.push((key, usize::MAX, Instant::now(), false));
+            }
+            // Or it would look moved off that place when it is back.
+            if self.here(i) {
+                self.snapped.remove(&key);
+            }
             self.tiled_sync();
             return;
         }
@@ -147,6 +169,10 @@ impl Engine {
             self.snapped.remove(&key);
         }
         if self.tiled_heir(i, key) {
+            // Its tile is the other's now, so it takes a share or a stack when it is back.
+            if minimized {
+                self.tiling.trees[i].resting.push((key, usize::MAX, Instant::now(), false));
+            }
             self.tiled_sync();
             return;
         }
@@ -159,9 +185,9 @@ impl Engine {
             return;
         }
         self.tiled_check(i);
-        if !self.tiling.trees[i].remove(key) {
-            return;
-        }
+        // The check has taken it out already when Windows was quick to destroy it. The
+        // others close up either way.
+        self.tiling.trees[i].remove(key);
         self.tiled_unstack(i);
         self.tiled_apply(i);
     }
@@ -188,7 +214,17 @@ impl Engine {
         let stacked: Vec<isize> = t.overflow.iter().map(|(k, _)| *k).filter(same_zone).collect();
         let heir = self.stacks.of(key).and_then(|s| s.members.iter().copied().find(live));
         let heir = heir.or_else(|| stacked.into_iter().find(live))?;
-        Some((heir, t.overflow.iter().find(|(k, _)| *k == heir).map_or((0, 0), |(_, m)| *m)))
+        Some((heir, self.min_of(i, heir)))
+    }
+
+    /// The smallest size of a window that had no tile of its own in tree `i`: one that waited in
+    /// a stack, or one from outside, as far as it is known.
+    pub(super) fn min_of(&self, i: usize, key: isize) -> tiling::Min {
+        let waited = self.tiling.trees[i].overflow.iter().find(|(k, _)| *k == key).map(|(_, min)| *min);
+        waited.unwrap_or_else(|| {
+            let h = hwnd_of(key);
+            crate::minsize::cached(h, winutil::monitor_dpi(h))
+        })
     }
 
     /// A window that can't shrink to a share joins `onto`'s stack, in its zone.
